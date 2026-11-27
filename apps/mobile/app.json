@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "工厂物料入出库",
+    "slug": "factory-material-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "scheme": "factorycloud",
+    "plugins": ["expo-secure-store"],
+    "android": {
+      "package": "com.factorycloud.datasnyc.mobile",
+      "versionCode": 1
+    },
+    "ios": {
+      "bundleIdentifier": "com.factorycloud.datasnyc.mobile",
+      "supportsTablet": false
+    },
+    "extra": {
+      "apiBaseUrl": "http://10.0.2.2:3000"
+    }
+  }
+}

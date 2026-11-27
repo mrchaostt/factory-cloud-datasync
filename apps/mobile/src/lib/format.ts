@@ -1,0 +1,24 @@
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+export function formatClock(date: Date): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+/** ISO 时间 → HH:mm:ss；无效时间返回空串，避免界面出现 NaN:NaN:NaN */
+export function formatIsoTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : formatClock(date);
+}
+
+/** YYYY-MM-DD → MM-DD；非该格式原样返回 */
+export function formatShortDate(iso: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.slice(5) : iso;
+}
+
+const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+export function formatDateFullCN(date: Date): string {
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAYS[date.getDay()] ?? ''}`;
+}
