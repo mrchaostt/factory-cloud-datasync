@@ -1,0 +1,22 @@
+{
+  "name": "@factory-cloud-datasnyc/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DTO、字段校验与 API 客户端（桌面端 / 手机端 / 云函数共用）",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist/src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"dist/test/**/*.test.js\""
+  }
+}

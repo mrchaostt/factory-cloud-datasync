@@ -1,0 +1,245 @@
+import type {
+  Direction,
+  HealthStatus,
+  LoginResult,
+  Material,
+  MaterialListResult,
+  Movement,
+  MovementInput,
+  MovementPatch,
+  MovementQuery,
+  Paginated,
+  QuickMaterialsResult,
+  StockQuery,
+  StockRow,
+  StatsToday,
+} from './dto.js';
+import { ApiError } from './errors.js';
+import { normalizePageParams } from './validation.js';
+
+export interface ApiResponseLike {
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}
+
+export interface ApiRequestInitLike {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+  signal: AbortSignal;
+}
+
+export type FetchLike = (url: string, init: ApiRequestInitLike) => Promise<ApiResponseLike>;
+
+export interface ApiClientOptions {
+  /** 例如 https://xxx.service.tcloudbase.com/material-api，可带网关前缀 */
+  baseUrl: string;
+  token?: string | null;
+  /** 默认 15s；小于 10s 会被抬到 10s，避免慢网络下过早失败 */
+  timeoutMs?: number;
+  fetchImpl?: FetchLike;
+}
+
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
+export const MIN_TIMEOUT_MS = 10_000;
+
+const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init);
+
+interface RequestOptions {
+  query?: Record<string, string | number | undefined>;
+  body?: unknown;
+  auth?: boolean;
+}
+
+/**
+ * 统一 API 客户端：拼路径、带 Bearer token、拆 {data}/{error} 信封、超时与错误归一。
+ * 不重试任何请求（写请求尤其不能自动重放的场景由页面显式提示用户核对）。
+ */
+export class ApiClient {
+  readonly #baseUrl: string;
+  readonly #fetchImpl: FetchLike;
+  readonly #timeoutMs: number;
+  #token: string | null;
+
+  constructor(options: ApiClientOptions) {
+    const baseUrl = options.baseUrl.trim();
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      throw new ApiError('VALIDATION_ERROR', 'API_BASE_URL 必须以 http:// 或 https:// 开头。');
+    }
+    this.#baseUrl = baseUrl.replace(/\/+$/, '');
+    this.#fetchImpl = options.fetchImpl ?? defaultFetch;
+    this.#token = options.token ?? null;
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.#timeoutMs = Math.max(MIN_TIMEOUT_MS, timeoutMs);
+  }
+
+  get token(): string | null {
+    return this.#token;
+  }
+
+  /** 实际生效的超时（毫秒） */
+  get timeoutMs(): number {
+    return this.#timeoutMs;
+  }
+
+  setToken(token: string | null): void {
+    this.#token = token;
+  }
+
+  async login(username: string, password: string): Promise<LoginResult> {
+    return this.#request<LoginResult>('POST', '/auth/login', {
+      body: { username, password },
+      auth: false,
+    });
+  }
+
+  async health(): Promise<HealthStatus> {
+    return this.#request<HealthStatus>('GET', '/health', { auth: false });
+  }
+
+  async listMovements(query: MovementQuery = {}): Promise<Paginated<Movement>> {
+    const { page, pageSize } = normalizePageParams(query);
+    return this.#request<Paginated<Movement>>('GET', '/movements', {
+      query: {
+        keyword: query.keyword,
+        direction: query.direction,
+        from: query.from,
+        to: query.to,
+        page,
+        pageSize,
+      },
+    });
+  }
+
+  async createMovement(input: MovementInput): Promise<Movement> {
+    return this.#request<Movement>('POST', '/movements', { body: input });
+  }
+
+  async updateMovement(id: string, patch: MovementPatch): Promise<Movement> {
+    return this.#request<Movement>('PATCH', `/movements/${encodeURIComponent(id)}`, { body: patch });
+  }
+
+  async deleteMovement(id: string): Promise<void> {
+    await this.#request<null>('DELETE', `/movements/${encodeURIComponent(id)}`);
+  }
+
+  async listStock(query: StockQuery = {}): Promise<Paginated<StockRow>> {
+    const { page, pageSize } = normalizePageParams(query);
+    return this.#request<Paginated<StockRow>>('GET', '/stock', {
+      query: { keyword: query.keyword, page, pageSize },
+    });
+  }
+
+  async statsToday(): Promise<StatsToday> {
+    return this.#request<StatsToday>('GET', '/stats/today');
+  }
+
+  async listMaterials(keyword?: string): Promise<Material[]> {
+    const result = await this.#request<MaterialListResult>('GET', '/materials', {
+      query: { keyword },
+    });
+    return result.items;
+  }
+
+  async createMaterial(name: string): Promise<Material> {
+    return this.#request<Material>('POST', '/materials', { body: { name } });
+  }
+
+  async quickMaterials(direction: Direction): Promise<Material[]> {
+    const result = await this.#request<QuickMaterialsResult>('GET', '/materials/quick', {
+      query: { direction },
+    });
+    return result.items;
+  }
+
+  async #request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    const auth = options.auth ?? true;
+    if (auth && !this.#token) {
+      throw new ApiError('UNAUTHORIZED', '登录已过期，请重新登录。');
+    }
+
+    const url = this.#buildUrl(path, options.query);
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (auth && this.#token) {
+      headers.Authorization = `Bearer ${this.#token}`;
+    }
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
+    let response: ApiResponseLike;
+    try {
+      response = await this.#fetchImpl(url, {
+        method,
+        headers,
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ApiError('TIMEOUT', '请求超时，结果未知，请先刷新核对。', { cause: error });
+      }
+      throw new ApiError('NETWORK_ERROR', '网络不可用，请检查连接后重试。', { cause: error });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const text = await response.text();
+    const payload = text.length > 0 ? safeJsonParse(text) : undefined;
+
+    if (!response.ok) {
+      throw toApiError(response.status, payload);
+    }
+    if (payload === undefined) {
+      // DELETE 走 204 No Content；其他接口必须返回 { data } 信封
+      if (response.status === 204 && method === 'DELETE') {
+        return undefined as T;
+      }
+      throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。', { status: response.status });
+    }
+    if (payload === null || typeof payload !== 'object' || !('data' in payload)) {
+      throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。', { status: response.status });
+    }
+    return (payload as { data: T }).data;
+  }
+
+  #buildUrl(path: string, query?: RequestOptions['query']): string {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== undefined && value !== '') {
+        search.set(key, String(value));
+      }
+    }
+    const suffix = search.size > 0 ? `?${search.toString()}` : '';
+    return `${this.#baseUrl}${path}${suffix}`;
+  }
+}
+
+function safeJsonParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function toApiError(status: number, payload: unknown): ApiError {
+  const envelope = payload as { error?: { code?: unknown; message?: unknown; details?: unknown } } | undefined;
+  const error = envelope?.error;
+  const code = error?.code;
+  if (typeof code === 'string' && code.length > 0) {
+    return new ApiError(code as ApiError['code'], typeof error?.message === 'string' ? error.message : '请求失败。', {
+      status,
+      details: isRecord(error?.details) ? error.details : {},
+    });
+  }
+  return new ApiError('INTERNAL_ERROR', '请求失败，请稍后重试。', { status });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

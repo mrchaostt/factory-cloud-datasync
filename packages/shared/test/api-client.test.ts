@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { ApiRequestInitLike } from '../src/index.js';
+import { ApiClient, ApiError, isApiError } from '../src/index.js';
+
+interface RecordedCall {
+  url: string;
+  init: ApiRequestInitLike;
+}
+
+function jsonResponse(body: unknown, status = 200): { ok: boolean; status: number; text(): Promise<string> } {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function emptyResponse(status = 204): { ok: boolean; status: number; text(): Promise<string> } {
+  return { ok: status >= 200 && status < 300, status, text: async () => '' };
+}
+
+function recordingFetch(
+  responder: (url: string, init: ApiRequestInitLike) => { ok: boolean; status: number; text(): Promise<string> },
+  calls: RecordedCall[],
+) {
+  return async (url: string, init: ApiRequestInitLike) => {
+    calls.push({ url, init });
+    return responder(url, init);
+  };
+}
+
+test('login 不带 token，成功后返回 token 与 user', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com/material-api/',
+    fetchImpl: recordingFetch(
+      () => jsonResponse({ data: { token: 'jwt-1', user: { id: 'u1', displayName: '王建国', role: 'editor' } } }),
+      calls,
+    ),
+  });
+
+  const result = await client.login('editor01', 'secret');
+  assert.equal(result.token, 'jwt-1');
+  assert.equal(result.user.role, 'editor');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.url, 'https://api.example.com/material-api/auth/login');
+  assert.equal(calls[0]?.init.method, 'POST');
+  assert.equal(calls[0]?.init.headers.Authorization, undefined);
+  assert.equal(calls[0]?.init.headers['Content-Type'], 'application/json');
+  assert.equal(calls[0]?.init.body, JSON.stringify({ username: 'editor01', password: 'secret' }));
+});
+
+test('受保护请求带 Bearer token，缺 token 直接抛 UNAUTHORIZED 且不发请求', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    fetchImpl: recordingFetch(() => jsonResponse({ data: { status: 'ok', database: 'up' } }), calls),
+  });
+
+  await assert.rejects(client.statsToday(), (error: unknown) => isApiError(error) && error.code === 'UNAUTHORIZED');
+  assert.equal(calls.length, 0);
+
+  client.setToken('jwt-2');
+  await client.statsToday();
+  assert.equal(calls[0]?.init.headers.Authorization, 'Bearer jwt-2');
+});
+
+test('分页默认值与上限按契约写入查询串', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch(() => jsonResponse({ data: { items: [], total: 0, page: 1, pageSize: 20 } }), calls),
+  });
+
+  await client.listMovements();
+  assert.equal(calls[0]?.url, 'https://api.example.com/movements?page=1&pageSize=20');
+
+  await client.listMovements({ keyword: '钢丝', direction: 'out', from: '2026-11-01', to: '2026-11-27', page: 2, pageSize: 999 });
+  const url = new URL(calls[1]?.url ?? '');
+  assert.equal(url.searchParams.get('keyword'), '钢丝');
+  assert.equal(url.searchParams.get('direction'), 'out');
+  assert.equal(url.searchParams.get('from'), '2026-11-01');
+  assert.equal(url.searchParams.get('to'), '2026-11-27');
+  assert.equal(url.searchParams.get('page'), '2');
+  assert.equal(url.searchParams.get('pageSize'), '100');
+
+  await client.listStock({ keyword: '围甲', page: 0, pageSize: 0 });
+  const stockUrl = new URL(calls[2]?.url ?? '');
+  assert.equal(stockUrl.pathname, '/stock');
+  assert.equal(stockUrl.searchParams.get('page'), '1');
+  assert.equal(stockUrl.searchParams.get('pageSize'), '1');
+});
+
+test('错误信封映射为 ApiError（含 details）', async () => {
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: async () =>
+      jsonResponse(
+        {
+          error: {
+            code: 'INSUFFICIENT_STOCK',
+            message: '「钢丝2.0」数量不足。',
+            details: { materialId: 'm1', quantityBalance: '5.000' },
+          },
+        },
+        409,
+      ),
+  });
+
+  await assert.rejects(client.createMovement({
+    direction: 'out',
+    occurredOn: '2026-11-27',
+    materialId: '8f1b6c2e-2d6a-4f0e-9d6c-2f7a1b3c4d5e',
+    quantity: '10.000',
+    weightKg: '1.000',
+  }), (error: unknown) => {
+    assert.ok(isApiError(error));
+    assert.equal(error.code, 'INSUFFICIENT_STOCK');
+    assert.equal(error.status, 409);
+    assert.equal(error.message, '「钢丝2.0」数量不足。');
+    assert.equal(error.details.quantityBalance, '5.000');
+    return true;
+  });
+});
+
+test('写请求失败不自动重试', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch(
+      () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: '服务暂时不可用。', details: {} } }, 500),
+      calls,
+    ),
+  });
+
+  await assert.rejects(client.createMaterial('钢丝9.9'));
+  assert.equal(calls.length, 1);
+});
+
+test('非 JSON 错误响应归一为 INTERNAL_ERROR，且不泄露原文', async () => {
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: async () => ({ ok: false, status: 502, text: async () => '<html>bad gateway</html>' }),
+  });
+
+  await assert.rejects(client.health(), (error: unknown) => {
+    assert.ok(isApiError(error));
+    assert.equal(error.code, 'INTERNAL_ERROR');
+    assert.equal(error.status, 502);
+    assert.equal(error.message, '请求失败，请稍后重试。');
+    return true;
+  });
+});
+
+test('成功响应缺少 data 信封时判为 INTERNAL_ERROR', async () => {
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: async () => jsonResponse({ token: 'jwt' }),
+  });
+
+  await assert.rejects(client.statsToday(), (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR');
+});
+
+test('DELETE 允许空响应体，返回 void', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch(() => emptyResponse(204), calls),
+  });
+
+  assert.equal(await client.deleteMovement('mv-1'), undefined);
+  assert.equal(calls[0]?.init.method, 'DELETE');
+  assert.equal(calls[0]?.url, 'https://api.example.com/movements/mv-1');
+});
+
+test('物料接口：搜索、新建、按方向 Top10', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch((url) => {
+      if (url.includes('/materials/quick')) {
+        return jsonResponse({ data: { direction: 'out', items: [{ id: 'm1', name: '钢丝1.95' }] } });
+      }
+      if (url.includes('/materials?')) {
+        return jsonResponse({ data: { items: [{ id: 'm2', name: '钢丝2.0' }] } });
+      }
+      return jsonResponse({ data: { id: 'm3', name: '镀锌钢丝4.0' } }, 201);
+    }, calls),
+  });
+
+  assert.deepEqual(await client.listMaterials('钢丝'), [{ id: 'm2', name: '钢丝2.0' }]);
+  assert.deepEqual(await client.quickMaterials('out'), [{ id: 'm1', name: '钢丝1.95' }]);
+  assert.deepEqual(await client.createMaterial('镀锌钢丝4.0'), { id: 'm3', name: '镀锌钢丝4.0' });
+
+  assert.equal(calls[0]?.url, 'https://api.example.com/materials?keyword=%E9%92%A2%E4%B8%9D');
+  assert.equal(calls[1]?.url, 'https://api.example.com/materials/quick?direction=out');
+  assert.equal(calls[2]?.init.body, JSON.stringify({ name: '镀锌钢丝4.0' }));
+});
+
+test('超时归一为 TIMEOUT', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    timeoutMs: 12_000,
+    fetchImpl: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
+      }),
+  });
+
+  const pending = client.statsToday();
+  t.mock.timers.tick(12_000);
+  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
+});
+
+test('网络异常归一为 NETWORK_ERROR', async () => {
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: async () => {
+      throw new TypeError('fetch failed');
+    },
+  });
+
+  await assert.rejects(client.statsToday(), (error: unknown) => isApiError(error) && error.code === 'NETWORK_ERROR');
+});
+
+test('超时下限抬到 10s，默认 15s', () => {
+  assert.equal(new ApiClient({ baseUrl: 'https://api.example.com', timeoutMs: 1_000 }).timeoutMs, 10_000);
+  assert.equal(new ApiClient({ baseUrl: 'https://api.example.com' }).timeoutMs, 15_000);
+  assert.throws(
+    () => new ApiClient({ baseUrl: 'ftp://api.example.com' }),
+    (error: unknown) => error instanceof ApiError && error.code === 'VALIDATION_ERROR',
+  );
+});
