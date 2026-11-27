@@ -247,6 +247,7 @@ window.Proto = window.Proto || {};
     }
 
     function applyMaterial(name) {
+      if (submitting) return;
       value.materialName = name;
       selector.setValue(name);
       dirty = true;
@@ -451,6 +452,7 @@ window.Proto = window.Proto || {};
         if (btn) btn.disabled = next;
       });
       selector.inputEl.disabled = next;
+      chipNodes().forEach(function (chip) { chip.disabled = next; });
       formEl.classList.toggle('is-busy', next);
       const label = value.direction === 'in' ? '入库' : '出库';
       saveBtn.textContent = next ? '保存中…' : (opts.mode === 'edit' ? '保存修改' : '保存' + label);

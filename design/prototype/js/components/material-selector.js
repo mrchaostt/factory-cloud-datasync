@@ -10,6 +10,7 @@
  *   onPick?: (name: string) => void,
  *   onCreate?: (keyword: string) => void,  // 点「新建物料『X』」；确认与落库由调用方负责
  *   onInput?: (keyword: string) => void,
+ *   展开时机：点击输入框 / 输入文字 / ↑↓ 键；获焦不自动展开，避免顶走下方字段
  *   hintText?: string,                     // 空关键字（常用候选）时的底部提示
  *   emptyText?: string
  * }
@@ -162,11 +163,6 @@ window.Proto = window.Proto || {};
       open();
     }
 
-    /* 空框获焦直接列常用置顶；已有值时等用户点击或上下键再展开，避免挡住下方字段 */
-    function onFocus() {
-      if (!keyword()) open();
-    }
-
     function onClick() {
       if (!isOpen) open();
     }
@@ -210,7 +206,6 @@ window.Proto = window.Proto || {};
     }
 
     input.addEventListener('input', onInput);
-    input.addEventListener('focus', onFocus);
     input.addEventListener('click', onClick);
     input.addEventListener('keydown', onKeydown);
     document.addEventListener('mousedown', onDocDown);

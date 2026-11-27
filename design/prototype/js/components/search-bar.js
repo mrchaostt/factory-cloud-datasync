@@ -124,10 +124,15 @@ window.Proto = window.Proto || {};
           class: 'btn',
           type: 'button',
           onClick: function () {
+            /* 先清内部值、再清控件 DOM（筛选条只在页面壳里搭一次，不重建） */
             values.keyword = '';
             values.direction = '';
             values.from = '';
             values.to = '';
+            keywordInput.value = '';
+            dirSelect.value = '';
+            fromInput.value = '';
+            toInput.value = '';
             if (typeof opts.onReset === 'function') opts.onReset();
           }
         }, '重置'),
