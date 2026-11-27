@@ -1,0 +1,76 @@
+{
+  "name": "@factory-cloud-datasnyc/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "productName": "FactoryMaterial",
+  "description": "工厂物料入出库管理 · Windows 桌面端（Electron + React + TypeScript）",
+  "author": "Factory Cloud DataSync",
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "dev:electron": "npm run build:renderer && npm run build:electron && electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "build:shared": "npm run build --workspace @factory-cloud-datasnyc/shared",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run build:shared && npm run build:renderer && npm run build:electron",
+    "start": "electron .",
+    "test": "npm run build:shared && vitest run",
+    "test:watch": "vitest",
+    "dist": "npm run build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@factory-cloud-datasnyc/shared": "*",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0",
+    "jsdom": "^31.0.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "com.factorycloud.datasync.desktop",
+    "productName": "工厂物料入出库管理",
+    "electronVersion": "45.5.0",
+    "executableName": "FactoryMaterial",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "language": "2052",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "artifactName": "FactoryMaterial-Desktop-${version}-setup.${ext}"
+    }
+  }
+}

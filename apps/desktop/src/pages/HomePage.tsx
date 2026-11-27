@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import type { Direction, StatsToday } from '@factory-cloud-datasnyc/shared';
+import { useApi } from '../lib/api-context';
+import { asApiError } from '../lib/errors';
+import { dateFullCN } from '../lib/format';
+import { Banner } from '../components/Banner';
+import { Icon } from '../components/Icon';
+import { Loading } from '../components/EmptyState';
+import { StatCard } from '../components/StatCard';
+import type { PageDataProps } from './page-props';
+
+export interface HomePageProps extends PageDataProps {
+  onCreate(direction: Direction): void;
+}
+
+export function HomePage({
+  version,
+  refreshNonce,
+  onLoaded,
+  onFetchState,
+  onRequireLogin,
+  onCreate
+}: HomePageProps) {
+  const api = useApi();
+  const [stats, setStats] = useState<StatsToday | null>(null);
+  const [error, setError] = useState<{ title: string; message: string; unauthorized: boolean } | null>(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setError(null);
+    onFetchState('loading');
+    api
+      .statsToday()
+      .then((result) => {
+        if (!active) return;
+        setStats(result);
+        onLoaded(new Date());
+        onFetchState('ok');
+      })
+      .catch((rawError) => {
+        if (!active) return;
+        const err = asApiError(rawError);
+        setError({
+          title: err.code === 'UNAUTHORIZED' ? '登录已过期' : err.code === 'NETWORK_ERROR' ? '加载失败：网络不可用' : '加载失败',
+          message: err.message,
+          unauthorized: err.code === 'UNAUTHORIZED'
+        });
+        onFetchState('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, version, refreshNonce, retry, onLoaded, onFetchState]);
+
+  return (
+    <div className="home">
+      <div className="home-head">
+        <div>
+          <div className="home-date">{dateFullCN(new Date())}</div>
+          <p className="home-note">
+            数量单位固定为件，重量单位固定为千克；合计由服务端按 numeric 汇总，客户端不做浮点计算。
+          </p>
+        </div>
+        <div className="home-actions">
+          <button type="button" className="btn btn--in" onClick={() => onCreate('in')}>
+            <Icon name="plus" size={14} />
+            新增入库
+          </button>
+          <button type="button" className="btn btn--out" onClick={() => onCreate('out')}>
+            <Icon name="plus" size={14} />
+            新增出库
+          </button>
+        </div>
+      </div>
+
+      {error ? (
+        <Banner
+          tone="danger"
+          title={error.title}
+          message={error.message}
+          actions={
+            error.unauthorized
+              ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
+              : [{ label: '重试', onClick: () => setRetry((value) => value + 1) }]
+          }
+        />
+      ) : null}
+
+      {stats ? (
+        <div className="stat-grid">
+          <StatCard
+            direction="in"
+            recordCount={stats.in.recordCount}
+            quantity={stats.in.quantity}
+            weightKg={stats.in.weightKg}
+          />
+          <StatCard
+            direction="out"
+            recordCount={stats.out.recordCount}
+            quantity={stats.out.quantity}
+            weightKg={stats.out.weightKg}
+          />
+        </div>
+      ) : error ? null : (
+        <Loading />
+      )}
+
+      <div className="home-foot">
+        <Icon name="info" size={14} />
+        数据来自云端：打开页面、切换页面或点「刷新」都会重新请求；断网时不保存，也不做离线缓存。
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,81 @@
+import type { Movement } from '@factory-cloud-datasnyc/shared';
+import { Icon } from './Icon';
+
+export interface MovementTableProps {
+  items: Movement[];
+  actorLabel(id: string): string;
+  onEdit?(id: string): void;
+  onDelete?(id: string): void;
+}
+
+export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementTableProps) {
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>日期</th>
+            <th>方向</th>
+            <th>物料名称</th>
+            <th className="num">数量（件）</th>
+            <th className="num">重量（千克）</th>
+            <th>创建人</th>
+            <th className="num">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => {
+            const isIn = item.direction === 'in';
+            const actor = actorLabel(item.createdBy);
+            return (
+              <tr key={item.id} data-id={item.id}>
+                <td className="col-muted">{item.occurredOn}</td>
+                <td>
+                  <span className={`tag tag--${isIn ? 'in' : 'out'}`}>
+                    <span className="ic">
+                      <Icon name={isIn ? 'arrowIn' : 'arrowOut'} size={12} />
+                    </span>
+                    {isIn ? '入库' : '出库'}
+                  </span>
+                </td>
+                <td className="col-name" title={item.materialName}>
+                  {item.materialName}
+                </td>
+                <td className="num">{item.quantity}</td>
+                <td className="num">{item.weightKg}</td>
+                <td>
+                  <div className="table__person">
+                    <span className="avatar-xs">{actor.slice(0, 1)}</span>
+                    <span>{actor}</span>
+                  </div>
+                </td>
+                <td>
+                  <div className="table__actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="编辑"
+                      aria-label={`编辑 ${item.materialName}`}
+                      onClick={() => onEdit?.(item.id)}
+                    >
+                      <Icon name="edit" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--danger"
+                      title="删除"
+                      aria-label={`删除 ${item.materialName}`}
+                      onClick={() => onDelete?.(item.id)}
+                    >
+                      <Icon name="trash" size={15} />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

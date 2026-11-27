@@ -1,0 +1,167 @@
+import { useEffect, useState } from 'react';
+import type { Direction, Movement, Paginated } from '@factory-cloud-datasnyc/shared';
+import { useApi } from '../lib/api-context';
+import { PAGE_SIZE } from '../lib/constants';
+import { asApiError } from '../lib/errors';
+import { Banner } from '../components/Banner';
+import { EmptyState, Loading } from '../components/EmptyState';
+import { Icon } from '../components/Icon';
+import { MovementTable } from '../components/MovementTable';
+import { Pagination } from '../components/Pagination';
+import { SearchBar, type SearchValues } from '../components/SearchBar';
+import type { PageDataProps } from './page-props';
+
+export interface MovementsPageProps extends PageDataProps {
+  actorLabel(id: string): string;
+  onCreate(direction: Direction): void;
+  onEdit(record: Movement): void;
+  onDelete(record: Movement): void;
+}
+
+const EMPTY_FILTERS: SearchValues = { keyword: '', direction: '', from: '', to: '' };
+
+export function MovementsPage({
+  version,
+  refreshNonce,
+  onLoaded,
+  onFetchState,
+  onRequireLogin,
+  actorLabel,
+  onCreate,
+  onEdit,
+  onDelete
+}: MovementsPageProps) {
+  const api = useApi();
+  const [filters, setFilters] = useState<SearchValues>(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<Paginated<Movement> | null>(null);
+  const [error, setError] = useState<{ title: string; message: string; unauthorized: boolean } | null>(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setError(null);
+    onFetchState('loading');
+    api
+      .listMovements({
+        keyword: filters.keyword.trim() || undefined,
+        direction: filters.direction || undefined,
+        from: filters.from || undefined,
+        to: filters.to || undefined,
+        page,
+        pageSize: PAGE_SIZE
+      })
+      .then((result) => {
+        if (!active) return;
+        const totalPages = Math.max(1, Math.ceil(result.total / result.pageSize));
+        if (result.page > totalPages) {
+          // 删除最后一页最后一条后回落到有效页，避免停在空页
+          setPage(totalPages);
+          return;
+        }
+        setData(result);
+        onLoaded(new Date());
+        onFetchState('ok');
+      })
+      .catch((rawError) => {
+        if (!active) return;
+        const err = asApiError(rawError);
+        setError({
+          title:
+            err.code === 'UNAUTHORIZED'
+              ? '登录已过期'
+              : err.code === 'NETWORK_ERROR'
+                ? '加载失败：网络不可用'
+                : '加载失败',
+          message: err.message,
+          unauthorized: err.code === 'UNAUTHORIZED'
+        });
+        onFetchState('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, version, refreshNonce, page, filters, retry, onLoaded, onFetchState]);
+
+  const filtered =
+    filters.keyword !== '' || filters.direction !== '' || filters.from !== '' || filters.to !== '';
+
+  return (
+    <>
+      <div className="page-actions">
+        <span className="page-actions__hint">
+          {data ? `共 ${data.total} 条流水 · 每页 ${data.pageSize} 条` : '正在读取流水…'}
+        </span>
+        <span className="page-actions__spacer" />
+        <button type="button" className="btn btn--in" onClick={() => onCreate('in')}>
+          <Icon name="plus" size={14} />
+          新增入库
+        </button>
+        <button type="button" className="btn btn--out" onClick={() => onCreate('out')}>
+          <Icon name="plus" size={14} />
+          新增出库
+        </button>
+      </div>
+
+      <div className="card">
+        <SearchBar
+          onSubmit={(values) => {
+            setFilters(values);
+            setPage(1);
+          }}
+          onReset={() => {
+            setFilters(EMPTY_FILTERS);
+            setPage(1);
+          }}
+        />
+
+        {error ? (
+          <div style={{ padding: 14 }}>
+            <Banner
+              tone="danger"
+              title={error.title}
+              message={error.message}
+              actions={
+                error.unauthorized
+                  ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
+                  : [{ label: '重试', onClick: () => setRetry((value) => value + 1) }]
+              }
+            />
+          </div>
+        ) : !data ? (
+          <Loading />
+        ) : data.items.length === 0 ? (
+          <EmptyState
+            title={filtered ? '没有符合条件的流水' : '暂无流水记录'}
+            description={
+              filtered
+                ? '试试更换关键字，或清空方向与日期筛选。'
+                : '新增入库或出库后，记录会按日期倒序显示在这里。'
+            }
+          />
+        ) : (
+          <MovementTable
+            items={data.items}
+            actorLabel={actorLabel}
+            onEdit={(id) => {
+              const record = data.items.find((item) => item.id === id);
+              if (record) {
+                onEdit(record);
+              }
+            }}
+            onDelete={(id) => {
+              const record = data.items.find((item) => item.id === id);
+              if (record) {
+                onDelete(record);
+              }
+            }}
+          />
+        )}
+
+        {data && data.total > 0 && !error ? (
+          <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
+        ) : null}
+      </div>
+    </>
+  );
+}
