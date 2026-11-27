@@ -1,0 +1,7 @@
+.expo/
+dist/
+test-build/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
