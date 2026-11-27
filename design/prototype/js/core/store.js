@@ -38,12 +38,14 @@ window.Proto = window.Proto || {};
     let user = null;
     let lastUpdatedAt = null;
     let seq = 0;
+    let common = [];
 
     function reset() {
       const data = P.demoData.build();
       master = data.materials;
       rows = data.movements;
       seq = rows.length;
+      common = computeCommon(6);
       user = null;
       lastUpdatedAt = null;
       demo.empty = false;
@@ -82,15 +84,13 @@ window.Proto = window.Proto || {};
       return rows.filter(function (r) { return !r.deletedAt; });
     }
 
-    function groupState(source, code, spec) {
+    function groupState(source, name) {
       let q = dec.ZERO;
       let w = dec.ZERO;
-      const keyCode = String(code || '').toLowerCase();
-      const keySpec = String(spec || '').toLowerCase();
+      const key = String(name || '').trim().toLowerCase();
       source.forEach(function (r) {
         if (r.deletedAt) return;
-        if (r.materialCode.toLowerCase() !== keyCode) return;
-        if (r.specification.toLowerCase() !== keySpec) return;
+        if (r.materialName.trim().toLowerCase() !== key) return;
         const sign = r.direction === 'in' ? 1n : -1n;
         q += sign * (dec.parse(r.quantity) || dec.ZERO);
         w += sign * (dec.parse(r.weightKg) || dec.ZERO);
@@ -98,16 +98,15 @@ window.Proto = window.Proto || {};
       return { q: q, w: w };
     }
 
+    /* 结存分组键 = 物料名称（单键，与工厂 Excel 一致） */
     function groups(source) {
       const map = new Map();
       source.forEach(function (r) {
         if (r.deletedAt) return;
-        const key = r.materialCode.toLowerCase() + '|' + r.specification.toLowerCase();
+        const key = r.materialName.trim().toLowerCase();
         let g = map.get(key);
         if (!g) {
           g = {
-            code: r.materialCode,
-            specification: r.specification,
             name: r.materialName,
             inQuantity: dec.ZERO,
             inWeightKg: dec.ZERO,
@@ -126,7 +125,7 @@ window.Proto = window.Proto || {};
           g.outQuantity += q;
           g.outWeightKg += w;
         }
-        // 名称取该分组最新一条未删除流水
+        // 名称取该分组最新一条未删除流水的写法（保留用户输入的大小写）
         if (r.ord >= g.ord) {
           g.ord = r.ord;
           g.name = r.materialName;
@@ -135,13 +134,12 @@ window.Proto = window.Proto || {};
       return Array.from(map.values());
     }
 
-    function stockError(code, specification, before, payload, after) {
+    function stockError(name, before, payload, after) {
       const insufficient = [];
       if (after.q < 0n) insufficient.push('quantity');
       if (after.w < 0n) insufficient.push('weight');
       return fail('INSUFFICIENT_STOCK', '结存不足，操作已回滚。', {
-        materialCode: code,
-        specification: specification,
+        materialName: name,
         quantityBalance: dec.format(before.q),
         weightBalance: dec.format(before.w),
         changeQuantity: payload.quantity,
@@ -156,9 +154,7 @@ window.Proto = window.Proto || {};
       const payload = {
         direction: String(input.direction || '').trim(),
         occurredOn: String(input.occurredOn || '').trim(),
-        materialCode: String(input.materialCode || '').trim().toUpperCase(),
         materialName: String(input.materialName || '').trim(),
-        specification: String(input.specification || '').trim(),
         quantity: String(input.quantity || '').trim(),
         weightKg: String(input.weightKg || '').trim()
       };
@@ -167,12 +163,6 @@ window.Proto = window.Proto || {};
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) {
         throw fail('VALIDATION_ERROR', '日期格式应为 YYYY-MM-DD。', { field: 'occurredOn' });
-      }
-      if (!payload.materialCode) {
-        throw fail('VALIDATION_ERROR', '物料编码不能为空。', { field: 'materialCode' });
-      }
-      if (!payload.specification) {
-        throw fail('VALIDATION_ERROR', '规格不能为空。', { field: 'specification' });
       }
       if (!payload.materialName) {
         throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
@@ -188,18 +178,33 @@ window.Proto = window.Proto || {};
       return payload;
     }
 
-    function touchMaster(payload) {
-      const exists = master.some(function (m) {
-        return m.code.toLowerCase() === payload.materialCode.toLowerCase() &&
-          m.specification.toLowerCase() === payload.specification.toLowerCase();
+    function findMaterial(name) {
+      const key = String(name || '').trim().toLowerCase();
+      return master.find(function (m) { return m.trim().toLowerCase() === key; }) || null;
+    }
+
+    function touchMaster(name) {
+      if (!findMaterial(name)) master.push(String(name).trim());
+    }
+
+    /* 常用置顶：按演示流水频次降序，同频按首次出现先后；只在数据重置时算一次，
+       录入新流水不改变顺序，避免候选来回跳动（真实系统由服务端按频次聚合）。 */
+    function computeCommon(limit) {
+      const stat = new Map();
+      rows.forEach(function (r) {
+        if (r.deletedAt) return;
+        const key = r.materialName.trim().toLowerCase();
+        const hit = stat.get(key);
+        if (hit) hit.count += 1;
+        else stat.set(key, { name: r.materialName.trim(), count: 1, first: stat.size });
       });
-      if (!exists) {
-        master.push({
-          code: payload.materialCode,
-          specification: payload.specification,
-          name: payload.materialName
-        });
-      }
+      return Array.from(stat.values())
+        .sort(function (a, b) {
+          if (a.count !== b.count) return b.count - a.count;
+          return a.first - b.first;
+        })
+        .slice(0, limit)
+        .map(function (item) { return item.name; });
     }
 
     /* ---------- 鉴权 ---------- */
@@ -247,9 +252,7 @@ window.Proto = window.Proto || {};
       let list = activeRows();
       if (keyword) {
         list = list.filter(function (r) {
-          return r.materialCode.toLowerCase().indexOf(keyword) >= 0 ||
-            r.materialName.toLowerCase().indexOf(keyword) >= 0 ||
-            r.specification.toLowerCase().indexOf(keyword) >= 0;
+          return r.materialName.toLowerCase().indexOf(keyword) >= 0;
         });
       }
       if (direction) list = list.filter(function (r) { return r.direction === direction; });
@@ -285,22 +288,17 @@ window.Proto = window.Proto || {};
       let list = groups(activeRows());
       if (keyword) {
         list = list.filter(function (g) {
-          return g.code.toLowerCase().indexOf(keyword) >= 0 ||
-            g.name.toLowerCase().indexOf(keyword) >= 0 ||
-            g.specification.toLowerCase().indexOf(keyword) >= 0;
+          return g.name.toLowerCase().indexOf(keyword) >= 0;
         });
       }
       list.sort(function (a, b) {
-        if (a.code !== b.code) return a.code < b.code ? -1 : 1;
-        return a.specification < b.specification ? -1 : 1;
+        return a.name.localeCompare(b.name, 'zh-Hans-CN');
       });
 
       const total = list.length;
       const start = (page - 1) * pageSize;
       const items = list.slice(start, start + pageSize).map(function (g) {
         return {
-          code: g.code,
-          specification: g.specification,
           name: g.name,
           inQuantity: dec.format(g.inQuantity),
           inWeightKg: dec.format(g.inWeightKg),
@@ -347,14 +345,14 @@ window.Proto = window.Proto || {};
     async function createMovement(input) {
       await guardWrite();
       const payload = validateWrite(input);
-      const before = groupState(activeRows(), payload.materialCode, payload.specification);
+      const before = groupState(activeRows(), payload.materialName);
       const sign = payload.direction === 'in' ? 1n : -1n;
       const after = {
         q: before.q + sign * dec.parse(payload.quantity),
         w: before.w + sign * dec.parse(payload.weightKg)
       };
       if (after.q < 0n || after.w < 0n) {
-        throw stockError(payload.materialCode, payload.specification, before, payload, after);
+        throw stockError(payload.materialName, before, payload, after);
       }
       seq += 1;
       const now = new Date();
@@ -363,9 +361,7 @@ window.Proto = window.Proto || {};
         ord: seq,
         direction: payload.direction,
         occurredOn: payload.occurredOn,
-        materialCode: payload.materialCode,
         materialName: payload.materialName,
-        specification: payload.specification,
         quantity: payload.quantity,
         weightKg: payload.weightKg,
         createdByName: user.displayName,
@@ -375,7 +371,7 @@ window.Proto = window.Proto || {};
         deletedAt: null
       };
       rows.push(record);
-      touchMaster(payload);
+      touchMaster(payload.materialName);
       lastUpdatedAt = now;
       return clone(record);
     }
@@ -391,30 +387,25 @@ window.Proto = window.Proto || {};
       const next = Object.assign({}, current, {
         direction: merged.direction,
         occurredOn: merged.occurredOn,
-        materialCode: merged.materialCode,
         materialName: merged.materialName,
-        specification: merged.specification,
         quantity: merged.quantity,
         weightKg: merged.weightKg,
         updatedByName: user.displayName,
         updatedAt: new Date().toISOString()
       });
       const nextRows = rows.map(function (r) { return r.id === id ? next : r; });
-      const keys = [
-        { code: current.materialCode, spec: current.specification },
-        { code: next.materialCode, spec: next.specification }
-      ];
+      const names = [current.materialName, next.materialName];
       // 编辑态的可出库量必须扣除本条，否则 409 明细会拿「含本条」的结存当可用量
       const others = activeRows().filter(function (r) { return r.id !== id; });
-      keys.forEach(function (k) {
-        const before = groupState(others, k.code, k.spec);
-        const after = groupState(nextRows, k.code, k.spec);
+      names.forEach(function (name) {
+        const before = groupState(others, name);
+        const after = groupState(nextRows, name);
         if (after.q < 0n || after.w < 0n) {
-          throw stockError(k.code, k.spec, before, merged, after);
+          throw stockError(name, before, merged, after);
         }
       });
       rows = nextRows;
-      touchMaster(merged);
+      touchMaster(merged.materialName);
       lastUpdatedAt = new Date();
       return clone(next);
     }
@@ -432,10 +423,10 @@ window.Proto = window.Proto || {};
           updatedAt: new Date().toISOString()
         });
       });
-      const before = groupState(activeRows(), current.materialCode, current.specification);
-      const after = groupState(nextRows, current.materialCode, current.specification);
+      const before = groupState(activeRows(), current.materialName);
+      const after = groupState(nextRows, current.materialName);
       if (after.q < 0n || after.w < 0n) {
-        throw stockError(current.materialCode, current.specification, before, current, after);
+        throw stockError(current.materialName, before, current, after);
       }
       rows = nextRows;
       lastUpdatedAt = new Date();
@@ -444,16 +435,16 @@ window.Proto = window.Proto || {};
 
     /* ---------- 同步只读查询（表单内展示，真实实现走 GET /stock） ---------- */
 
-    function balanceFor(code, spec, excludeId) {
-      if (!code || !spec) return null;
+    function balanceFor(name, excludeId) {
+      const key = String(name || '').trim();
+      if (!key) return null;
       const source = excludeId
         ? activeRows().filter(function (r) { return r.id !== excludeId; })
         : activeRows();
       const g = groups(source).find(function (item) {
-        return item.code.toLowerCase() === String(code).toLowerCase() &&
-          item.specification.toLowerCase() === String(spec).toLowerCase();
+        return item.name.trim().toLowerCase() === key.toLowerCase();
       });
-      if (!g) return { exists: false, quantity: '0.000', weightKg: '0.000', name: '' };
+      if (!g) return { exists: false, quantity: '0.000', weightKg: '0.000', name: key };
       return {
         exists: true,
         name: g.name,
@@ -467,50 +458,74 @@ window.Proto = window.Proto || {};
       return found ? clone(found) : null;
     }
 
-    function suggestions(keyword) {
-      const key = String(keyword || '').trim();
-      if (!key) return [];
-      const lowered = key.toLowerCase();
+    /* 候选池：物料主数据（Excel 种子）+ 已有流水的名称，按名称去重 */
+    function materialPool() {
       const pool = [];
       const seen = {};
-      groups(activeRows()).forEach(function (g) {
-        const k = g.code + '|' + g.specification;
-        if (seen[k]) return;
-        seen[k] = true;
-        pool.push({ code: g.code, specification: g.specification, name: g.name });
-      });
-      master.forEach(function (m) {
-        const k = m.code + '|' + m.specification;
-        if (seen[k]) return;
-        seen[k] = true;
-        pool.push({ code: m.code, specification: m.specification, name: m.name });
-      });
-      return pool
-        .filter(function (m) {
-          return m.code.toLowerCase().indexOf(lowered) >= 0 ||
-            m.name.toLowerCase().indexOf(lowered) >= 0 ||
-            m.specification.toLowerCase().indexOf(lowered) >= 0;
-        })
-        .sort(function (a, b) {
-          const aStarts = a.code.toLowerCase().indexOf(lowered) === 0 ? 0 : 1;
-          const bStarts = b.code.toLowerCase().indexOf(lowered) === 0 ? 0 : 1;
-          if (aStarts !== bStarts) return aStarts - bStarts;
-          return a.code < b.code ? -1 : 1;
-        })
-        .slice(0, 6)
-        .map(function (m) { return clone(m); });
+      function push(name) {
+        const key = String(name || '').trim().toLowerCase();
+        if (!key || seen[key]) return;
+        seen[key] = true;
+        pool.push(String(name).trim());
+      }
+      master.forEach(push);
+      groups(activeRows()).forEach(function (g) { push(g.name); });
+      return pool;
     }
 
-    function materialExists(code) {
-      const key = String(code || '').trim().toLowerCase();
-      return master.some(function (m) { return m.code.toLowerCase() === key; }) ||
-        rows.some(function (r) {
-          return !r.deletedAt && r.materialCode.toLowerCase() === key;
-        });
+    /* 搜索候选：精确 > 前缀 > 包含，其次名称短者优先；调用方不再分组或置顶 */
+    function searchMaterials(keyword) {
+      const key = String(keyword || '').trim().toLowerCase();
+      if (!key) return [];
+      function score(name) {
+        const lowered = name.toLowerCase();
+        const at = lowered.indexOf(key);
+        if (at < 0) return -1;
+        if (lowered === key) return 0;
+        if (at === 0) return 1;
+        return 2;
+      }
+      return materialPool()
+        .map(function (name) { return { name: name, score: score(name) }; })
+        .filter(function (item) { return item.score >= 0; })
+        .sort(function (a, b) {
+          if (a.score !== b.score) return a.score - b.score;
+          if (a.name.length !== b.name.length) return a.name.length - b.name.length;
+          return a.name.localeCompare(b.name, 'zh-Hans-CN');
+        })
+        .slice(0, 8)
+        .map(function (item) { return item.name; });
+    }
+
+    /* 常用置顶（按演示流水频次，最多 6 个，顺序固定） */
+    function commonMaterials() {
+      return common.slice();
+    }
+
+    function materialExists(name) {
+      if (findMaterial(name)) return true;
+      const key = String(name || '').trim().toLowerCase();
+      return activeRows().some(function (r) { return r.materialName.trim().toLowerCase() === key; });
+    }
+
+    /* 新建物料：仅 editor；名称唯一（主数据里已有则拒绝） */
+    async function createMaterial(name) {
+      await guardWrite();
+      if (!user || user.role !== 'editor') {
+        throw fail('FORBIDDEN', '查看员账号不能新建物料。');
+      }
+      const value = String(name || '').trim();
+      if (!value) throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
+      if (findMaterial(value)) {
+        throw fail('VALIDATION_ERROR', '物料「' + value + '」已存在。', { field: 'materialName' });
+      }
+      master.push(value);
+      lastUpdatedAt = new Date();
+      return value;
     }
 
     function allMaterials() {
-      return clone(master);
+      return materialPool();
     }
 
     function countMovements() {
@@ -528,7 +543,9 @@ window.Proto = window.Proto || {};
       statsToday: statsToday,
       balanceFor: balanceFor,
       movementById: movementById,
-      suggestions: suggestions,
+      searchMaterials: searchMaterials,
+      commonMaterials: commonMaterials,
+      createMaterial: createMaterial,
       materialExists: materialExists,
       allMaterials: allMaterials,
       countMovements: countMovements,

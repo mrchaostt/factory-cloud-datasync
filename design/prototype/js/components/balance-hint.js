@@ -1,12 +1,11 @@
 /**
  * balance-hint —— 当前结存块（出库录入必显）
- * 职责：展示该「编码 + 规格」的当前结存数量与重量，并提示本次出库是否已超过结存。
+ * 职责：展示该物料的当前结存数量与重量，并提示本次出库是否已超过结存。
  * 入参：{
- *   code: string,
- *   specification: string,
+ *   name: string,            // 物料名称（结存分组键）
  *   quantity: string,        // 当前结存数量（十进制字符串）
  *   weightKg: string,        // 当前结存重量
- *   exists: boolean,         // 该编码+规格是否已有结存分组
+ *   exists: boolean,         // 该物料是否已有结存分组
  *   excludingSelf?: boolean, // 编辑态：传入的结存已扣除被编辑的这条流水
  *   compare?: { quantity: string, weightKg: string }   // 本次出库，用于即时提示
  * }
@@ -52,7 +51,7 @@ window.Proto = window.Proto || {};
         icon('box', 13),
         '当前结存',
         excludingSelf ? h('span', { class: 'tag tag--muted' }, '不含本条') : null,
-        h('span', { class: 'balance__key' }, opts.code + ' / ' + opts.specification)
+        h('span', { class: 'balance__key' }, opts.name || '—')
       ]),
       h('div', { class: 'balance__grid' }, [
         h('div', null, [

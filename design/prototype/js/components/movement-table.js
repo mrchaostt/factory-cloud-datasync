@@ -1,6 +1,6 @@
 /**
  * movement-table —— 桌面端流水表格
- * 职责：渲染流水行（含创建人）并提供编辑/删除入口；不做筛选与分页。
+ * 职责：渲染流水行（按物料名称，含创建人）并提供编辑/删除入口；不做筛选与分页。
  * 入参：{
  *   items: Array<Movement>,   // 见 js/core/store.js 返回结构
  *   onEdit?: (id: string) => void,
@@ -29,9 +29,7 @@ window.Proto = window.Proto || {};
     const head = h('thead', null, h('tr', null, [
       h('th', null, '日期'),
       h('th', null, '方向'),
-      h('th', null, '物料编码'),
-      h('th', null, '名称'),
-      h('th', null, '规格'),
+      h('th', null, '物料名称'),
       h('th', { class: 'num' }, '数量（件）'),
       h('th', { class: 'num' }, '重量（千克）'),
       h('th', null, '创建人'),
@@ -46,9 +44,7 @@ window.Proto = window.Proto || {};
           h('span', { class: 'ic' }, icon(isIn ? 'arrowIn' : 'arrowOut', 12)),
           isIn ? '入库' : '出库'
         ])),
-        h('td', { class: 'col-code' }, item.materialCode),
         h('td', { class: 'col-name', title: item.materialName }, item.materialName),
-        h('td', { class: 'col-muted' }, item.specification),
         h('td', { class: 'num' }, item.quantity),
         h('td', { class: 'num' }, item.weightKg),
         h('td', null, h('div', { class: 'table__person' }, [
@@ -60,14 +56,14 @@ window.Proto = window.Proto || {};
             class: 'icon-btn',
             type: 'button',
             title: '编辑',
-            'aria-label': '编辑 ' + item.materialCode,
+            'aria-label': '编辑 ' + item.materialName,
             onClick: function () { if (opts.onEdit) opts.onEdit(item.id); }
           }, icon('edit', 15)),
           h('button', {
             class: 'icon-btn icon-btn--danger',
             type: 'button',
             title: '删除',
-            'aria-label': '删除 ' + item.materialCode,
+            'aria-label': '删除 ' + item.materialName,
             onClick: function () { if (opts.onDelete) opts.onDelete(item.id); }
           }, icon('trash', 15))
         ])) : null

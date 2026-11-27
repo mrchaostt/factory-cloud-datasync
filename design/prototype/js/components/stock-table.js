@@ -1,10 +1,10 @@
 /**
  * stock-table —— 结存视图（桌面表格 / 手机卡片）
- * 职责：按「物料编码 + 规格」显示累计入库、累计出库、当前结存（数量与重量）。
+ * 职责：按物料名称（单键）显示累计入库、累计出库、当前结存（数量与重量）。
  * 入参：{
  *   variant: 'desktop'|'mobile',
  *   items: Array<{
- *     code, specification, name,
+ *     name,
  *     inQuantity, inWeightKg, outQuantity, outWeightKg,
  *     quantityBalance, weightBalance      // 均为十进制字符串
  *   }>,
@@ -31,18 +31,14 @@ window.Proto = window.Proto || {};
 
   function desktopTable(items) {
     const head = h('thead', null, h('tr', null, [
-      h('th', null, '物料编码'),
-      h('th', null, '名称'),
-      h('th', null, '规格'),
+      h('th', null, '物料名称'),
       h('th', { class: 'num' }, '累计入库'),
       h('th', { class: 'num' }, '累计出库'),
       h('th', { class: 'num' }, '当前结存')
     ]));
     const body = h('tbody', null, items.map(function (item) {
       return h('tr', null, [
-        h('td', { class: 'col-code' }, item.code),
         h('td', { class: 'col-name', title: item.name }, item.name),
-        h('td', { class: 'col-muted' }, item.specification),
         h('td', { class: 'num' }, pair(item.inQuantity, item.inWeightKg)),
         h('td', { class: 'num' }, pair(item.outQuantity, item.outWeightKg)),
         h('td', { class: 'num' }, h('div', { class: 'cell-pair cell-pair--strong' }, [
@@ -59,10 +55,6 @@ window.Proto = window.Proto || {};
     const total = Number(opts.total || items.length);
     const cards = items.map(function (item) {
       return h('div', { class: 'm-stock' }, [
-        h('div', { class: 'm-stock__head' }, [
-          h('span', { class: 'm-card__code' }, item.code),
-          h('span', { class: 'm-card__spec' }, item.specification)
-        ]),
         h('div', { class: 'm-stock__name' }, item.name),
         h('div', { class: 'm-stock__grid' }, [
           h('span', { class: 'm-stock__row-label' }, '累计入库'),

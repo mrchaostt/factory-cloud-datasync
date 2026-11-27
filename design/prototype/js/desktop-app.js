@@ -116,7 +116,7 @@ window.Proto = window.Proto || {};
     if (err.code === 'INSUFFICIENT_STOCK' && err.details) {
       details.push({
         label: '物料',
-        value: err.details.materialCode + ' / ' + err.details.specification
+        value: err.details.materialName
       });
       details.push({
         label: '可用结存',
@@ -290,18 +290,16 @@ window.Proto = window.Proto || {};
   function runOpenIntent(intent) {
     const open = intent.open || '';
 
-    /* demo 预填优先：index.html 的「预填超量出库 / 预填新编码」会同时带 open=create-* */
+    /* demo 预填优先：index.html 的「预填超量出库 / 预填新物料」会同时带 open=create-* */
     if (intent.demo === 'newcode') {
       openForm({
         mode: 'create',
         direction: 'in',
         draft: {
           occurredOn: dom.dateISO(new Date()),
-          materialCode: 'G-7788',
-          materialName: '',
-          specification: '',
-          quantity: '',
-          weightKg: ''
+          materialName: '镀锌钢丝4.0',
+          quantity: '20.000',
+          weightKg: '60.000'
         }
       });
       return;
@@ -312,9 +310,7 @@ window.Proto = window.Proto || {};
         direction: 'out',
         draft: {
           occurredOn: dom.dateISO(new Date()),
-          materialCode: 'C-3011',
-          materialName: '内六角螺栓',
-          specification: 'M10×40',
+          materialName: '钢丝2.0',
           quantity: '10.000',
           weightKg: '0.500'
         }
@@ -596,7 +592,7 @@ window.Proto = window.Proto || {};
 
   async function renderStock() {
     const ticket = ++renderTicket;
-    chrome('结存', '按物料编码 + 规格汇总累计入库 / 累计出库 / 当前结存');
+    chrome('结存', '按物料名称汇总累计入库 / 累计出库 / 当前结存');
     dom.clear(refs.viewEl).appendChild(loadingNode());
     updateStamp();
 
@@ -634,7 +630,7 @@ window.Proto = window.Proto || {};
         title: stocks.keyword ? '没有匹配的物料结存' : '暂无结存数据',
         description: stocks.keyword
           ? '试试更换关键字，或清空搜索条件。'
-          : '录入入库流水后，这里按「编码 + 规格」显示累计入库、累计出库与当前结存。'
+          : '录入入库流水后，这里按物料名称显示累计入库、累计出库与当前结存。'
       });
 
     const pager = data.total > 0
@@ -673,19 +669,18 @@ window.Proto = window.Proto || {};
           direction: direction,
           draft: draft,
           record: record,
-          suggestionSource: store.suggestions,
-          resolveBalance: function (code, specification) {
+          commonMaterials: store.commonMaterials,
+          searchMaterials: store.searchMaterials,
+          isKnownMaterial: store.materialExists,
+          ensureMaterial: confirmNewMaterial,
+          resolveBalance: function (name) {
             /* 编辑态要扣掉本条流水，否则会拿「含本条」的结存当可出库量 */
-            return store.balanceFor(code, specification, mode === 'edit' && record ? record.id : null);
+            return store.balanceFor(name, mode === 'edit' && record ? record.id : null);
           },
           onSubmit: function (payload) {
             return mode === 'edit'
               ? store.updateMovement(record.id, payload)
               : store.createMovement(payload);
-          },
-          checkNewMaterial: function (payload) {
-            if (store.materialExists(payload.materialCode)) return Promise.resolve(true);
-            return confirmNewMaterial(payload);
           },
           onError: function (err) {
             if (err.code === 'UNAUTHORIZED') {
@@ -745,16 +740,23 @@ window.Proto = window.Proto || {};
         });
 
         host.appendChild(formApi.el);
-        setTimeout(function () { formApi.focusCode(); }, 30);
+        setTimeout(function () { formApi.focusMaterial(); }, 30);
       }
     });
 
     return handle;
   }
 
-  function confirmNewMaterial(payload) {
+  /* 新建物料确认：仅 editor；名称唯一；确认后写入物料主数据并加入候选。
+     返回采用的名称，取消/失败返回 null（表单据此决定是否继续保存）。 */
+  function confirmNewMaterial(name) {
+    if (!app.user || app.user.role !== 'editor') {
+      setBanner({ tone: 'danger', title: '没有新建物料权限', message: '查看员账号不能新建物料。' });
+      return Promise.resolve(null);
+    }
     return new Promise(function (resolve) {
       let settled = false;
+      let pending = false;
       function finish(value) {
         if (settled) return;
         settled = true;
@@ -762,33 +764,44 @@ window.Proto = window.Proto || {};
       }
 
       C.modal.open(overlay2, {
-        title: '新物料，请确认编码',
+        title: '新建物料「' + name + '」？',
         tone: 'warn',
-        message: '系统中还没有这个物料编码。首次录入会按「编码 + 规格」新建一个结存分组，请确认编码与规格无误。',
+        message: '物料主数据里还没有这个名称。确认后按此名称新建物料，之后可直接在候选里选择。',
         details: [
-          { label: '物料编码', value: payload.materialCode },
-          { label: '规格', value: payload.specification },
-          { label: '名称', value: payload.materialName }
+          { label: '物料名称', value: name }
         ],
-        note: '名称只用于显示与搜索，不参与结存分组。',
+        note: '物料名称就是结存分组键，名称唯一；请与工厂 Excel「商品名称」保持一致。新建物料初始结存为 0。',
         actions: [
           {
             label: '返回修改',
-            onClick: function (close) { finish(false); close(); }
+            onClick: function (close) { finish(null); close(); }
           },
           {
-            label: '确认并保存',
+            label: '确认新建',
             tone: 'primary',
-            onClick: function (close) { finish(true); close(); }
+            onClick: function (close) {
+              pending = true;
+              store.createMaterial(name).then(function (created) {
+                pending = false;
+                finish(created);
+                close();
+                toast('已新建物料「' + created + '」');
+              }).catch(function (err) {
+                pending = false;
+                close();
+                finish(null);
+                handleWriteFailure(err);
+              });
+            }
           }
         ],
-        onClose: function () { finish(false); }
+        onClose: function () { if (!pending) finish(null); }
       });
     });
   }
 
   function confirmDelete(record) {
-    const after = store.balanceFor(record.materialCode, record.specification, record.id);
+    const after = store.balanceFor(record.materialName, record.id);
     const isIn = record.direction === 'in';
 
     C.modal.open(overlay, {
@@ -796,8 +809,7 @@ window.Proto = window.Proto || {};
       tone: 'danger',
       message: '删除后该记录不再计入结存，界面无法恢复。',
       details: [
-        { label: '物料', value: record.materialCode + ' / ' + record.specification },
-        { label: '名称', value: record.materialName },
+        { label: '物料', value: record.materialName },
         { label: '日期', value: record.occurredOn },
         { label: isIn ? '入库数量' : '出库数量', value: record.quantity + ' 件' },
         { label: isIn ? '入库重量' : '出库重量', value: record.weightKg + ' 千克' },
@@ -822,7 +834,7 @@ window.Proto = window.Proto || {};
   async function doDelete(record) {
     try {
       await store.deleteMovement(record.id);
-      toast('已删除 ' + record.materialCode + ' / ' + record.specification);
+      toast('已删除「' + record.materialName + '」这条流水');
       setBanner(null);
       refreshCurrent();
     } catch (err) {

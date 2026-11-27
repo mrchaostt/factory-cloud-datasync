@@ -1,6 +1,6 @@
 /* 组件层：与 JS 组件一一对应
    banner / modal / toast / stat-card / empty-state / pagination / search-bar /
-   movement-table / movement-list / stock-table / autocomplete / balance-hint /
+   movement-table / movement-list / stock-table / material-selector / balance-hint /
    movement-form / refresh-stamp / demo-panel */
 
 /* ============ banner 提示条 ============ */
@@ -627,14 +627,6 @@
   white-space: nowrap;
 }
 
-.table .col-code {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
 .table .col-name {
   max-width: 150px;
   overflow: hidden;
@@ -726,25 +718,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-.m-card__code {
-  font-family: var(--mono);
-  font-size: 13px;
+.m-card__name {
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--ink);
-}
-
-.m-card__spec {
-  font-size: 12px;
-  color: var(--ink-2);
-  padding: 1px 6px;
-  background: #f1f4f6;
-  border-radius: 4px;
-}
-
-.m-card__name {
-  font-size: 13px;
-  color: var(--ink-2);
-  margin-bottom: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m-card__nums {
@@ -799,17 +779,14 @@
   box-shadow: var(--shadow-1);
 }
 
-.m-stock__head {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  margin-bottom: 2px;
-}
-
 .m-stock__name {
-  font-size: 12px;
-  color: var(--ink-3);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
   margin-bottom: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m-stock__grid {
@@ -872,81 +849,73 @@
   color: var(--ink-4);
 }
 
-/* ============ autocomplete ============ */
-.ac {
+/* ============ material-selector 物料搜索选择器 ============ */
+.ms {
   position: relative;
 }
 
-.ac__menu {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
+/* 候选在文档流内展开（不做浮层）：表单底部的保存按钮不会被盖住，弹窗高度不够时表单自身滚动 */
+.ms__menu {
+  margin-top: 4px;
   padding: 4px;
   border: 1px solid var(--line-2);
   border-radius: 8px;
   background: var(--surface);
-  box-shadow: var(--shadow-2);
-  max-height: 240px;
+  box-shadow: var(--shadow-1);
+  max-height: 268px;
   overflow: auto;
   display: none;
 }
 
-.ac__menu.is-open {
+.ms__menu.is-open {
   display: block;
 }
 
-.ac__item {
+.ms__item {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 8px 9px;
   border: 0;
   border-radius: 5px;
   background: transparent;
+  color: var(--ink);
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
-.ac__item:hover,
-.ac__item.is-active {
+.ms__item:hover,
+.ms__item.is-active {
   background: var(--brand-tint);
 }
 
-.ac__code {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.ac__spec {
-  font-size: 11.5px;
-  color: var(--ink-2);
-  background: #f1f4f6;
-  border-radius: 4px;
-  padding: 1px 5px;
-}
-
-.ac__name {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--ink-3);
-  max-width: 40%;
+.ms__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ac__empty {
+.ms__create {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.ms__create .ic {
+  color: var(--brand);
+}
+
+.ms__empty {
   padding: 10px 8px;
   font-size: 12px;
   color: var(--ink-3);
 }
 
-.ac__hint {
+.ms__hint {
+  margin-top: 4px;
   padding: 6px 8px 2px;
+  border-top: 1px dashed var(--line);
   font-size: 10.5px;
   color: var(--ink-4);
   letter-spacing: .02em;
@@ -994,10 +963,12 @@
 
 .balance__key {
   margin-left: auto;
-  font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
-  color: var(--ink-3);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .balance__grid {

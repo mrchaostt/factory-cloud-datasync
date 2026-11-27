@@ -41,7 +41,7 @@ window.Proto = window.Proto || {};
       class: 'input',
       type: 'search',
       value: values.keyword,
-      placeholder: opts.placeholder || '搜索编码 / 名称 / 规格',
+      placeholder: opts.placeholder || '搜索物料名称',
       'aria-label': '搜索关键字',
       onInput: function (ev) { values.keyword = ev.target.value; },
       onKeydown: function (ev) { if (ev.key === 'Enter') emit(); }

@@ -1,6 +1,6 @@
 /**
  * movement-list —— 手机端流水列表（只读）
- * 职责：卡片式展示流水（含创建人），提供「加载更多」；不含任何写入口。
+ * 职责：卡片式展示流水（按物料名称，含创建人），提供「加载更多」；不含任何写入口。
  * 入参：{
  *   items: Array<Movement>,
  *   total?: number,
@@ -32,11 +32,9 @@ window.Proto = window.Proto || {};
             h('span', { class: 'ic' }, icon(isIn ? 'arrowIn' : 'arrowOut', 12)),
             isIn ? '入库' : '出库'
           ]),
-          h('span', { class: 'm-card__code' }, item.materialCode),
-          h('span', { class: 'm-card__spec' }, item.specification),
+          h('span', { class: 'm-card__name' }, item.materialName),
           h('span', { class: 'm-card__date' }, item.occurredOn.slice(5))
         ]),
-        h('div', { class: 'm-card__name' }, item.materialName),
         h('div', { class: 'm-card__nums' }, [
           h('div', null, [
             h('div', { class: 'm-card__num-label' }, (isIn ? '入库' : '出库') + '数量'),

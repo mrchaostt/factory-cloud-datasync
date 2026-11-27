@@ -1,22 +1,25 @@
 /**
  * movement-form —— 入库/出库表单（新增与编辑共用）
- * 职责：字段收集与本地校验、方向联动文案、出库时显示当前结存、提交中禁用、
- *       409/断网/401/超时提示且保留已填内容、保存并继续（保留方向与日期，焦点回编码）。
+ * 职责：单条录入，字段只有「物料（搜索选择器）+ 数量 + 重量」；方向联动文案、本地校验、
+ *       出库时显示该物料当前结存、提交中禁用、409/断网/401/超时提示且保留已填内容、
+ *       保存并继续（保留方向与日期，焦点回物料选择器）、新物料确认、编辑显示修改人。
  * 入参：{
  *   mode: 'create'|'edit',
  *   direction: 'in'|'out',
- *   draft?: { occurredOn, materialCode, materialName, specification, quantity, weightKg } | null,
+ *   draft?: { occurredOn, materialName, quantity, weightKg } | null,
  *   record?: Movement | null,                 // 编辑时的原记录（展示创建人/最后修改人）
  *   today?: string,                           // 默认今天的 YYYY-MM-DD
- *   suggestionSource: (keyword: string) => Array<{ code, specification, name }>,
- *   resolveBalance: (code: string, spec: string) => ({ exists, quantity, weightKg, name } | null),
- *   checkNewMaterial?: (payload) => Promise<boolean>,   // 新编码首录确认；返回 false 中止提交
+ *   commonMaterials: () => string[],          // 常用置顶名称（顺序固定）
+ *   searchMaterials: (keyword: string) => string[],   // 按匹配度排好的候选名称
+ *   isKnownMaterial: (name: string) => boolean,
+ *   ensureMaterial: (name: string) => Promise<string|null>,  // 确认并新建；返回采用的名称，取消返回 null
+ *   resolveBalance: (name: string) => ({ exists, quantity, weightKg, name } | null),
  *   onSubmit: (payload) => Promise<void>,     // 抛 ApiError code: VALIDATION_ERROR/409/401/...
  *   onError?: (err, payload) => ({ title?, message?, actions?: Array<{label,tone,onClick}> } | null),
  *   onSaved: ({ intent: 'save'|'continue', payload }) => void,
  *   onCancel: () => void
  * }
- * 返回：{ el, getValue(), focusCode(), isDirty() }
+ * 返回：{ el, focusMaterial(), getValue(), isDirty() }
  */
 window.Proto = window.Proto || {};
 (function (P) {
@@ -53,12 +56,14 @@ window.Proto = window.Proto || {};
       draft: null,
       record: null,
       today: P.dom.dateISO(new Date()),
-      suggestionSource: function () { return []; },
+      commonMaterials: function () { return []; },
+      searchMaterials: function () { return []; },
+      isKnownMaterial: function () { return true; },
+      ensureMaterial: function (name) { return Promise.resolve(name); },
       resolveBalance: function () { return null; },
       onSubmit: function () { return Promise.resolve(); },
       onSaved: function () {},
       onError: null,
-      checkNewMaterial: null,
       onCancel: function () {}
     }, options);
 
@@ -67,15 +72,13 @@ window.Proto = window.Proto || {};
     const value = {
       direction: draft.direction || opts.direction || base.direction || 'in',
       occurredOn: draft.occurredOn || base.occurredOn || opts.today,
-      materialCode: draft.materialCode || base.materialCode || '',
       materialName: draft.materialName || base.materialName || '',
-      specification: draft.specification || base.specification || '',
       quantity: draft.quantity || base.quantity || '',
       weightKg: draft.weightKg || base.weightKg || ''
     };
 
     let submitting = false;
-    let dirty = !!(draft.materialCode || base.materialCode);
+    let dirty = !!value.materialName;
 
     /* ---------- 顶部错误槽 ---------- */
     const errorSlot = h('div', { class: 'form__error', 'aria-live': 'assertive' });
@@ -104,45 +107,6 @@ window.Proto = window.Proto || {};
       value: value.occurredOn,
       'aria-label': '入出库日期',
       onChange: function (ev) { value.occurredOn = ev.target.value; dirty = true; }
-    });
-
-    /* ---------- 编码 + 自动补全 ---------- */
-    const codeInput = h('input', {
-      class: 'input',
-      type: 'text',
-      value: value.materialCode,
-      placeholder: '如 A-1001',
-      autocomplete: 'off',
-      'aria-label': '物料编码',
-      onInput: function (ev) {
-        value.materialCode = ev.target.value;
-        dirty = true;
-        syncBalance();
-      },
-      onBlur: function (ev) {
-        const upper = ev.target.value.trim().toUpperCase();
-        ev.target.value = upper;
-        value.materialCode = upper;
-        syncBalance();
-      }
-    });
-
-    const specInput = h('input', {
-      class: 'input',
-      type: 'text',
-      value: value.specification,
-      placeholder: '如 Φ12×3000',
-      'aria-label': '规格',
-      onInput: function (ev) { value.specification = ev.target.value; dirty = true; syncBalance(); }
-    });
-
-    const nameInput = h('input', {
-      class: 'input',
-      type: 'text',
-      value: value.materialName,
-      placeholder: '选择候选后自动带出，可修改',
-      'aria-label': '物料名称',
-      onInput: function (ev) { value.materialName = ev.target.value; dirty = true; }
     });
 
     /* ---------- 数量 / 重量 ---------- */
@@ -199,7 +163,7 @@ window.Proto = window.Proto || {};
     }, '保存');
 
     const footNote = h('div', { class: 'form__foot-note' },
-      opts.mode === 'edit' ? '修改后立即影响结存' : '保存成功后自动刷新流水与结存');
+      opts.mode === 'edit' ? '修改后立即影响结存' : '每次只录一条；保存成功后自动刷新流水与结存');
 
     const foot = h('div', { class: 'form__foot' }, [
       footNote,
@@ -207,6 +171,45 @@ window.Proto = window.Proto || {};
       opts.mode === 'create' ? continueBtn : null,
       saveBtn
     ]);
+
+    /* ---------- 物料选择器 ---------- */
+    const selector = P.components.materialSelector({
+      value: value.materialName,
+      placeholder: '输入名称搜索，或从常用物料中选',
+      pinned: opts.commonMaterials(),
+      getMatches: function (keyword) { return opts.searchMaterials(keyword); },
+      onPick: function (name) {
+        value.materialName = name;
+        dirty = true;
+        syncBalance();
+        qtyInput.focus();
+      },
+      onInput: function (keyword) {
+        value.materialName = keyword;
+        dirty = true;
+        syncBalance();
+      },
+      onCreate: async function (keyword) {
+        const name = await requestMaterial(keyword);
+        if (!name) return;
+        applyMaterial(name);
+      }
+    });
+
+    async function requestMaterial(name) {
+      if (opts.mode === 'create' && !opts.isKnownMaterial(name)) {
+        return opts.ensureMaterial(name);
+      }
+      return name;
+    }
+
+    function applyMaterial(name) {
+      value.materialName = name;
+      selector.setValue(name);
+      dirty = true;
+      syncBalance();
+      qtyInput.focus();
+    }
 
     /* ---------- 结构 ---------- */
     const formEl = h('form', { class: 'form', novalidate: true }, [
@@ -221,19 +224,10 @@ window.Proto = window.Proto || {};
           dateInput,
           h('div', { class: 'field__hint' }, '默认当天，可修改')
         ]),
-        h('div', { class: 'field' }, [
-          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '物料编码']),
-          codeInput,
-          h('div', { class: 'field__hint' }, '输入编码 / 名称 / 规格可检索已有物料')
-        ]),
-        h('div', { class: 'field' }, [
-          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '规格']),
-          specInput,
-          h('div', { class: 'field__hint' }, '编码 + 规格决定结存分组')
-        ]),
         h('div', { class: 'field form__row--full' }, [
-          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '名称']),
-          nameInput
+          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '物料']),
+          selector.el,
+          h('div', { class: 'field__hint' }, '按名称搜索，候选直接从物料主数据取；没有的名称可新建')
         ]),
         h('div', { class: 'field' }, [
           qtyLabel,
@@ -253,38 +247,21 @@ window.Proto = window.Proto || {};
 
     formEl.addEventListener('submit', function (ev) { ev.preventDefault(); });
 
-    /* ---------- 自动补全 ---------- */
-    const autocomplete = P.components.autocomplete({
-      inputEl: codeInput,
-      getCandidates: function (keyword) { return opts.suggestionSource(keyword); },
-      onPick: function (item) {
-        value.materialCode = item.code;
-        value.specification = item.specification;
-        value.materialName = item.name;
-        codeInput.value = item.code;
-        specInput.value = item.specification;
-        nameInput.value = item.name;
-        dirty = true;
-        syncBalance();
-        qtyInput.focus();
-      },
-      emptyText: '没有匹配的物料，可直接填写新编码'
-    });
-
     /* ---------- 渲染 ---------- */
     function syncBalance() {
       P.dom.clear(balanceSlot);
       if (value.direction !== 'out') return;
 
-      if (!value.materialCode.trim() || !value.specification.trim()) {
-        balanceSlot.appendChild(h('div', { class: 'field__hint' }, '填写编码与规格后，这里显示当前结存。'));
+      const name = value.materialName.trim();
+      /* 只有选中/输全了主数据里的物料才显示结存：打字过程中不报警 */
+      if (!name || !opts.isKnownMaterial(name)) {
+        balanceSlot.appendChild(h('div', { class: 'field__hint' }, '选择物料后，这里显示该物料当前结存。'));
         return;
       }
-      const balance = opts.resolveBalance(value.materialCode.trim().toUpperCase(), value.specification.trim());
+      const balance = opts.resolveBalance(name);
       if (!balance) return;
       balanceSlot.appendChild(P.components.balanceHint({
-        code: value.materialCode.trim().toUpperCase(),
-        specification: value.specification.trim(),
+        name: name,
         quantity: balance.quantity,
         weightKg: balance.weightKg,
         exists: balance.exists,
@@ -325,9 +302,7 @@ window.Proto = window.Proto || {};
     /* ---------- 校验 ---------- */
     const inputRefs = {
       occurredOn: dateInput,
-      materialCode: codeInput,
-      materialName: nameInput,
-      specification: specInput,
+      materialName: selector.inputEl,
       quantity: qtyInput,
       weightKg: weightInput
     };
@@ -338,9 +313,7 @@ window.Proto = window.Proto || {};
 
     function validateLocal(payload) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) return { field: 'occurredOn', message: '请选择入出库日期。' };
-      if (!payload.materialCode) return { field: 'materialCode', message: '请填写物料编码。' };
-      if (!payload.specification) return { field: 'specification', message: '请填写规格。' };
-      if (!payload.materialName) return { field: 'materialName', message: '请填写物料名称。' };
+      if (!payload.materialName) return { field: 'materialName', message: '请选择或输入物料名称。' };
       if (!dec.isValid(payload.quantity) || !dec.isPositive(payload.quantity)) {
         return { field: 'quantity', message: '数量必须大于 0，且最多 3 位小数。' };
       }
@@ -354,9 +327,7 @@ window.Proto = window.Proto || {};
       return {
         direction: value.direction,
         occurredOn: value.occurredOn,
-        materialCode: value.materialCode.trim().toUpperCase(),
         materialName: value.materialName.trim(),
-        specification: value.specification.trim(),
         quantity: String(value.quantity).trim(),
         weightKg: String(value.weightKg).trim()
       };
@@ -370,6 +341,7 @@ window.Proto = window.Proto || {};
       const weightBad = insufficient.indexOf('weight') >= 0;
       const title = qtyBad && weightBad ? '数量与重量都不足' : qtyBad ? '数量不足' : '重量不足';
       const ownLabel = value.direction === 'in' ? '本次入库' : '本次出库';
+      const name = d.materialName || value.materialName;
 
       const availQ = d.quantityBalance || '0.000';
       const availW = d.weightBalance || '0.000';
@@ -398,7 +370,7 @@ window.Proto = window.Proto || {};
       return h('div', { class: 'banner banner--danger', role: 'alert' }, [
         h('span', { class: 'banner__icon' }, icon('alert')),
         h('div', { class: 'banner__body' }, [
-          h('div', { class: 'banner__title' }, title + '，保存已取消'),
+          h('div', { class: 'banner__title' }, '「' + name + '」' + title + '，保存已取消'),
           h('div', { class: 'stock-error__balance' }, [
             h('span', null, ['可用结存 ', h('b', null, availQ + ' 件'), ' / ', h('b', null, availW + ' 千克')]),
             h('span', null, [ownLabel + ' ', h('b', null, changeQ + ' 件'), ' / ', h('b', null, changeW + ' 千克')])
@@ -432,6 +404,7 @@ window.Proto = window.Proto || {};
       [saveBtn, continueBtn, cancelBtn, segIn, segOut].forEach(function (btn) {
         if (btn) btn.disabled = next;
       });
+      selector.inputEl.disabled = next;
       formEl.classList.toggle('is-busy', next);
       const label = value.direction === 'in' ? '入库' : '出库';
       saveBtn.textContent = next ? '保存中…' : (opts.mode === 'edit' ? '保存修改' : '保存' + label);
@@ -439,7 +412,7 @@ window.Proto = window.Proto || {};
 
     async function submit(intent) {
       if (submitting) return;
-      autocomplete.close();
+      selector.close();
       clearInvalid();
       const payload = collect();
       const problem = validateLocal(payload);
@@ -457,9 +430,11 @@ window.Proto = window.Proto || {};
         return;
       }
 
-      if (opts.mode === 'create' && typeof opts.checkNewMaterial === 'function') {
-        const proceed = await opts.checkNewMaterial(payload);
-        if (!proceed) return;
+      if (opts.mode === 'create' && !opts.isKnownMaterial(payload.materialName)) {
+        const name = await requestMaterial(payload.materialName);
+        if (!name) return;
+        payload.materialName = name;
+        applyMaterial(name);
       }
 
       setSubmitting(true);
@@ -476,24 +451,28 @@ window.Proto = window.Proto || {};
     }
 
     function resetForContinue() {
-      ['materialCode', 'materialName', 'specification', 'quantity', 'weightKg'].forEach(function (key) {
+      ['materialName', 'quantity', 'weightKg'].forEach(function (key) {
         value[key] = '';
       });
-      codeInput.value = '';
-      nameInput.value = '';
-      specInput.value = '';
+      selector.setValue('');
       qtyInput.value = '';
       weightInput.value = '';
       P.dom.clear(errorSlot);
       sync();
-      codeInput.focus();
+      focusMaterial();
+    }
+
+    /* 焦点回物料框并直接摊开常用置顶：单条录入时省一次点击 */
+    function focusMaterial() {
+      selector.focus();
+      if (!selector.getValue()) selector.open();
     }
 
     sync();
 
     return {
       el: formEl,
-      focusCode: function () { codeInput.focus(); },
+      focusMaterial: focusMaterial,
       getValue: function () { return collect(); },
       isDirty: function () { return dirty; }
     };

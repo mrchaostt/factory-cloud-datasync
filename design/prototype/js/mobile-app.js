@@ -445,7 +445,7 @@ window.Proto = window.Proto || {};
   async function loadStock(append) {
     const myTicket = ++ticket;
     app.page = 'stock';
-    setHeader('结存', '按编码 + 规格汇总');
+    setHeader('结存', '按物料名称汇总');
     if (!append) {
       stocks.page = 1;
       stocks.items = [];
@@ -493,7 +493,7 @@ window.Proto = window.Proto || {};
       variant: 'mobile',
       fields: ['keyword'],
       keyword: stocks.keyword,
-      placeholder: '搜索编码 / 名称 / 规格',
+      placeholder: '搜索物料名称',
       onSubmit: function (values) {
         stocks.keyword = values.keyword;
         loadStock(false);
@@ -508,7 +508,7 @@ window.Proto = window.Proto || {};
     if (!stocks.items.length) {
       refs.pageEl.appendChild(C.emptyState({
         title: stocks.keyword ? '没有匹配的物料结存' : '暂无结存数据',
-        description: stocks.keyword ? '试试更换关键字。' : '电脑端录入入库流水后，这里按「编码 + 规格」显示结存。'
+        description: stocks.keyword ? '试试更换关键字。' : '电脑端录入入库流水后，这里按物料名称显示结存。'
       }));
       return;
     }
