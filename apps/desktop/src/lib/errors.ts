@@ -1,5 +1,13 @@
-import { ApiError, isApiError } from '@factory-cloud-datasnyc/shared';
-import { clampGap, compareDecimal, normalizeDecimal, subtractDecimal } from './decimal';
+import { ApiError, isApiError, type Direction } from '@factory-cloud-datasnyc/shared';
+import {
+  addDecimal,
+  clampBalance,
+  clampGap,
+  compareDecimal,
+  normalizeDecimal,
+  normalizeSignedDecimal,
+  subtractDecimal
+} from './decimal';
 
 export function asApiError(error: unknown): ApiError {
   if (isApiError(error)) {
@@ -31,6 +39,13 @@ export interface InsufficientStockInfo {
   gapWeightKg: string;
 }
 
+export interface InsufficientStockFallback {
+  materialName: string;
+  quantity: string;
+  weightKg: string;
+  direction: Direction;
+}
+
 function readString(details: Record<string, unknown>, keys: string[]): string | undefined {
   for (const key of keys) {
     const value = details[key];
@@ -46,28 +61,63 @@ function readDecimal(details: Record<string, unknown>, keys: string[], fallback:
   return (raw !== undefined ? normalizeDecimal(raw) : null) ?? fallback;
 }
 
+function readDecimalOrUndefined(details: Record<string, unknown>, keys: string[]): string | undefined {
+  const raw = readString(details, keys);
+  return raw === undefined ? undefined : (normalizeSignedDecimal(raw) ?? undefined);
+}
+
 /**
- * 409 明细归一：兼容服务端 details 的常见命名（quantityBalance / availableQuantity 等），
+ * 409 明细归一：
+ * - 原型口径：quantityBalance 是「可用结存」，并带 changeQuantity / insufficient；
+ * - #7-2 真实接口：quantityBalance 是事务回滚前的「操作后结存」（可能为负），
+ *   可用结存需按「操作后 + 本次出库量」反推（仅出库会触发 409）。
  * 缺失的差额由提交值与可用量精确相减得出，不使用浮点。
  */
 export function describeInsufficientStock(
   error: ApiError,
-  fallback: { materialName: string; quantity: string; weightKg: string }
+  fallback: InsufficientStockFallback
 ): InsufficientStockInfo {
   const details = error.details;
   const materialName = readString(details, ['materialName', 'name']) ?? fallback.materialName;
-  const availableQuantity = readDecimal(details, ['quantityBalance', 'availableQuantity', 'availableQty'], '0.000');
-  const availableWeightKg = readDecimal(details, ['weightBalance', 'availableWeightKg', 'availableWeight'], '0.000');
-  const quantity = readDecimal(details, ['changeQuantity', 'quantity'], fallback.quantity);
-  const weightKg = readDecimal(details, ['changeWeight', 'weightKg'], fallback.weightKg);
+  const changeQuantity = readDecimal(details, ['changeQuantity', 'quantity'], fallback.quantity);
+  const changeWeight = readDecimal(details, ['changeWeight', 'weightKg'], fallback.weightKg);
+
+  const currentQuantity = readDecimalOrUndefined(details, ['quantityBalance']);
+  const currentWeight = readDecimalOrUndefined(details, ['weightBalance']);
+  const explicitQuantity = readDecimalOrUndefined(details, ['availableQuantity', 'availableQty']);
+  const explicitWeight = readDecimalOrUndefined(details, ['availableWeightKg', 'availableWeight']);
+  const prototypeSemantics =
+    readString(details, ['changeQuantity', 'attemptedQuantityBalance', 'attemptedWeightBalance']) !==
+      undefined || Array.isArray(details.insufficient);
+
+  const resolveAvailable = (
+    current: string | undefined,
+    explicit: string | undefined,
+    change: string
+  ): string => {
+    if (explicit !== undefined) {
+      return explicit;
+    }
+    if (current === undefined) {
+      return '0.000';
+    }
+    if (prototypeSemantics || fallback.direction !== 'out') {
+      return clampBalance(current);
+    }
+    // 真实接口给的是操作后结存：可用 = 操作后 + 本次出库量
+    return clampBalance(addDecimal(current, change));
+  };
+
+  const availableQuantity = resolveAvailable(currentQuantity, explicitQuantity, changeQuantity);
+  const availableWeightKg = resolveAvailable(currentWeight, explicitWeight, changeWeight);
 
   const rawInsufficient = details.insufficient;
   const insufficient = Array.isArray(rawInsufficient)
     ? rawInsufficient.filter((item): item is string => typeof item === 'string')
     : [];
 
-  const quantityExceeds = (compareDecimal(quantity, availableQuantity) ?? 0) > 0;
-  const weightExceeds = (compareDecimal(weightKg, availableWeightKg) ?? 0) > 0;
+  const quantityExceeds = (compareDecimal(changeQuantity, availableQuantity) ?? 0) > 0;
+  const weightExceeds = (compareDecimal(changeWeight, availableWeightKg) ?? 0) > 0;
   const quantityBad = insufficient.length
     ? insufficient.includes('quantity')
     : quantityExceeds;
@@ -79,12 +129,12 @@ export function describeInsufficientStock(
     materialName,
     availableQuantity,
     availableWeightKg,
-    quantity,
-    weightKg,
+    quantity: changeQuantity,
+    weightKg: changeWeight,
     quantityBad,
     weightBad,
-    gapQuantity: clampGap(subtractDecimal(quantity, availableQuantity)),
-    gapWeightKg: clampGap(subtractDecimal(weightKg, availableWeightKg))
+    gapQuantity: clampGap(subtractDecimal(changeQuantity, availableQuantity)),
+    gapWeightKg: clampGap(subtractDecimal(changeWeight, availableWeightKg))
   };
 }
 

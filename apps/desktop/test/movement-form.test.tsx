@@ -82,12 +82,12 @@ describe('MovementForm', () => {
         throw new ApiError('INSUFFICIENT_STOCK', '结存不足，操作已回滚。', {
           status: 409,
           details: {
+            materialId: 'm-1',
             materialName: '钢丝2.0',
-            quantityBalance: '5.000',
+            // #7-2 真实接口：这里是事务回滚前的「操作后结存」
+            quantityBalance: '-5.000',
             weightBalance: '0.750',
-            changeQuantity: '10.000',
-            changeWeight: '0.500',
-            insufficient: ['quantity']
+            items: [{ materialId: 'm-1', materialName: '钢丝2.0' }]
           }
         });
       })

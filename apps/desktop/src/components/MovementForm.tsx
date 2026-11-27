@@ -18,6 +18,7 @@ import {
   type InsufficientStockInfo
 } from '../lib/errors';
 import { addDecimal, clampBalance, normalizeDecimal } from '../lib/decimal';
+import { sortMaterialsByRelevance } from '../lib/materials';
 import { dateISO, shortDateTime } from '../lib/format';
 import { BalanceHint } from './BalanceHint';
 import { Banner, type BannerAction, type BannerTone } from './Banner';
@@ -178,7 +179,10 @@ export function MovementForm({
     };
   }, [api, direction, selected, mode, record]);
 
-  const searchMaterials = useCallback((keyword: string) => api.listMaterials(keyword), [api]);
+  const searchMaterials = useCallback(
+    async (keyword: string) => sortMaterialsByRelevance(await api.listMaterials(keyword), keyword),
+    [api]
+  );
 
   const collectDraft = (): MovementDraft => ({
     direction,
@@ -308,7 +312,16 @@ export function MovementForm({
   function renderApiError(err: ApiError, payload: MovementDraft) {
     setInvalidField(fieldOfError(err));
     if (err.code === 'INSUFFICIENT_STOCK') {
-      setError({ kind: 'stock', info: describeInsufficientStock(err, payload) });
+      if (direction === 'out') {
+        setError({ kind: 'stock', info: describeInsufficientStock(err, { ...payload, direction }) });
+      } else {
+        setError({
+          kind: 'banner',
+          tone: 'danger',
+          title: '结存不足，保存已取消',
+          message: `${err.message} 已保留填写内容，请调整后重试。`
+        });
+      }
       return;
     }
     const actions: BannerAction[] = [];

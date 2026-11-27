@@ -18,13 +18,26 @@ export function normalizeDecimal(value: string): string | null {
   return `${integer}.${fraction}`;
 }
 
-export function toUnits(value: string): bigint | null {
-  const normalized = normalizeDecimal(value);
+/** 允许负号的定点字符串（服务端「操作后结存」可能为负）；-0.000 归一为 0.000 */
+export function normalizeSignedDecimal(value: string): string | null {
+  const trimmed = value.trim();
+  const negative = trimmed.startsWith('-');
+  const normalized = normalizeDecimal(negative ? trimmed.slice(1) : trimmed);
   if (normalized === null) {
     return null;
   }
-  const [integer = '0', fraction = '000'] = normalized.split('.');
-  return BigInt(`${integer}${fraction}`);
+  return negative && normalized !== '0.000' ? `-${normalized}` : normalized;
+}
+
+export function toUnits(value: string): bigint | null {
+  const normalized = normalizeSignedDecimal(value);
+  if (normalized === null) {
+    return null;
+  }
+  const negative = normalized.startsWith('-');
+  const [integer = '0', fraction = '000'] = (negative ? normalized.slice(1) : normalized).split('.');
+  const units = BigInt(`${integer}${fraction}`);
+  return negative ? -units : units;
 }
 
 export function fromUnits(units: bigint): string {

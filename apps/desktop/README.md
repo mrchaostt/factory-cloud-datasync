@@ -22,7 +22,7 @@ apps/desktop/
 │   ├── components/           # Banner/Modal/Toast/表格/分页/选择器/表单等
 │   ├── lib/                  # ApiClient 上下文、十进制定点、错误归一、桥接降级
 │   └── styles/               # tokens.css + 原型同口径样式
-│   └── test/                     # vitest + jsdom（56 项）
+│   └── test/                     # vitest + jsdom（60 项）
 ```
 
 分层：页面只组装与取数编排；组件只渲染与抛事件；数据层统一走 `ApiClient`。
@@ -75,6 +75,16 @@ npm run dev        # 仅 Vite 浏览器预览（无 preload，登录态只留内
 数量/重量全程按十进制字符串处理与展示，不使用 `parseFloat`；编辑结存与 409 差额用 BigInt 定点（3 位小数）计算，
 业务合计仍以服务端 numeric 结果为准。
 
+## 与 #7-2 真实接口的对齐
+
+`cloudfunctions/material-api` 的路径、分页、DTO 字段与 shared 一致；桌面端已按真实返回适配两处：
+
+1. **409 明细**：真实接口的 `quantityBalance` / `weightBalance` 是事务内「操作后结存」（可为负，见其测试 `'-1.000'`），
+   桌面端按 `可用 = 操作后 + 本次出库量` 反推可用结存与差额；同时仍兼容原型口径（带 `changeQuantity` / `insufficient`）。
+2. **候选排序**：接口按名称排序，桌面端对搜索结果按「精确 → 前缀 → 包含」再排一次，保证精确名称优先、键盘回车直中。
+
+`createdBy` / `updatedBy` 仍只有用户 id（未知他人的显示名）——见上节，待接口联表或后续补展示名。
+
 ## 与 shared 契约的一处待确认（不阻塞本卡）
 
 `packages/shared` 的 `Movement` 只有 `createdBy` / `updatedBy`（id），没有展示名。
@@ -84,7 +94,7 @@ npm run dev        # 仅 Vite 浏览器预览（无 preload，登录态只留内
 ## 测试与构建
 
 ```bash
-npm test           # 56 passed（组件/页面/表单/内联新建/十进制/409/401/safeStorage 降级）
+npm test           # 60 passed（组件/页面/表单/内联新建/十进制/409/401/safeStorage 降级）
 npm run typecheck  # renderer + electron 两套 tsconfig
 npm run build      # 产物：dist/renderer、dist/electron
 npm run dist       # electron-builder NSIS，产物 release/FactoryMaterial-Desktop-0.1.0-setup.exe
@@ -114,7 +124,7 @@ Windows 或装了 Rosetta 的机器直接 `npm run dist` 即可；安装包未�
 
 ## 2026-11-27 实跑记录
 
-- `npx vitest run` → **11 files / 56 tests passed**。
+- `npx vitest run` → **12 files / 60 tests passed**。
 - `npm run typecheck` → renderer 与 electron 均无错误。
 - `npm run build` → vite 构建成功（276 kB JS / 24.6 kB CSS），`tsc` 生成 `dist/electron/*.js`。
 - 真实 Electron + 本地假 API：登录态经 safeStorage 加密读回 → 首页 `/stats/today` 请求成功；四页与新增/编辑/删除弹窗截图核对（1440×860）通过；

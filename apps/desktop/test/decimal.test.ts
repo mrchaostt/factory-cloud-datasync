@@ -6,6 +6,7 @@ import {
   compareDecimal,
   fromUnits,
   normalizeDecimal,
+  normalizeSignedDecimal,
   subtractDecimal,
   toUnits
 } from '../src/lib/decimal';
@@ -34,6 +35,15 @@ describe('decimal（BigInt 定点，3 位小数）', () => {
     expect(compareDecimal('12.500', '12.501')).toBe(-1);
     expect(compareDecimal('0.000', '0.001')).toBe(-1);
     expect(addDecimal('123456789012345.678', '0.001')).toBe('123456789012345.679');
+  });
+
+  it('支持带符号的展示运算（服务端操作后结存可能为负）', () => {
+    expect(normalizeSignedDecimal('-5.000')).toBe('-5.000');
+    expect(normalizeSignedDecimal('-0.000')).toBe('0.000');
+    expect(normalizeSignedDecimal('5')).toBe('5.000');
+    expect(toUnits('-5.000')).toBe(-5000n);
+    expect(addDecimal('-5.000', '10.000')).toBe('5.000');
+    expect(compareDecimal('-1.000', '0.000')).toBe(-1);
   });
 
   it('大整数往返仍精确', () => {
