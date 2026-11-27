@@ -30,7 +30,11 @@ export interface Movement {
   quantity: string;
   weightKg: string;
   createdBy: string;
+  /** 创建人展示名，服务端按 createdBy 关联 users.display_name 回填 */
+  createdByName: string;
   updatedBy: string;
+  /** 最后修改人展示名，服务端按 updatedBy 关联 users.display_name 回填 */
+  updatedByName: string;
   createdAt: string;
   updatedAt: string;
 }

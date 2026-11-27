@@ -9,7 +9,7 @@ import { StatCard } from '../components/StatCard';
 import { useAppActiveRefresh } from '../hooks/useAppActiveRefresh';
 import { useTodayStats } from '../hooks/useTodayStats';
 import { describeError } from '../lib/apiError';
-import { formatDateFullCN } from '../lib/format';
+import { formatDateFullCNFromISO } from '../lib/format';
 import { colors } from '../theme';
 
 export interface HomeScreenProps {
@@ -53,10 +53,12 @@ export function HomeScreen({ onSessionExpired, sessionInMemory }: HomeScreenProp
         {notice ? (
           <Banner tone="danger" title={notice.title} message={notice.message} actions={actions} />
         ) : null}
-        <View style={styles.dateRow}>
-          <Feather name="calendar" size={13} color={colors.ink3} />
-          <Text style={styles.dateText}>{formatDateFullCN(new Date())}</Text>
-        </View>
+        {stats.data ? (
+          <View style={styles.dateRow}>
+            <Feather name="calendar" size={13} color={colors.ink3} />
+            <Text style={styles.dateText}>{formatDateFullCNFromISO(stats.data.date)}</Text>
+          </View>
+        ) : null}
         {stats.data ? (
           <>
             <StatCard

@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ROOT = path.resolve(HERE, '../src');
+/** App.tsx 位于 src 之外，纳入同一套只读审计 */
+const EXTRA_SOURCE_FILES = [path.resolve(HERE, '../App.tsx')];
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -17,8 +19,8 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-const sources = sourceFiles(SOURCE_ROOT).map((file) => ({
-  file: path.relative(SOURCE_ROOT, file),
+const sources = [...sourceFiles(SOURCE_ROOT), ...EXTRA_SOURCE_FILES].map((file) => ({
+  file: path.relative(path.resolve(HERE, '..'), file),
   text: readFileSync(file, 'utf8'),
 }));
 

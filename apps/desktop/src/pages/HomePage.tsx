@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Direction, StatsToday } from '@factory-cloud-datasnyc/shared';
 import { useApi } from '../lib/api-context';
 import { asApiError } from '../lib/errors';
-import { dateFullCN } from '../lib/format';
+import { dateFullCNFromISO } from '../lib/format';
 import { Banner } from '../components/Banner';
 import { Icon } from '../components/Icon';
 import { Loading } from '../components/EmptyState';
@@ -57,7 +57,7 @@ export function HomePage({
     <div className="home">
       <div className="home-head">
         <div>
-          <div className="home-date">{dateFullCN(new Date())}</div>
+          <div className="home-date">{stats ? dateFullCNFromISO(stats.date) : '—'}</div>
           <p className="home-note">
             数量单位固定为件，重量单位固定为千克；合计由服务端按 numeric 汇总，客户端不做浮点计算。
           </p>

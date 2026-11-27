@@ -446,9 +446,14 @@ const MOVEMENT_COLUMNS = `m.id,
        m.quantity::text as quantity,
        m.weight_kg::text as weight_kg,
        m.created_by,
+       coalesce(created_user.display_name, '') as created_by_name,
        m.updated_by,
+       coalesce(updated_user.display_name, '') as updated_by_name,
        m.created_at,
        m.updated_at`;
+
+const MOVEMENT_JOINS = `left join users created_user on created_user.id = m.created_by
+       left join users updated_user on updated_user.id = m.updated_by`;
 
 const MOVEMENT_RETURNING = `id,
        direction,
@@ -458,7 +463,9 @@ const MOVEMENT_RETURNING = `id,
        quantity::text as quantity,
        weight_kg::text as weight_kg,
        created_by,
+       (select display_name from users where users.id = movements.created_by) as created_by_name,
        updated_by,
+       (select display_name from users where users.id = movements.updated_by) as updated_by_name,
        created_at,
        updated_at`;
 
@@ -476,7 +483,9 @@ function mapMovementRow(row) {
     quantity: row.quantity,
     weightKg: row.weight_kg,
     createdBy: row.created_by,
+    createdByName: row.created_by_name ?? '',
     updatedBy: row.updated_by,
+    updatedByName: row.updated_by_name ?? '',
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   };
@@ -552,7 +561,7 @@ async function findMaterial(client, materialId) {
 
 async function findMovementForWrite(client, id) {
   const { rows } = await client.query(
-    `select ${MOVEMENT_COLUMNS} from movements m where m.id = $1 and m.deleted_at is null`,
+    `select ${MOVEMENT_COLUMNS} from movements m ${MOVEMENT_JOINS} where m.id = $1 and m.deleted_at is null`,
     [id],
   );
   return rows[0] ?? null;
@@ -636,6 +645,7 @@ async function handleListMovements(req, res, searchParams) {
   const listResult = await pool.query(
     `select ${MOVEMENT_COLUMNS}
        from movements m
+       ${MOVEMENT_JOINS}
       where ${whereSql}
       order by m.occurred_on desc, m.id desc
       limit $${params.length + 1} offset $${params.length + 2}`,
@@ -920,7 +930,13 @@ async function handleRequest(req, res) {
   }
   const movementMatch = /^\/movements\/([^/]+)$/.exec(path);
   if (movementMatch) {
-    const id = decodeURIComponent(movementMatch[1]);
+    let id;
+    try {
+      id = decodeURIComponent(movementMatch[1]);
+    } catch {
+      // 非法百分号转义按不存在处理，不把 URIError 抛成 500
+      throw notFound();
+    }
     if (method === 'PATCH') {
       return handleUpdateMovement(req, res, id);
     }

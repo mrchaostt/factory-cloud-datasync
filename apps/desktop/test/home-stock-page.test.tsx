@@ -20,6 +20,7 @@ describe('HomePage', () => {
       createFakeApi({ statsToday: vi.fn(async () => mkStats()) })
     );
     expect(await screen.findByText('513.000')).toBeInTheDocument();
+    expect(screen.getByText('2026年11月27日 星期五')).toBeInTheDocument();
     expect(screen.getByText('1572.500')).toBeInTheDocument();
     expect(screen.getByText('126.000')).toBeInTheDocument();
     expect(screen.getByText('243.600')).toBeInTheDocument();

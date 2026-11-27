@@ -22,8 +22,10 @@ const MOVEMENT: Movement = {
   materialName: '钢丝2.0',
   quantity: '12.500',
   weightKg: '1440.000',
-  createdBy: '李海燕',
-  updatedBy: '李海燕',
+  createdBy: 'u-viewer',
+  createdByName: '李海燕',
+  updatedBy: 'u-viewer',
+  updatedByName: '李海燕',
   createdAt: new Date(2026, 10, 27, 9, 5, 3).toISOString(),
   updatedAt: new Date(2026, 10, 27, 9, 5, 3).toISOString(),
 };

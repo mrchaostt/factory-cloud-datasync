@@ -259,6 +259,31 @@ describe('MovementForm', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('物料名称'));
   });
 
+  it('编辑出库：物料改名后按 materialId 命中结存行', async () => {
+    const record = mkMovement({
+      id: 'mv-rename',
+      direction: 'out',
+      materialId: 'm-1',
+      materialName: '钢丝2.0',
+      quantity: '2.000',
+      weightKg: '0.500'
+    });
+    const api = createFakeApi({
+      quickMaterials: vi.fn(async () => []),
+      listStock: vi.fn(async () =>
+        mkPage([
+          mkStockRow({ materialId: 'm-1', materialName: '钢丝2.0（新名）', balanceQty: '5.000', balanceWeight: '0.750' })
+        ])
+      ),
+      listMaterials: vi.fn(async () => [])
+    });
+    setup({ mode: 'edit', direction: 'out', record, api });
+    await waitFor(() => expect(screen.getByText('不含本条')).toBeInTheDocument());
+    // 5 + 2 = 7，说明按 materialId 命中了改名后的结存行
+    expect(screen.getByText('7.000 件')).toBeInTheDocument();
+    expect(screen.getByText('1.250 千克')).toBeInTheDocument();
+  });
+
   it('编辑出库显示修改人，结存标注「不含本条」并扣除本条', async () => {
     const record = mkMovement({
       id: 'mv-9',
@@ -266,13 +291,20 @@ describe('MovementForm', () => {
       materialId: 'm-1',
       materialName: '钢丝2.0',
       quantity: '2.000',
-      weightKg: '0.500'
+      weightKg: '0.500',
+      createdBy: 'u-other',
+      createdByName: '赵六',
+      updatedBy: 'u-other',
+      updatedByName: '钱七'
     });
     setup({ mode: 'edit', direction: 'out', record });
     await waitFor(() => expect(screen.getByText('不含本条')).toBeInTheDocument());
     expect(screen.getByText('7.000 件')).toBeInTheDocument();
     expect(screen.getByText('1.250 千克')).toBeInTheDocument();
     expect(screen.getByText(/创建人/)).toBeInTheDocument();
+    expect(screen.getByText('赵六')).toBeInTheDocument();
+    expect(screen.getByText('钱七')).toBeInTheDocument();
+    expect(screen.queryByText('u-other')).not.toBeInTheDocument();
     expect(screen.getByText(/最后修改人/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存修改' })).toBeInTheDocument();
   });

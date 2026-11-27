@@ -16,6 +16,15 @@ export function dateFullCN(date: Date = new Date()): string {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEK[date.getDay()]}`;
 }
 
+/** YYYY-MM-DD（服务端 Asia/Shanghai 基准日）→ 2026年11月27日 星期五；非该格式原样返回 */
+export function dateFullCNFromISO(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) {
+    return iso;
+  }
+  return dateFullCN(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
 export function shortDateTime(iso: string | null | undefined): string {
   if (!iso) {
     return '—';

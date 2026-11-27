@@ -172,6 +172,7 @@ export class ApiClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
     let response: ApiResponseLike;
+    let text: string;
     try {
       response = await this.#fetchImpl(url, {
         method,
@@ -179,6 +180,8 @@ export class ApiClient {
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
         signal: controller.signal,
       });
+      // 读 body 也受同一超时约束：网关卡在回包阶段时同样归一为 TIMEOUT
+      text = await response.text();
     } catch (error) {
       if (controller.signal.aborted) {
         throw new ApiError('TIMEOUT', '请求超时，结果未知，请先刷新核对。', { cause: error });
@@ -188,7 +191,6 @@ export class ApiClient {
       clearTimeout(timer);
     }
 
-    const text = await response.text();
     const payload = text.length > 0 ? safeJsonParse(text) : undefined;
 
     if (!response.ok) {

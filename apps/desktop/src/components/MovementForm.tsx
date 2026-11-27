@@ -147,7 +147,10 @@ export function MovementForm({
         if (!active) {
           return;
         }
-        const row = page.items.find((item) => item.materialName === selected.name) ?? null;
+        const row =
+          page.items.find((item) => item.materialId === selected.id) ??
+          page.items.find((item) => item.materialName === selected.name) ??
+          null;
         let quantityBalance = row?.balanceQty ?? '0.000';
         let weightBalance = row?.balanceWeight ?? '0.000';
         const excludingSelf =
@@ -618,10 +621,12 @@ export function MovementForm({
           <div className="form__row--full">
             <div className="form__meta">
               <span>
-                创建人 <b>{actorLabel(record.createdBy)}</b> · {shortDateTime(record.createdAt)}
+                创建人 <b>{record.createdByName.trim() || actorLabel(record.createdBy)}</b> ·{' '}
+                {shortDateTime(record.createdAt)}
               </span>
               <span>
-                最后修改人 <b>{actorLabel(record.updatedBy)}</b> · {shortDateTime(record.updatedAt)}
+                最后修改人 <b>{record.updatedByName.trim() || actorLabel(record.updatedBy)}</b> ·{' '}
+                {shortDateTime(record.updatedAt)}
               </span>
             </div>
           </div>

@@ -53,7 +53,9 @@ export function DeleteDialog({
         if (!active) {
           return;
         }
-        const row = page.items.find((item) => item.materialName === record.materialName);
+        const row =
+          page.items.find((item) => item.materialId === record.materialId) ??
+          page.items.find((item) => item.materialName === record.materialName);
         if (!row) {
           setAfterBalance({ quantity: '0.000', weightKg: '0.000' });
           return;
@@ -137,7 +139,7 @@ export function DeleteDialog({
         { label: '日期', value: record.occurredOn },
         { label: `${label}数量`, value: `${record.quantity} 件` },
         { label: `${label}重量`, value: `${record.weightKg} 千克` },
-        { label: '创建人', value: actorLabel(record.createdBy) },
+        { label: '创建人', value: record.createdByName.trim() || actorLabel(record.createdBy) },
         {
           label: '删除后结存',
           value: afterBalance

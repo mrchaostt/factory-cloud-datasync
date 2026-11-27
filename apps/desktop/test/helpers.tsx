@@ -39,7 +39,9 @@ export function mkMovement(overrides: Partial<Movement> = {}): Movement {
     quantity: '5.000',
     weightKg: '0.750',
     createdBy: 'u-editor',
+    createdByName: '王建国',
     updatedBy: 'u-editor',
+    updatedByName: '王建国',
     createdAt: '2026-11-27T02:00:00.000Z',
     updatedAt: '2026-11-27T03:00:00.000Z',
     ...overrides

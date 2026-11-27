@@ -350,7 +350,9 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(typeof movement.quantity, 'string');
     assert.equal(typeof movement.weightKg, 'string');
     assert.equal(movement.createdBy, editorId);
+    assert.equal(movement.createdByName, '王建国');
     assert.equal(movement.updatedBy, editorId);
+    assert.equal(movement.updatedByName, '王建国');
     assert.match(movement.id, /^[0-9a-f-]{36}$/);
 
     const totalBefore = (await request('GET', '/movements', { token: editorToken })).body.data.total;
@@ -424,6 +426,8 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       filtered.body.data.items.map((row) => row.occurredOn),
       [day.m5, day.m10],
     );
+    assert.equal(filtered.body.data.items[0].createdByName, '王建国');
+    assert.equal(filtered.body.data.items[0].createdBy, editorId);
 
     const pageOne = await request('GET', '/movements?page=1&pageSize=2', { token: editorToken });
     assert.equal(pageOne.status, 200);
@@ -740,6 +744,58 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(failOutRow.materialId, failA.id);
     assert.equal((await stockOf(failA.id)).balanceQty, '0.000');
     assert.equal((await stockOf(failB.id)).balanceQty, '5.000');
+  });
+
+  await t.test('改历史入库物料致旧分组负结存：整事务回滚', async () => {
+    const oldGroup = await createMaterial('旧组负结存A');
+    const newGroup = await createMaterial('旧组负结存B');
+    const oldIn = await createMovement(editorToken, {
+      direction: 'in',
+      occurredOn: day.m12,
+      materialId: oldGroup.id,
+      quantity: '10',
+      weightKg: '10',
+    });
+    assert.equal(oldIn.status, 201);
+    const laterOut = await createMovement(editorToken, {
+      direction: 'out',
+      occurredOn: day.m12,
+      materialId: oldGroup.id,
+      quantity: '6',
+      weightKg: '6',
+    });
+    assert.equal(laterOut.status, 201);
+
+    // 把历史入库改到 B：旧分组 A 只剩出库 6，结存 -6
+    const moved = await request('PATCH', `/movements/${oldIn.body.data.id}`, {
+      token: editorToken,
+      body: { materialId: newGroup.id },
+    });
+    assert.equal(moved.status, 409);
+    assert.equal(moved.body.error.code, 'INSUFFICIENT_STOCK');
+    assert.equal(moved.body.error.details.materialId, oldGroup.id);
+    assert.equal(moved.body.error.details.materialName, '旧组负结存A');
+    assert.equal(moved.body.error.details.quantityBalance, '-6.000');
+
+    const unchanged = await client.query('select material_id from movements where id = $1', [
+      oldIn.body.data.id,
+    ]);
+    assert.equal(unchanged.rows[0].material_id, oldGroup.id);
+    assert.equal((await stockOf(oldGroup.id)).balanceQty, '4.000');
+    assert.equal(await stockOf(newGroup.id), undefined);
+  });
+
+  await t.test('非法百分号转义的流水 id 按 404 处理', async () => {
+    const patched = await request('PATCH', '/movements/%E0%A4%A', {
+      token: editorToken,
+      body: { quantity: '1' },
+    });
+    assert.equal(patched.status, 404);
+    assert.equal(patched.body.error.code, 'NOT_FOUND');
+
+    const deleted = await request('DELETE', '/movements/%E0%A4%A', { token: editorToken });
+    assert.equal(deleted.status, 404);
+    assert.equal(deleted.body.error.code, 'NOT_FOUND');
   });
 
   await t.test('并发出库：串行化后仅一个事务提交（§9-4）', async () => {

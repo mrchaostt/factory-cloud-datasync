@@ -47,8 +47,10 @@ const MOVEMENT: Movement = {
   materialName: '钢丝2.0',
   quantity: '12.500',
   weightKg: '1440.000',
-  createdBy: '李海燕',
-  updatedBy: '李海燕',
+  createdBy: 'u-viewer',
+  createdByName: '李海燕',
+  updatedBy: 'u-viewer',
+  updatedByName: '李海燕',
   createdAt: new Date(2026, 10, 27, 9, 5, 3).toISOString(),
   updatedAt: new Date(2026, 10, 27, 9, 5, 3).toISOString(),
 };
@@ -105,6 +107,7 @@ beforeEach(() => {
 test('首页渲染今日入库/出库统计并显示最后刷新时间', async () => {
   const view = await render(<HomeScreen onSessionExpired={jest.fn()} sessionInMemory={false} />);
   expect(await view.findByText(/513\.000/)).toBeTruthy();
+  expect(view.getByText('2026年11月27日 星期五')).toBeTruthy();
   expect(view.getByText('今日入库')).toBeTruthy();
   expect(view.getByText('今日出库')).toBeTruthy();
   expect(view.getByText(/126\.000/)).toBeTruthy();

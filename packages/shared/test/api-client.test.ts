@@ -223,6 +223,30 @@ test('超时归一为 TIMEOUT', async (t) => {
   await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
 });
 
+test('响应体读取阶段超时同样归一为 TIMEOUT', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    timeoutMs: 12_000,
+    fetchImpl: (_url, init) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(new Error('aborted while reading body')));
+          }),
+      }),
+  });
+
+  const pending = client.statsToday();
+  // 让 fetch 先 resolve，请求停在读取响应体阶段
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(12_000);
+  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
+});
+
 test('网络异常归一为 NETWORK_ERROR', async () => {
   const client = new ApiClient({
     baseUrl: 'https://api.example.com',

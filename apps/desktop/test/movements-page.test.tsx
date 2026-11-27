@@ -48,6 +48,24 @@ describe('MovementsPage', () => {
     expect(screen.getByText('共 25 条流水 · 每页 20 条')).toBeInTheDocument();
   });
 
+  it('创建人优先展示接口返回的展示名而非 UUID', async () => {
+    const api = createFakeApi({
+      listMovements: vi.fn(async () =>
+        mkPage([
+          mkMovement({
+            id: 'mv-show',
+            createdBy: 'u-other',
+            createdByName: '赵六'
+          })
+        ])
+      )
+    });
+    setup(api);
+    await screen.findByText('钢丝2.0');
+    expect(screen.getByText('赵六')).toBeInTheDocument();
+    expect(screen.queryByText('u-other')).not.toBeInTheDocument();
+  });
+
   it('翻页只取当页且筛选条不重建', async () => {
     const api = createFakeApi({
       listMovements: vi.fn(async (query) =>

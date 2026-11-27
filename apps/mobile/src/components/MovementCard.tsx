@@ -36,7 +36,7 @@ export function MovementCard({ item }: MovementCardProps) {
       </View>
       <View style={styles.foot}>
         <Feather name="user" size={12} color={colors.ink3} />
-        <Text style={styles.footText}>创建人 {item.createdBy}</Text>
+        <Text style={styles.footText}>创建人 {item.createdByName.trim() || item.createdBy}</Text>
         <Text style={styles.footTime}>{formatIsoTime(item.createdAt)}</Text>
       </View>
     </View>

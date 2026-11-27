@@ -26,7 +26,7 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
         <tbody>
           {items.map((item) => {
             const isIn = item.direction === 'in';
-            const actor = actorLabel(item.createdBy);
+            const actor = item.createdByName.trim() || actorLabel(item.createdBy);
             return (
               <tr key={item.id} data-id={item.id}>
                 <td className="col-muted">{item.occurredOn}</td>
