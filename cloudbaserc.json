@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.cloudbase.net/cli/cloudbaserc.schema.json",
+  "version": "2.1",
+  "envId": "handsome-coral-d3gfzgcs3fa4cb26c",
+  "region": "ap-shanghai",
+  "functionRoot": "cloudfunctions",
+  "functions": [
+    {
+      "name": "material-api",
+      "type": "HTTP",
+      "runtime": "Nodejs24.11",
+      "memorySize": 256,
+      "timeout": 30,
+      "installDependency": false,
+      "buildStrategy": "zip",
+      "envVariables": {
+        "PGHOST": "{{env.PGHOST}}",
+        "PGPORT": "{{env.PGPORT}}",
+        "PGDATABASE": "{{env.PGDATABASE}}",
+        "PGUSER": "{{env.PGUSER}}",
+        "PGPASSWORD": "{{env.PGPASSWORD}}",
+        "PGPOOL_MAX": "3",
+        "JWT_SECRET": "{{env.JWT_SECRET}}"
+      }
+    }
+  ],
+  "gateway": {
+    "routes": [
+      {
+        "path": "/material-api",
+        "target": "function:material-api",
+        "enableAuth": false,
+        "enablePathTransmission": false
+      }
+    ]
+  }
+}
