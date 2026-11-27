@@ -129,7 +129,7 @@ stockRow:    走查物料-script 10.000 件 20.000 千克 0.000 件 0.000 千克
   "bannerText": "网络不可用，记录未保存网络不可用，请检查连接后重试。", "serverRecords": 0 }
 ```
 
-## 4. 平台行为实测（临时探针函数，已删除）
+## 4. 平台行为实测（临时探针函数）
 
 为在凭据到位前先钉住平台不确定项，部署了一个临时 HTTP 函数 `deploy-probe`（同样的
 `scf_bootstrap` + Nodejs24.11 + `installDependency:false`），实测后删除：
@@ -145,8 +145,16 @@ stockRow:    走查物料-script 10.000 件 20.000 千克 0.000 件 0.000 千克
 结论：现有函数代码（按 `url.pathname` 路由 `/health`、`/auth/login` 等）无需改造；
 部署后客户端基址为 `https://<app 域>/material-api`。
 
-遗留：删除探针函数后，app 域上的 `/probe` 路由仍残留（`tcb routes delete` 对该域静默无效，
-`tcb deploy --only gateway` 不回收），已在控制台侧标记待清理，不影响 `material-api` 路由。
+白名单来源实测（PG 实例内网地址为空，只能走「外网 IPv4＋白名单」）：
+
+| 来源 | IP | 用途 |
+|---|---|---|
+| 本机公网出口 | `67.230.161.234` | 本机跑 seed/账号/迁移校验脚本 |
+| 云函数出口 | `49.235.84.193` | 部署后 `material-api` 连库（`GET /probe/ip` 两次一致） |
+
+探针函数当前**保留在环境里**用于白名单联调，`material-api` 上线并验证后删除；删除后 app 域上的
+`/probe` 路由可能残留（`tcb routes delete` 对该域静默无效，`tcb deploy --only gateway` 不回收），
+需控制台清理或忽略，不影响 `material-api` 路由。
 
 ## 5. 待执行（凭据到位后）
 
