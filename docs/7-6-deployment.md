@@ -170,7 +170,10 @@ npm run export:android -w @factory-cloud-datasnyc/mobile  # → Android Bundled 
 - `scripts/acceptance-e2e.mjs`：§9 十条 + 物料三键，全部走 HTTP（不直连库），对任意 `API_BASE_URL` 可跑，
   输出 `[PASS]/[FAIL]` 清单与可选 `--json` 报告。
 - `scripts/desktop-walkthrough.mjs`：CDP 驱动真实 Electron，完成「登录 → 首页 → 流水 → 结存 →
-  内联新建物料 → 新增入库 → 回查流水/结存」并逐屏截图。
+  内联新建物料 → 新增入库 → 回查流水/结存」并逐屏截图；对云 API 的走查证据（10 张）已持久化到
+  `docs/7-6-walkthrough/`（2026-11-28 #7-7 重跑，含冷启动常用物料 chips 的表单页），顺序：
+  `01-login` / `02-home` / `03-movements` / `04-stock` / `05-editor-empty` / `05b-create-material-confirm` /
+  `06-editor-filled` / `07-after-save` / `08-movements-after-save` / `09-stock-after-save`。
 
 ## 3. 本地验证结果（嵌入式 PostgreSQL）
 
@@ -260,7 +263,7 @@ VIEWER_USERNAME=viewer01 VIEWER_PASSWORD=*** \
 
 # 6) 桌面端对云 API 实机走查 + 移动端 export 指向同一地址
 WALK_API_BASE_URL="$BASE" WALK_USERNAME=editor01 WALK_PASSWORD=*** WALK_CLEAR_SESSION=1 \
-  node scripts/desktop-walkthrough.mjs
+  WALK_OUT_DIR=docs/7-6-walkthrough node scripts/desktop-walkthrough.mjs
 EXPO_PUBLIC_API_BASE_URL="$BASE" npm run export:android -w @factory-cloud-datasnyc/mobile
 ```
 
@@ -320,7 +323,7 @@ curl -s <app 域>/material-api/health    # → {"data":{"status":"ok","database"
 | 项 | 结果 |
 |---|---|
 | 云上 §9 十条 + 物料三键（`scripts/acceptance-e2e.mjs`） | **10/10 PASS**（运行号 e2e1795799861533） |
-| 桌面端实机走查（CDP，对云 API） | ok=true：登录→流水→结存→内联新建→入库 10/20→复核；10 张截图在 `.tmp/walk-cloud/` |
+| 桌面端实机走查（CDP，对云 API） | ok=true：登录→流水→结存→内联新建→入库 10/20→复核；10 张截图在 `docs/7-6-walkthrough/` |
 | 移动端 export 同址 | `Android Bundled 658 modules`，`.hbc` 1.6MB；`test:unit` 32 passed |
 | 函数执行权（云上 `proacl` 实测） | anon/authenticated/service_role 均 `false`，owner `true` |
 | 负结存错误跨平台透传 | `ERROR: {"code":"NOT_FOUND",...} (SQLSTATE P0002)` 可被适配层还原 |
@@ -338,3 +341,40 @@ curl -s <app 域>/material-api/health    # → {"data":{"status":"ok","database"
 - `scripts/test/foundation.test.mjs` 目前在嵌入式 PG 上失败（`role "anon" does not exist`）：
   该测试直接重放全部迁移，而加固迁移 REVOKE 了云上才有的角色；本轮范围禁碰 `scripts/` 与既有加固迁移，
   未修，建议后续在测试里补同名空角色（与 `material-api/test/api.test.mjs` 的做法一致）。
+
+## 8. 常用物料冷启动兜底与走查证据持久化（#7-7，2026-11-28）
+
+Astra 对已部署 API 实测 `GET /materials/quick?direction=out` 返回空列表：云库 `movements=0`（E2E 数据已清理），
+纯实时聚合在新环境必然为空，客户第一天录单就看不到原型里写死的常用 chips。这是体验回退，不是接口错误。
+
+修复（不动 `materials`、不伪造 `movements`）：
+
+- 新增迁移 `20261128140000_material_quick_seed.sql`：独立小表 `material_quick_seed(direction, rank, material_name)`，
+  写入老板批准的两个方向 Top10（与 `design/prototype/js/core/demo-data.js` 逐字一致，含「钢丝3.8（82B)」全/半角括号），
+  并对 `anon` / `authenticated` 收回读权限、开启 RLS。
+- `GET /materials/quick`：先取该方向未删除流水的使用频次 Top10（同次数按最近发生、名称、id），
+  不足 10 条时按种子 `rank` 补齐并跳过已出现的物料；兜底只取主数据里真实存在的同名物料，
+  保证 chips 带回可用的 `material_id`。真实数据充足后自动退化为纯频次，响应契约不变。
+- 规则与维护口径写在 `cloudfunctions/material-api/README.md`。
+
+落地与实测：
+
+```bash
+tcb db pg migration up -e handsome-coral-d3gfzgcs3fa4cb26c
+# → + 20261128140000_material_quick_seed.sql（task-d200d95b1a8247b5）
+tcb fn deploy material-api --force    # → deployed successfully
+curl -s "$BASE/materials/quick?direction=in"  -H "authorization: Bearer <editor>"
+curl -s "$BASE/materials/quick?direction=out" -H "authorization: Bearer <editor>"
+```
+
+| 项 | 结果 |
+|---|---|
+| 云上 `quick?direction=in`（movements=0） | 10 条：钢丝2.2 / 1.95 / 1.6 / 4.8 / 3.8（82B) / 1.4 / 2.1 / 1.75 / 3.2 / 4.0（与种子逐字一致，id 均来自 materials） |
+| 云上 `quick?direction=out`（movements=0） | 10 条：1.95 / 1.6 / 2.2 / 3.8（82B) / 4.0 / 4.8 / 1.75 / 2.05 / 3.0 / 2.1（同上） |
+| 本机 material-api 测试 | `node --test test/api.test.mjs test/execute-pgsql.test.mjs test/quick-fallback.test.mjs` → 35 passed（含空库逐字一致、频次优先、软删排除、种子表客户端不可读） |
+| 根 `npm test` | 退出码 0：shared 25/25，scripts 9 pass + 1 skip（未设 `MATERIALS_XLSX`） |
+| 走查截图持久化 | `scripts/desktop-walkthrough.mjs` 对云 API 重跑 ok=true，10 张截图在 `docs/7-6-walkthrough/`（约 800K） |
+| 云上 §9 回归（本次部署后复跑） | 10/10 PASS（运行号 e2e1795801968474），含「物料-Top10 quick 按次数排序、上限 10、查看员可读」 |
+
+截图口径：`WALK_OUT_DIR=docs/7-6-walkthrough`（仓库内持久路径，替换此前 `.tmp/walk-cloud/`）；
+走查产生的物料/流水在留证后已清理，云库恢复 `movements=0`，便于 Astra 复核冷启动表现。
