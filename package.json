@@ -1,0 +1,29 @@
+{
+  "name": "factory-cloud-datasnyc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "工厂物料入出库管理：Electron 桌面端 + Expo 手机端 + CloudBase HTTP 云函数共享工程",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @factory-cloud-datasnyc/shared",
+    "test": "npm run build && npm run test:unit && npm run test:integration",
+    "test:unit": "node --test \"packages/shared/dist/test/**/*.test.js\"",
+    "test:integration": "node --test \"scripts/test/**/*.test.mjs\"",
+    "seed:materials": "node scripts/seed-materials.mjs",
+    "create:accounts": "node scripts/create-accounts.mjs",
+    "reset:password": "node scripts/reset-password.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "embedded-postgres": "16.14.0-beta.17",
+    "pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}

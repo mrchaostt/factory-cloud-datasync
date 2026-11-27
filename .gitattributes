@@ -1,0 +1,4 @@
+# CloudBase 启动脚本必须是 LF 换行（见最小实现文档 §8）
+scf_bootstrap text eol=lf
+*.sh text eol=lf
+*.sql text eol=lf
