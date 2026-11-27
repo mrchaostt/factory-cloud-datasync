@@ -35,7 +35,10 @@ python3 -m http.server 8899
 `钢丝2.0` 只剩 5.000 件 / 0.750 千克，用于演示 409；`镀锌钢丝4.0` 故意不在主数据里，用于演示「新建物料」确认。
 
 > 分页每页条数：桌面 6 条、手机 5 条（真实默认 20 条）。原型为了在一屏内看到翻页/加载更多而调小，不是业务规则。
-> 常用物料置顶取演示流水频次最高的 6 个，顺序固定：`钢丝2.0`、`钢丝1.5`、`围甲1.8`、`铁丝4.0`、`钢丝1.6`、`镀锌铁2.8`。
+> 常用物料按**方向**各取 Top10（演示期静态写死，来自 Excel「明细表」11577 条按方向计次），表单里常驻 chips，下拉默认候选与 chips 同源同序：
+> 出库 `钢丝1.95 钢丝1.6 钢丝2.2 钢丝3.8（82B) 钢丝4.0 钢丝4.8 钢丝1.75 钢丝2.05 钢丝3.0 钢丝2.1`；
+> 入库 `钢丝2.2 钢丝1.95 钢丝1.6 钢丝4.8 钢丝3.8（82B) 钢丝1.4 钢丝2.1 钢丝1.75 钢丝3.2 钢丝4.0`。
+> 一旦开始打字，候选即切为按匹配度排序，chips/默认候选不参与搜索结果。
 
 ---
 
@@ -90,7 +93,7 @@ design/prototype/
 | Windows | 登录 | `desktop.html?page=login` | 用户名 + 密码，预建账号，无注册/找回 |
 | Windows | 首页 | `desktop.html?page=home` | 今日入库/出库的记录数、总数量、总重量 + 新增入库/新增出库 |
 | Windows | 流水 | `desktop.html?page=movements` | 搜索筛选、分页、编辑、删除确认 |
-| Windows | 结存 | `desktop.html?page=stock` | 按物料名称显示累计入库/出库/当前结存（数量与重量） |
+| Windows | 结存 | `desktop.html?page=stock` | 按物料名称显示累计入库/出库/当前结存（数量与重量），带分页（与流水同一控件与 page/pageSize 契约） |
 | Android | 登录 | `mobile.html?page=login` | 查看员登录 |
 | Android | 首页 | `mobile.html?page=home` | 同桌面端统计，无写入口 |
 | Android | 流水 | `mobile.html?page=movements` | 搜索筛选、加载更多、下拉刷新 |
@@ -112,8 +115,8 @@ URL 参数：
 | 5 | 断网 / 401 且表单保留 | `desktop.html?page=movements&open=create-in&demo=offline`、`...&demo=401` | `mobile.html?page=movements&demo=offline`、`?page=stock&demo=401` | 保存/刷新失败有明确提示；401 点「重新登录」后回到原表单（桌面内容回填）或原页面（手机正常加载，不再 401） |
 | 6 | 超时（结果未知） | `desktop.html?page=movements&open=create-in&demo=timeout` | — | 提示「结果未知，请先刷新流水核对」，动作按钮为「核对流水」 |
 | 7 | 新物料确认 | `desktop.html?page=movements&open=create-in&demo=newcode` | — | 预填 `镀锌钢丝4.0`，保存时弹出「新建物料『镀锌钢丝4.0』？」，可选「返回修改」/「确认新建」；编辑流水改成未知名称时同样弹这个确认 |
-| 8 | 物料搜索选择器＋常用置顶 | `desktop.html?page=movements&open=create-in` | — | 物料框获焦即列出 6 个常用置顶（顺序固定）；输入 `钢丝` 后置顶让位、候选按匹配度排序；上下键移动、回车选中 |
-| 9 | 保存并继续 | `desktop.html?page=movements&open=create-in` | — | 保存后保留方向与日期、清空物料/数量/重量、焦点回物料框（并摊开常用置顶） |
+| 8 | 物料选择器＋常用 chips | `desktop.html?page=movements&open=create-in` | — | 表单常驻当前方向的 10 个常用 chips，点击即选中（回填并高亮）；点物料框展开的下拉默认候选＝同方向 Top10；输入 `钢丝` 后切换为匹配度排序（chips/默认候选让位）；上下键移动、回车选中 |
+| 9 | 保存并继续 | `desktop.html?page=movements&open=create-in` | — | 保存后保留方向与日期、清空物料/数量/重量、焦点回物料框；chips 随方向保持，不自动摊开下拉 |
 | 10 | 创建人 / 最后修改人 | `desktop.html?page=movements`、`...&open=edit:mv-017` | `mobile.html?page=movements` | 流水行显示创建人；编辑弹窗显示最后修改人 |
 | 11 | 手机端常驻最后刷新时间 | — | `mobile.html?page=home` | 头部常驻「最后刷新 HH:mm:ss」，刷新中显示「刷新中…」 |
 
@@ -145,9 +148,9 @@ URL 参数：
 | `movement-table` | `js/components/movement-table.js` | 桌面流水表格：日期/方向/物料名称/数量/重量/创建人/操作 | `{ items: Movement[], onEdit?(id), onDelete?(id), showActions? }` | `HTMLElement` |
 | `movement-list` | `js/components/movement-list.js` | 手机流水卡片列表 + 加载更多，只读 | `{ items, total?, hasMore?, loadingMore?, onLoadMore? }` | `HTMLElement` |
 | `stock-table` | `js/components/stock-table.js` | 结存视图：桌面表格 / 手机卡片，累计入库、累计出库、当前结存 | `{ variant: 'desktop'\|'mobile', items: StockRow[], onLoadMore?, hasMore?, loadingMore?, total? }` | `HTMLElement` |
-| `material-selector` | `js/components/material-selector.js` | 物料搜索选择器：按名称搜索、键盘上下/回车、选中确认；空关键字时平铺常用置顶（不分组、不分类别）；无精确匹配时给出「新建物料『X』」入口 | `{ value?, placeholder?, pinned?: string[], getMatches?(keyword): string[], onPick?(name), onCreate?(keyword), onInput?(keyword), hintText?, emptyText? }` | `{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }` |
+| `material-selector` | `js/components/material-selector.js` | 物料搜索选择器：按名称搜索、键盘上下/回车、选中确认；空关键字时平铺当前方向常用 Top10（不分组、不分类别，`pinned` 可传函数以随方向变化）；无精确匹配时给出「新建物料『X』」入口 | `{ value?, placeholder?, pinned?: string[] \| (() => string[]), getMatches?(keyword): string[], onPick?(name), onCreate?(keyword), onInput?(keyword), hintText?, emptyText? }` | `{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }` |
 | `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过可出库量；编辑态可标注「不含本条」 | `{ name, quantity, weightKg, exists, excludingSelf?, compare?: { quantity, weightKg } }` | `HTMLElement` |
-| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新物料确认（新增与编辑同一确认流）、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, commonMaterials(): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
+| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 当前方向 10 个常用 chips（点击即选中）+ 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新物料确认（新增与编辑同一确认流）、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, quickMaterials(direction): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
 | `refresh-stamp` | `js/components/refresh-stamp.js` | 数据时间/刷新状态，可带刷新按钮 | `{ at: Date\|null, refreshing?, error?, label?, compact?, onRefresh? }` | `HTMLElement` |
 | `pull-refresh` | `js/components/pull-refresh.js` | 手机端下拉刷新手势与状态（下拉刷新/松开刷新/刷新中） | `{ scrollEl, onRefresh(): Promise\|void, threshold? }` | `{ busy(bool), destroy() }` |
 | `demo-panel` | `js/components/demo-panel.js` | 原型演示开关（非产品功能） | `{ switches: Array<{key,label,checked}>, onToggle(key,checked), onReset?, hint? }` | `HTMLElement` |
@@ -159,7 +162,7 @@ URL 参数：
 | `js/core/dom.js` | 元素构造与时间格式化 | `h(tag, props, children)`、`icon(name,size)`、`clock/clockShort/dateISO/dateCN/dateFullCN` |
 | `js/core/decimal.js` | 十进制字符串定点运算（BigInt，3 位小数），全程无浮点 | `parse/format/normalize/isValid/isPositive/add/sub/units` |
 | `js/core/demo-data.js` | 演示物料名称（Excel 种子）+ 17 条流水（相对今天生成） | `build()` |
-| `js/core/store.js` | 模拟 API：延迟、鉴权、错误码、库存校验、物料候选 | `login/logout/listMovements/createMovement/updateMovement/deleteMovement/listStock/statsToday/balanceFor/movementById/searchMaterials/commonMaterials/createMaterial/materialExists/setDemo/reset` |
+| `js/core/store.js` | 模拟 API：延迟、鉴权、错误码、库存校验、按页取数、物料候选 | `login/logout/listMovements/createMovement/updateMovement/deleteMovement/listStock/statsToday/balanceFor/movementById/searchMaterials/quickMaterials/createMaterial/materialExists/setDemo/reset` |
 
 页面 → 组件拓扑：
 
@@ -194,7 +197,7 @@ URL 参数：
 | `movement-table` | `<MovementTable />` | `{ items: MovementDTO[], onEdit?(id), onDelete?(id), showActions? }` | 行内操作只抛事件 |
 | `movement-list` | `<MovementList />` + RN `FlatList` | `{ items, total, hasMore, loadingMore, onLoadMore }` | 手机端建议 `FlatList` + `onEndReached` |
 | `stock-table` | `<StockTable />` | `{ items: StockRowDTO[], variant }` | 桌面表格 / 手机卡片两种渲染 |
-| `material-selector` | `<MaterialSelector />` | `{ value, onChange(name), onPick?(name), pinned, search(keyword), candidates, loading, onCreate?(name) }` | 原型为受控输入 + 同步候选；React 改为受控 + 异步候选（防抖后调主数据 `GET /materials?keyword=`），`pinned` 由服务端聚合提供 |
+| `material-selector` | `<MaterialSelector />` | `{ value, onChange(name), onPick?(name), pinned, search(keyword), candidates, loading, onCreate?(name) }` | 原型为受控输入 + 同步候选；React 改为受控 + 异步候选（防抖后调 `GET /materials?keyword=`），`pinned` 按当前方向由服务端聚合提供；chips 在表单层渲染（与 `pinned` 同源） |
 | `balance-hint` | `<BalanceHint />` | `{ name, quantity, weightKg, exists, compare? }` | 只展示；真实结存由 `GET /stock?name=` 提供 |
 | `movement-form` | `<MovementForm />` | `{ mode, direction, defaultValues?, record?, onSubmit(payload), onSaved(intent), onCancel, error? }` | 推荐 react-hook-form + `packages/shared` 的 zod schema；`draft` → `defaultValues` |
 | `refresh-stamp` | `<RefreshStamp />` | `{ at, refreshing, error?, label?, compact?, onRefresh? }` | 与查询状态同源 |
@@ -207,11 +210,14 @@ URL 参数：
 2. **错误归一化**：组件只接收 `{ code, message, details }`（`VALIDATION_ERROR / UNAUTHORIZED / FORBIDDEN / NOT_FOUND / INSUFFICIENT_STOCK / NETWORK_ERROR / TIMEOUT / INTERNAL_ERROR`），由 api client 统一转换；提示文案与动作在页面层决定（见 §8 映射）。
 3. **计算留在服务端**：`quantity`、`weightKg` 及所有合计一律字符串展示；前端不得 `parseFloat` 求和。原型里的 `decimal.js` 只用于本地演示与 409 文案中的差额展示，接入后应删除或仅保留格式化。
 
-### 6.3 常用置顶（pinned）的接入口径
+### 6.3 常用物料 Top10（pinned）的接入口径
 
-原型里 `store.commonMaterials()` 在数据重置时按演示流水频次算一次（频次降序，同频按首次出现先后，取前 6 个），
-录入新流水不重算，因此候选顺序稳定、不跳动。真实系统由服务端聚合（例如近 90 天流水按物料名称 `count` 降序取 6 个，
-并列时按首次出现时间），客户端只接收 `pinned: string[]`，不本地计算。
+老板二次走查裁决（覆盖此前「6 个稳定高频」）：下拉默认候选与表单 chips 同步＝**当前方向** Top10。
+原型演示期由 `js/core/demo-data.js` 的 `quick` 静态写死两份清单（按 Excel「明细表」11577 条按方向计次得出），
+`store.quickMaterials(direction)` 原样返回、不随录入变化，因此顺序稳定不跳动；切换方向即换清单。
+
+实现阶段改由服务端聚合提供（例如 `GET /materials/quick?direction=in|out&limit=10`，按近 90 天该方向流水条数降序，
+并列按首次出现时间），客户端只接收 `pinned: string[]`（随方向变化），不本地计算；打字时仍切为匹配度排序。
 
 ### 6.4 设计令牌对接
 
@@ -260,11 +266,25 @@ interface StatsDTO {
   out: { recordCount: number; quantity: string; weightKg: string };
 }
 
-interface MaterialOptionDTO {   // 候选：常用置顶 + 搜索命中（均为名称字符串）
-  pinned: string[];             // 常用置顶，顺序即展示顺序
-  matches: string[];            // 关键字非空时的候选，已按匹配度排序
+interface MaterialOptionDTO {   // 候选：当前方向常用 Top10 + 搜索命中（均为名称字符串）
+  direction: Direction;        // 清单所属方向（入库 / 出库各一套 Top10）
+  pinned: string[];            // 当前方向常用 Top10，顺序即展示顺序（与 chips 同源）
+  matches: string[];           // 关键字非空时的候选，已按匹配度排序
 }
 ```
+
+列表接口（流水 / 结存）统一按页取数，与真实 API 一致：
+
+```text
+GET /movements?page&pageSize&keyword&direction&from&to
+GET /stock?page&pageSize&keyword
+  page      默认 1，从 1 开始
+  pageSize  默认 20，上限 100
+  返回      { items, total, page, pageSize }   —— 只含当页数据，total 为筛选后的总条数
+```
+
+原型里 `store.listMovements(query)` / `store.listStock(query)` 就是这个入口（延迟 + 同样的默认值/上限裁剪），
+桌面端翻页只重绘列表体与分页器，筛选条不重建，等价于真实前端的「只请求当页 + 局部刷新」。
 
 写请求字段：`direction, occurredOn, materialName, quantity, weightKg`
 （创建人/修改人/时间由服务端维护，客户端不可传）。
@@ -297,8 +317,8 @@ interface MaterialOptionDTO {   // 候选：常用置顶 + 搜索命中（均为
 | §3 桌面四页：登录/首页/流水/结存 | `desktop.html`，左侧导航切换 |
 | §3 手机四页：登录/首页/流水/结存 | `mobile.html`，底部标签切换 |
 | §3 首页＝今日记录数/总数量/总重量 + 新增入口 | 两张统计卡 + 右上「新增入库/新增出库」 |
-| §3 流水＝新增、搜索筛选、分页、编辑、删除确认 | 页面操作行 + 筛选条 + 表格 + 分页 + 弹窗 |
-| §3 结存＝累计入库/出库/当前结存（数量与重量） | 结存表/卡按**物料名称**单键分组，数量与重量分列 |
+| §3 流水＝新增、搜索筛选、分页、编辑、删除确认 | 页面操作行 + 筛选条 + 表格 + 分页 + 弹窗；翻页/筛选按下页取数、只重绘列表 |
+| §3 结存＝累计入库/出库/当前结存（数量与重量） | 结存表/卡按**物料名称**单键分组，数量与重量分列；桌面结存同样分页（page/pageSize 同契约） |
 | §7 保存期间禁用按钮 | 提交时三个按钮禁用、主按钮变「保存中…」 |
 | §7 成功后才提示成功并刷新 | 成功 toast + 列表/统计刷新 |
 | §7 网络失败/401/403/409/500 明确提示 | 见 §8 映射 |
@@ -329,7 +349,7 @@ interface MaterialOptionDTO {   // 候选：常用置顶 + 搜索命中（均为
 ```bash
 cd design/prototype && python3 -m http.server 8899     # 静态服务
 # 另一个终端用 CDP 驱动 Chrome（脚本为一次性验证脚本，未提交）
-node /tmp/proto-test-7-1.mjs       # 主流程 81 项
+node /tmp/proto-test-7-1.mjs       # 主流程 98 项
 node /tmp/proto-regress-7-1.mjs    # 深链、编辑态与主数据写入回归 42 项
 ```
 
@@ -338,24 +358,28 @@ node /tmp/proto-regress-7-1.mjs    # 深链、编辑态与主数据写入回归 
 ```text
 desktop: 登录 → 首页统计 3 条 / 513.000 件 / 1572.500 千克，出库 3 条 / 126.000 件 / 243.600 千克
 desktop: 流水 17 条 / 6 条每页 / 3 页，行内有创建人，表头只有「物料名称」
-desktop: 物料框获焦 → 6 个常用置顶，顺序稳定（钢丝2.0 / 钢丝1.5 / 围甲1.8 / 铁丝4.0 / 钢丝1.6 / 镀锌铁2.8）
+desktop: 流水翻页只取当页：第 2 页 6 条与第 1 页不重叠；筛选条节点未重建（局部刷新）；筛选「钢丝2.0」重置到第 1 页 3 条
+desktop: 出库表单常驻 10 个出库 chips（钢丝1.95 起，顺序与清单一致），标注「出库常用」；点物料框默认候选＝同一清单
+desktop: 点 chip「钢丝1.6」→ 输入框回填、chip 高亮、出库结存 14.000 件 / 2212.000 千克
 desktop: 输入「钢丝2.0」→ 候选只剩命中项、精确匹配第一、无「新建物料」；输入「钢丝1.」→ 上下键 + 回车选中第 2 项
-desktop: 输入后置顶让位（候选里没有围甲1.8），Esc 只关候选不关表单
+desktop: 输入后 chips/默认候选让位（候选里没有围甲1.8），Esc 只关候选不关表单
 desktop: 选中钢丝2.0 → 当前结存 5.000 件 / 0.750 千克
 desktop: 409「『钢丝2.0』数量不足」，可用结存 5.000 / 0.750，超出 5.000 件，字段值保留
 desktop: 改小数量后保存成功，列表 18 条；结存钢丝2.0 变 4.000 件 / 0.250 千克
-desktop: 保存并继续 → 保留方向与日期、清空物料/数量/重量、焦点回物料框，置顶顺序不变
+desktop: 保存并继续 → 保留方向与日期、清空物料/数量/重量、焦点回物料框；chips 切为入库 Top10、不自动摊开下拉，入库下拉默认候选与 chips 同序
 desktop: 编辑视图显示「最后修改人」；删除确认含「界面无法恢复」
 desktop: 输入「镀锌钢丝4.0」→「新建物料『镀锌钢丝4.0』」→ 确认新建 → 入候选、结存 0 → 保存成功（20 条）
 desktop: 断网提示 + 表单保留；401 → 重新登录 → 回原表单且回填；超时提示「结果未知，请先刷新流水核对」
 desktop: 空数据（流水/结存/统计）全部为空态或 0
+desktop: 结存分页：共 11 条 / 每页 6 条 / 第 1 页 6 行 → 第 2 页 5 行且不重叠 → 翻回第 1 页
+store:   默认 pageSize=20、上限 100；listMovements 页 1/2 各 6 条不重叠（total=17）；listStock 6 + 3 条不重叠（total=9）
 mobile:  登录 → 首页两张统计卡，常驻「最后刷新 hh:mm:ss」
 mobile:  流水 5 条/页、按物料名称显示、加载更多到 10 条、搜索「钢丝2.0」命中 3 条
 mobile:  下拉手势出现「刷新中…」并更新时间
 mobile:  结存卡按物料名称展示累计入库/出库/当前结存（数量+重量），钢丝2.0 为 5.000/0.750
 mobile:  无编辑/删除/新增按钮，长按菜单被阻止
 mobile:  断网 / 401 提示 + 重新登录回到原页面；空数据空态
-result:  81 passed, 0 failed（主流程）
+result:  98 passed, 0 failed（主流程）
 
 regress: 手机 ?page=movements / ?page=stock 登录后落在对应页（active tab 与列表一致）
 regress: 手机 ?page=stock&demo=401 → 401 → 重新登录 → 回到结存页且正常加载，不再是 401 循环
@@ -375,8 +399,8 @@ regress: 桌面 ?demo=401（不带 open）重登后正常进首页，不重复�
 result:  42 passed, 0 failed；两端无 JS 运行时报错
 ```
 
-截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/流水/结存、新增出库（物料框获焦摊开常用置顶，保存按钮仍可见）、
-输入搜索、409、手机登录/首页/流水/结存，布局与数字均符合预期。
+截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/流水/结存（含第 2 页）、新增出库（10 个出库 chips 常驻 + 数量/重量可见、
+保存按钮仍可见）、切到入库后的 chips 与下拉 Top10、输入搜索、409、手机登录/首页/流水/结存，布局与数字均符合预期。
 
 ### 结构化自检清单（无头浏览器不可用时按此逐项点）
 
@@ -388,14 +412,17 @@ result:  42 passed, 0 failed；两端无 JS 运行时报错
 | 桌面流水 | 筛选 + 翻页 + 空态 | 关键字只按物料名称过滤；共 N 条与页码一致；筛选无结果时给空态 |
 | 桌面流水 | 编辑 | 弹窗底部显示创建人与最后修改人 |
 | 桌面流水 | 删除 | 二次确认含「界面无法恢复」与删除后结存 |
-| 桌面表单 | 物料选择器 | 空框获焦列 6 个常用置顶；输入后置顶让位、按匹配度排序；↑↓ 移动、回车选中；Esc 只关候选 |
+| 桌面表单 | 常用 chips | 当前方向常驻 10 个 chips（两方向清单不同、顺序固定）；点击即选中并高亮；改方向 chips 立即换清单 |
+| 桌面表单 | 物料选择器 | 点物料框展开的下拉默认候选＝当前方向 Top10（与 chips 同序）；输入后切匹配度排序、chips/默认候选不挡结果；↑↓ 移动、回车选中；Esc 只关候选 |
 | 桌面表单 | 新建物料 | 无精确匹配时出现「新建物料『X』」，确认后入候选；重名/查看员不可新建；编辑改成未知名称也必须走同一确认，取消不写主数据 |
 | 桌面表单 | 切换入库/出库 | 标签变「入库/出库数量·重量」，单位仍为件/千克 |
 | 桌面表单 | 出库超量 | 409 提示含物料名称、可用结存、不足项与差额，输入不清空 |
 | 桌面表单 | 编辑出库行 | 结存块标「不含本条」（钢丝2.0 为 60.000 件 / 9.000 千克）；原数量不报警；改超量时 409 的可用量与差额自洽 |
 | 桌面表单 | 断网/401/超时 | 三种提示文案与动作各不相同；401 登录后回填 |
-| 桌面表单 | 保存并继续 | 方向/日期保留，物料/数量/重量清空，焦点在物料框且摊开常用置顶 |
+| 桌面表单 | 保存并继续 | 方向/日期保留，物料/数量/重量清空，焦点在物料框；chips 按方向保持，不自动摊开下拉 |
 | 桌面结存 | 分组与合计 | 每个物料名称一行；结存=入库−出库（数量与重量） |
+| 桌面结存 | 分页 | 与流水同一翻页控件；第 2 页只显示剩余行，页间不重复；搜索后回到第 1 页 |
+| 桌面流水 | 按页取数 | 翻页/筛选时筛选条不重建（输入不丢），只换列表与页码；共 N 条口径与实际总条数一致 |
 | 手机全部页面 | 写入口 | 无新增/编辑/删除按钮、无长按菜单、无 FAB |
 | 手机流水/结存 | 刷新 | 头部常驻最后刷新时间；下拉出现「刷新中…」；加载更多累加 |
 | 手机全部页面 | 状态 | 断网/401/空数据均有明确提示与可恢复动作 |
