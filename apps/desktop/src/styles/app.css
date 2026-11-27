@@ -1,0 +1,554 @@
+/* 应用外壳：真实 Electron 窗口内铺满，等价原型 .win-body 之后的布局 */
+.app-root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-2);
+  min-height: 0;
+}
+
+.app-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--surface-2);
+}
+
+.app-side {
+  flex: 0 0 210px;
+  width: 210px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px 12px;
+  background: var(--side);
+  color: #cfdde7;
+  user-select: none;
+}
+
+.side-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px 16px;
+}
+
+.side-brand__mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.side-brand__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  letter-spacing: 0.01em;
+}
+
+.side-brand__sub {
+  font-size: 11px;
+  color: #93aabb;
+  margin-top: 1px;
+}
+
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #c2d3de;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+
+.nav-item.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+  box-shadow: inset 2px 0 0 #7fb3d5;
+}
+
+.nav-item .ic {
+  color: #8fa9ba;
+}
+
+.nav-item.is-active .ic {
+  color: #cfe4f2;
+}
+
+.side-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.side-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.avatar {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #2c5a76;
+  color: #eaf3f9;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.side-user__name {
+  font-size: 12px;
+  color: #eaf2f7;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.side-user__role {
+  font-size: 10.5px;
+  color: #8fa9ba;
+  line-height: 1.3;
+}
+
+.side-logout {
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  background: transparent;
+  color: #b9cdda;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.side-logout:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+
+.side-note {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #7d95a5;
+  padding: 0 2px;
+}
+
+/* ---------- 主区 ---------- */
+.app-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-2);
+}
+
+.app-topbar {
+  flex: 0 0 62px;
+  height: 62px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 22px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.page-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.page-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.3;
+}
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+
+.app-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.page-banner:empty {
+  display: none;
+}
+
+.app-content__view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.page-actions__hint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-actions__spacer {
+  flex: 1;
+}
+
+/* ---------- 卡片 / 面板 ---------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.card__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.card__hint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* ---------- 首页 ---------- */
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.home-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 2px 2px 0;
+}
+
+.home-date {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-note {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.6;
+  max-width: 520px;
+}
+
+.home-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.home-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--line-2);
+  background: rgba(255, 255, 255, 0.6);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
+.home-foot .ic {
+  color: var(--ink-4);
+}
+
+/* ---------- 登录 ---------- */
+.login-screen {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.login {
+  display: grid;
+  grid-template-columns: 1.06fr 0.94fr;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+
+.login-brand {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 38px 36px;
+  background: var(--side);
+  color: #dfeaf2;
+  overflow: hidden;
+}
+
+.login-brand::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: radial-gradient(120% 90% at 100% 100%, #000 10%, transparent 72%);
+  pointer-events: none;
+}
+
+.login-brand__top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-brand__mark {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+
+.login-brand__suite {
+  font-size: 11.5px;
+  color: #93aabb;
+  letter-spacing: 0.04em;
+}
+
+.login-brand__mid {
+  position: relative;
+}
+
+.login-brand__title {
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff;
+  letter-spacing: -0.01em;
+}
+
+.login-brand__desc {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: #a9c0ce;
+  max-width: 330px;
+}
+
+.login-points {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 26px;
+}
+
+.login-point {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: #c3d6e2;
+  line-height: 1.5;
+}
+
+.login-point .ic {
+  margin-top: 1px;
+  color: #7fb3d5;
+}
+
+.login-brand__foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #7d95a5;
+  letter-spacing: 0.02em;
+}
+
+.login-form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 30px;
+  background: var(--surface);
+  overflow: auto;
+}
+
+.login-box {
+  width: 340px;
+  max-width: 100%;
+}
+
+.login-box__title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.login-box__sub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
+.login-box__form {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.login-box__form .input {
+  height: 38px;
+}
+
+.login-box__submit {
+  height: 38px;
+  margin-top: 3px;
+}
+
+.login-settings {
+  margin-top: 16px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 9px 11px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.login-settings summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ink-2);
+  user-select: none;
+}
+
+.login-settings__body {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.login-settings__row {
+  display: flex;
+  gap: 6px;
+}
+
+.login-settings__row .input {
+  height: 30px;
+  font-size: 12px;
+}
+
+.login-settings__row .btn {
+  height: 30px;
+  flex: 0 0 auto;
+}
+
+.login-error {
+  margin-top: 2px;
+}
+
+@media (max-width: 1080px) {
+  .app-side {
+    flex-basis: 190px;
+    width: 190px;
+  }
+
+  .login {
+    grid-template-columns: 1fr 0.9fr;
+  }
+}
