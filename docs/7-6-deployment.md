@@ -129,36 +129,58 @@ stockRow:    走查物料-script 10.000 件 20.000 千克 0.000 件 0.000 千克
   "bannerText": "网络不可用，记录未保存网络不可用，请检查连接后重试。", "serverRecords": 0 }
 ```
 
-## 4. 待执行（凭据到位后）
+## 4. 平台行为实测（临时探针函数，已删除）
+
+为在凭据到位前先钉住平台不确定项，部署了一个临时 HTTP 函数 `deploy-probe`（同样的
+`scf_bootstrap` + Nodejs24.11 + `installDependency:false`），实测后删除：
+
+| 观察点 | 实测结果 |
+|---|---|
+| HTTP 函数运行时 | `process.version = v24.11.1`，`/var/lang/node24/bin/node` 生效 |
+| 访问域名 | `https://handsome-coral-d3gfzgcs3fa4cb26c-1542663628.ap-shanghai.app.tcloudbase.com`（app 域） |
+| 路由前缀 | `enablePathTransmission:false` 时 `GET /probe/health` → 函数收到 `req.url=/health`（前缀被剥掉） |
+| 路由声明方式 | 必须用 `tcb deploy --only gateway`（按 `cloudbaserc.json` 的 gateway 收口）；`tcb routes add` 对 app 域报「system internal domain 不支持手工创建」 |
+| 反例 | `tcb fn deploy --httpFn --path /probe` 自动建出的路由挂在 `*.service.tcloudbase.com` 且类型为 `SCF`，访问返回 `FUNCTIONS_PARAM_INVALID`，不可用于 HTTP 函数 |
+
+结论：现有函数代码（按 `url.pathname` 路由 `/health`、`/auth/login` 等）无需改造；
+部署后客户端基址为 `https://<app 域>/material-api`。
+
+遗留：删除探针函数后，app 域上的 `/probe` 路由仍残留（`tcb routes delete` 对该域静默无效，
+`tcb deploy --only gateway` 不回收），已在控制台侧标记待清理，不影响 `material-api` 路由。
+
+## 5. 待执行（凭据到位后）
 
 ```bash
 # 1) 载入本机凭据（不回显）
 set -a; . ~/.config/factory-datasnyc/pg.env; set +a
 export JWT_SECRET="$(openssl rand -base64 48)"
 
-# 2) 云函数部署（环境变量经 {{env.*}} 模板注入，密钥不入仓）
-tcb fn deploy material-api --httpFn --force
+# 2) 云函数部署（cloudbaserc.json 里的环境变量是 {{env.*}} 模板，口令不入仓）
+tcb fn deploy material-api --force
 
-# 3) 网关路由（若未随部署创建）
-tcb routes add -e <envId> --data '{"domain":"<默认域名>","routes":[{"path":"/material-api","upstreamResourceType":"WEB_SCF","upstreamResourceName":"material-api","enableAuth":false}]}'
+# 3) 网关路由（声明式收口，落在 app 域）
+tcb deploy --only gateway
 
 # 4) 链路验证
-curl -s https://<默认域名>/material-api/health          # → {"data":{"status":"ok","database":"up"}}
+BASE=https://handsome-coral-d3gfzgcs3fa4cb26c-1542663628.ap-shanghai.app.tcloudbase.com/material-api
+curl -s "$BASE/health"        # → {"data":{"status":"ok","database":"up"}}
+curl -s -X POST "$BASE/auth/login" -H 'content-type: application/json' \
+  -d '{"username":"editor01","password":"***"}'   # → {"data":{"token":"...","user":{...}}}
 
 # 5) 云上 §9 验收
-API_BASE_URL=https://<默认域名>/material-api \
-EDITOR_USERNAME=editor01 EDITOR_PASSWORD=... VIEWER_USERNAME=viewer01 VIEWER_PASSWORD=... \
+API_BASE_URL="$BASE" EDITOR_USERNAME=editor01 EDITOR_PASSWORD=*** \
+VIEWER_USERNAME=viewer01 VIEWER_PASSWORD=*** \
   node scripts/acceptance-e2e.mjs --json .tmp/acceptance-cloud.json
 
 # 6) 桌面端对云 API 实机走查 + 移动端 export 指向同一地址
-WALK_API_BASE_URL=https://<默认域名>/material-api WALK_USERNAME=editor01 WALK_PASSWORD=... \
+WALK_API_BASE_URL="$BASE" WALK_USERNAME=editor01 WALK_PASSWORD=*** WALK_CLEAR_SESSION=1 \
   node scripts/desktop-walkthrough.mjs
-EXPO_PUBLIC_API_BASE_URL=https://<默认域名>/material-api npm run export:android -w @factory-cloud-datasnyc/mobile
+EXPO_PUBLIC_API_BASE_URL="$BASE" npm run export:android -w @factory-cloud-datasnyc/mobile
 ```
 
 移动端 APK：EAS 云构建需 Expo 账号，按主控决定暂缓，先以 `expo export` + 只读接口联调留证，APK 列为待办。
 
-## 5. 凭据与安全
+## 6. 凭据与安全
 
 - `PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD/JWT_SECRET` 全部经 `{{env.*}}` 模板注入，
   `cloudbaserc.json` 只有变量名，没有任何口令；函数侧 `PGPOOL_MAX=3`、`connectionTimeoutMillis=3000`、
