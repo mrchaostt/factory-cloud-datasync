@@ -9,7 +9,7 @@
  *   draft?: { occurredOn, materialName, quantity, weightKg } | null,
  *   record?: Movement | null,                 // 编辑时的原记录（展示创建人/最后修改人）
  *   today?: string,                           // 默认今天的 YYYY-MM-DD
- *   commonMaterials: () => string[],          // 常用置顶名称（顺序固定）
+ *   quickMaterials: (direction) => string[],  // 当前方向的常用物料 Top10（chips 与下拉默认候选同源）
  *   searchMaterials: (keyword: string) => string[],   // 按匹配度排好的候选名称
  *   isKnownMaterial: (name: string) => boolean,
  *   ensureMaterial: (name: string) => Promise<string|null>,  // 确认并新建；返回采用的名称，取消返回 null
@@ -57,7 +57,7 @@ window.Proto = window.Proto || {};
       draft: null,
       record: null,
       today: P.dom.dateISO(new Date()),
-      commonMaterials: function () { return []; },
+      quickMaterials: function () { return []; },
       searchMaterials: function () { return []; },
       isKnownMaterial: function () { return true; },
       ensureMaterial: function (name) { return Promise.resolve(name); },
@@ -173,22 +173,59 @@ window.Proto = window.Proto || {};
       saveBtn
     ]);
 
+    /* ---------- 当前方向常用物料 chips ---------- */
+    const chipsSlot = h('div', { class: 'quick-picks' });
+
+    function chipNodes() {
+      return Array.prototype.slice.call(chipsSlot.querySelectorAll('.quick-pick'));
+    }
+
+    function markChips() {
+      const picked = value.materialName.trim();
+      chipNodes().forEach(function (node) {
+        const active = node.dataset.name === picked;
+        node.classList.toggle('is-active', active);
+        node.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    function renderChips() {
+      P.dom.clear(chipsSlot);
+      const list = opts.quickMaterials(value.direction) || [];
+      if (!list.length) return;
+      chipsSlot.appendChild(h('span', { class: 'quick-picks__label' },
+        value.direction === 'in' ? '入库常用' : '出库常用'));
+      list.forEach(function (name) {
+        chipsSlot.appendChild(h('button', {
+          class: 'quick-pick',
+          type: 'button',
+          'aria-pressed': 'false',
+          dataset: { name: name },
+          title: '选用 ' + name,
+          onClick: function () { applyMaterial(name); }
+        }, name));
+      });
+      markChips();
+    }
+
     /* ---------- 物料选择器 ---------- */
     const selector = P.components.materialSelector({
       value: value.materialName,
       placeholder: '输入名称搜索，或从常用物料中选',
-      pinned: opts.commonMaterials(),
+      pinned: function () { return opts.quickMaterials(value.direction); },
       getMatches: function (keyword) { return opts.searchMaterials(keyword); },
       onPick: function (name) {
         value.materialName = name;
         dirty = true;
         syncBalance();
+        markChips();
         qtyInput.focus();
       },
       onInput: function (keyword) {
         value.materialName = keyword;
         dirty = true;
         syncBalance();
+        markChips();
       },
       onCreate: async function (keyword) {
         const name = await requestMaterial(keyword);
@@ -214,6 +251,7 @@ window.Proto = window.Proto || {};
       selector.setValue(name);
       dirty = true;
       syncBalance();
+      markChips();
       qtyInput.focus();
     }
 
@@ -233,7 +271,8 @@ window.Proto = window.Proto || {};
         h('div', { class: 'field form__row--full' }, [
           h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '物料']),
           selector.el,
-          h('div', { class: 'field__hint' }, '按名称搜索，候选直接从物料主数据取；没有的名称可新建')
+          chipsSlot,
+          h('div', { class: 'field__hint' }, '点常用物料直接选中；也可输入名称搜索，没有的名称可新建')
         ]),
         h('div', { class: 'field' }, [
           qtyLabel,
@@ -301,6 +340,7 @@ window.Proto = window.Proto || {};
       saveBtn.textContent = opts.mode === 'edit' ? '保存修改' : '保存' + label;
       continueBtn.textContent = '保存并继续';
 
+      renderChips();
       syncBalance();
       syncMeta();
     }
@@ -468,10 +508,9 @@ window.Proto = window.Proto || {};
       focusMaterial();
     }
 
-    /* 焦点回物料框并直接摊开常用置顶：单条录入时省一次点击 */
+    /* 焦点回物料框（常用 chips 常驻，不自动摊开下拉，避免挡住数量/重量） */
     function focusMaterial() {
       selector.focus();
-      if (!selector.getValue()) selector.open();
     }
 
     sync();

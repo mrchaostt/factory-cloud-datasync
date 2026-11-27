@@ -31,6 +31,8 @@ window.Proto = window.Proto || {};
 
   let renderTicket = 0;
   let refs = {};
+  /* 列表页壳：翻页/筛选只重绘列表体与分页器，不重建筛选条 */
+  const listShells = { movements: null, stock: null };
   let demoBootApplied = false;
 
   /* ================= 公共小件 ================= */
@@ -71,6 +73,8 @@ window.Proto = window.Proto || {};
   }
 
   function renderLoadError(err) {
+    listShells.movements = null;
+    listShells.stock = null;
     const actions = [];
     if (err.code === 'UNAUTHORIZED') {
       actions.push({
@@ -417,6 +421,8 @@ window.Proto = window.Proto || {};
 
   function goto(page) {
     app.page = page;
+    listShells.movements = null;
+    listShells.stock = null;
     Object.keys(refs.navButtons || {}).forEach(function (key) {
       refs.navButtons[key].classList.toggle('is-active', key === page);
     });
@@ -495,11 +501,70 @@ window.Proto = window.Proto || {};
 
   /* ================= 流水 ================= */
 
+  /* 页面壳只搭一次：翻页/筛选走 loadMovementsPage，筛选条不重建、不丢输入 */
+  function movementsShell() {
+    if (listShells.movements) return listShells.movements;
+
+    const hintEl = h('span', { class: 'page-actions__hint' }, '');
+    const bodySlot = h('div', null);
+    const pagerSlot = h('div', null);
+
+    const search = C.searchBar({
+      keyword: movers.keyword,
+      direction: movers.direction,
+      from: movers.from,
+      to: movers.to,
+      onSubmit: function (values) {
+        Object.assign(movers, values, { page: 1 });
+        loadMovementsPage();
+      },
+      onReset: function () {
+        Object.assign(movers, { keyword: '', direction: '', from: '', to: '', page: 1 });
+        loadMovementsPage();
+      }
+    });
+
+    const actions = h('div', { class: 'page-actions' }, [
+      hintEl,
+      h('span', { class: 'page-actions__spacer' }),
+      h('button', {
+        class: 'btn btn--in', type: 'button',
+        onClick: function () { openForm({ mode: 'create', direction: 'in' }); }
+      }, [icon('plus', 14), '新增入库']),
+      h('button', {
+        class: 'btn btn--out', type: 'button',
+        onClick: function () { openForm({ mode: 'create', direction: 'out' }); }
+      }, [icon('plus', 14), '新增出库'])
+    ]);
+
+    listShells.movements = {
+      hintEl: hintEl,
+      bodySlot: bodySlot,
+      pagerSlot: pagerSlot,
+      actions: actions,
+      card: h('div', { class: 'card' }, [search, bodySlot, pagerSlot])
+    };
+    return listShells.movements;
+  }
+
   async function renderMovements() {
-    const ticket = ++renderTicket;
     chrome('流水', '新增 / 查询 / 修改 / 删除全厂出入库流水');
-    dom.clear(refs.viewEl).appendChild(loadingNode());
     updateStamp();
+    if (!listShells.movements) {
+      const shell = movementsShell();
+      dom.clear(refs.viewEl);
+      refs.viewEl.appendChild(shell.actions);
+      refs.viewEl.appendChild(shell.card);
+    }
+    await loadMovementsPage();
+  }
+
+  /* 按页取数：只请求并渲染当页（page/pageSize 交给 store，等价 GET /movements） */
+  async function loadMovementsPage() {
+    const shell = listShells.movements;
+    if (!shell) return;
+    const ticket = ++renderTicket;
+    dom.clear(shell.bodySlot).appendChild(loadingNode());
 
     let data;
     try {
@@ -513,33 +578,19 @@ window.Proto = window.Proto || {};
 
     movers.total = data.total;
     movers.page = data.page;
+    shell.hintEl.textContent = '共 ' + data.total + ' 条流水 · 每页 ' + data.pageSize + ' 条';
 
-    const search = C.searchBar({
-      keyword: movers.keyword,
-      direction: movers.direction,
-      from: movers.from,
-      to: movers.to,
-      onSubmit: function (values) {
-        Object.assign(movers, values, { page: 1 });
-        renderMovements();
-      },
-      onReset: function () {
-        Object.assign(movers, { keyword: '', direction: '', from: '', to: '', page: 1 });
-        renderMovements();
-      }
-    });
-
-    let body;
+    dom.clear(shell.bodySlot);
     if (!data.items.length) {
       const filtered = !!(movers.keyword || movers.direction || movers.from || movers.to);
-      body = C.emptyState({
+      shell.bodySlot.appendChild(C.emptyState({
         title: filtered ? '没有符合条件的流水' : '暂无流水记录',
         description: filtered
           ? '试试更换关键字，或清空方向与日期筛选。'
           : '新增入库或出库后，记录会按日期倒序显示在这里。'
-      });
+      }));
     } else {
-      body = C.movementTable({
+      shell.bodySlot.appendChild(C.movementTable({
         items: data.items,
         onEdit: function (id) {
           const record = store.movementById(id);
@@ -557,44 +608,67 @@ window.Proto = window.Proto || {};
           }
           confirmDelete(record);
         }
-      });
+      }));
     }
 
-    const pager = data.total > 0
-      ? C.pagination({
+    dom.clear(shell.pagerSlot);
+    if (data.total > 0) {
+      shell.pagerSlot.appendChild(C.pagination({
         page: data.page,
         pageSize: data.pageSize,
         total: data.total,
-        onChange: function (page) { movers.page = page; renderMovements(); }
-      })
-      : null;
-
-    const actions = h('div', { class: 'page-actions' }, [
-      h('span', { class: 'page-actions__hint' }, '共 ' + data.total + ' 条流水 · 每页 ' + data.pageSize + ' 条'),
-      h('span', { class: 'page-actions__spacer' }),
-      h('button', {
-        class: 'btn btn--in', type: 'button',
-        onClick: function () { openForm({ mode: 'create', direction: 'in' }); }
-      }, [icon('plus', 14), '新增入库']),
-      h('button', {
-        class: 'btn btn--out', type: 'button',
-        onClick: function () { openForm({ mode: 'create', direction: 'out' }); }
-      }, [icon('plus', 14), '新增出库'])
-    ]);
-
-    dom.clear(refs.viewEl);
-    refs.viewEl.appendChild(actions);
-    refs.viewEl.appendChild(h('div', { class: 'card' }, [search, body, pager]));
+        onChange: function (page) { movers.page = page; loadMovementsPage(); }
+      }));
+    }
     updateStamp();
   }
 
   /* ================= 结存 ================= */
 
+  function stocksShell() {
+    if (listShells.stock) return listShells.stock;
+
+    const bodySlot = h('div', null);
+    const pagerSlot = h('div', null);
+
+    const search = C.searchBar({
+      keyword: stocks.keyword,
+      fields: ['keyword'],
+      onSubmit: function (values) {
+        stocks.keyword = values.keyword;
+        stocks.page = 1;
+        loadStockPage();
+      },
+      onReset: function () {
+        stocks.keyword = '';
+        stocks.page = 1;
+        loadStockPage();
+      }
+    });
+
+    listShells.stock = {
+      bodySlot: bodySlot,
+      pagerSlot: pagerSlot,
+      card: h('div', { class: 'card' }, [search, bodySlot, pagerSlot])
+    };
+    return listShells.stock;
+  }
+
   async function renderStock() {
-    const ticket = ++renderTicket;
     chrome('结存', '按物料名称汇总累计入库 / 累计出库 / 当前结存');
-    dom.clear(refs.viewEl).appendChild(loadingNode());
     updateStamp();
+    if (!listShells.stock) {
+      dom.clear(refs.viewEl).appendChild(stocksShell().card);
+    }
+    await loadStockPage();
+  }
+
+  /* 按页取数：结存与流水同一套 page/pageSize 契约与翻页控件 */
+  async function loadStockPage() {
+    const shell = listShells.stock;
+    if (!shell) return;
+    const ticket = ++renderTicket;
+    dom.clear(shell.bodySlot).appendChild(loadingNode());
 
     let data;
     try {
@@ -609,40 +683,27 @@ window.Proto = window.Proto || {};
     stocks.total = data.total;
     stocks.page = data.page;
 
-    const search = C.searchBar({
-      keyword: stocks.keyword,
-      fields: ['keyword'],
-      onSubmit: function (values) {
-        stocks.keyword = values.keyword;
-        stocks.page = 1;
-        renderStock();
-      },
-      onReset: function () {
-        stocks.keyword = '';
-        stocks.page = 1;
-        renderStock();
-      }
-    });
-
-    const body = data.items.length
-      ? C.stockTable({ variant: 'desktop', items: data.items })
-      : C.emptyState({
+    dom.clear(shell.bodySlot);
+    if (!data.items.length) {
+      shell.bodySlot.appendChild(C.emptyState({
         title: stocks.keyword ? '没有匹配的物料结存' : '暂无结存数据',
         description: stocks.keyword
           ? '试试更换关键字，或清空搜索条件。'
           : '录入入库流水后，这里按物料名称显示累计入库、累计出库与当前结存。'
-      });
+      }));
+    } else {
+      shell.bodySlot.appendChild(C.stockTable({ variant: 'desktop', items: data.items }));
+    }
 
-    const pager = data.total > 0
-      ? C.pagination({
+    dom.clear(shell.pagerSlot);
+    if (data.total > 0) {
+      shell.pagerSlot.appendChild(C.pagination({
         page: data.page,
         pageSize: data.pageSize,
         total: data.total,
-        onChange: function (page) { stocks.page = page; renderStock(); }
-      })
-      : null;
-
-    dom.clear(refs.viewEl).appendChild(h('div', { class: 'card' }, [search, body, pager]));
+        onChange: function (page) { stocks.page = page; loadStockPage(); }
+      }));
+    }
     updateStamp();
   }
 
@@ -669,7 +730,7 @@ window.Proto = window.Proto || {};
           direction: direction,
           draft: draft,
           record: record,
-          commonMaterials: store.commonMaterials,
+          quickMaterials: store.quickMaterials,
           searchMaterials: store.searchMaterials,
           isKnownMaterial: store.materialExists,
           ensureMaterial: confirmNewMaterial,

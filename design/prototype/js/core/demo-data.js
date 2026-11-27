@@ -29,6 +29,13 @@ window.Proto = window.Proto || {};
     return { on: P.dom.dateISO(d), at: d.toISOString() };
   }
 
+  /* 当前方向的常用物料 Top10（演示期静态写死：按 Excel「明细表」11577 条按方向计次得出）。
+     实现阶段改为服务端按方向聚合返回，客户端不再自带清单。 */
+  const QUICK = {
+    out: ['钢丝1.95', '钢丝1.6', '钢丝2.2', '钢丝3.8（82B)', '钢丝4.0', '钢丝4.8', '钢丝1.75', '钢丝2.05', '钢丝3.0', '钢丝2.1'],
+    in: ['钢丝2.2', '钢丝1.95', '钢丝1.6', '钢丝4.8', '钢丝3.8（82B)', '钢丝1.4', '钢丝2.1', '钢丝1.75', '钢丝3.2', '钢丝4.0']
+  };
+
   const LINES = [
     // [天前, 时, 分, 方向, 物料名称, 数量, 重量, 创建人]
     [7, 8, 20, 'in', '钢丝1.5', '12.000', '1440.000', '王建国'],
@@ -83,6 +90,7 @@ window.Proto = window.Proto || {};
 
   P.demoData = {
     build: build,
-    materials: MATERIALS
+    materials: MATERIALS,
+    quick: QUICK
   };
 })(window.Proto);

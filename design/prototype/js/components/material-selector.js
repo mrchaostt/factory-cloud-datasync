@@ -5,12 +5,12 @@
  * 入参：{
  *   value?: string,                        // 已选物料名称（编辑态 / 草稿回填）
  *   placeholder?: string,
- *   pinned?: string[],                     // 常用置顶名称，顺序即展示顺序；空关键字时展示
+ *   pinned?: string[] | (() => string[]),  // 默认候选（当前方向常用，顺序即展示顺序）；空关键字时展示
  *   getMatches?: (keyword: string) => string[],   // 关键字非空时的候选，调用方已按匹配度排序
  *   onPick?: (name: string) => void,
  *   onCreate?: (keyword: string) => void,  // 点「新建物料『X』」；确认与落库由调用方负责
  *   onInput?: (keyword: string) => void,
- *   hintText?: string,                     // 空关键字（常用置顶）时的底部提示
+ *   hintText?: string,                     // 空关键字（常用候选）时的底部提示
  *   emptyText?: string
  * }
  * 返回：{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }
@@ -129,7 +129,8 @@ window.Proto = window.Proto || {};
 
     function open(nextKeyword) {
       const key = nextKeyword === undefined ? keyword() : String(nextKeyword || '').trim();
-      const pinned = (opts.pinned || []).filter(function (name) { return !!name; });
+      const pinned = (typeof opts.pinned === 'function' ? opts.pinned() : (opts.pinned || []))
+        .filter(function (name) { return !!name; });
       const matches = key && typeof opts.getMatches === 'function' ? (opts.getMatches(key) || []) : [];
 
       currentKey = key;

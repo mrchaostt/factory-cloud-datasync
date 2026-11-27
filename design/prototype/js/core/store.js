@@ -38,14 +38,12 @@ window.Proto = window.Proto || {};
     let user = null;
     let lastUpdatedAt = null;
     let seq = 0;
-    let common = [];
 
     function reset() {
       const data = P.demoData.build();
       master = data.materials;
       rows = data.movements;
       seq = rows.length;
-      common = computeCommon(6);
       user = null;
       lastUpdatedAt = null;
       demo.empty = false;
@@ -189,26 +187,6 @@ window.Proto = window.Proto || {};
       return master.find(function (m) { return m.trim().toLowerCase() === key; }) || null;
     }
 
-    /* 常用置顶：按演示流水频次降序，同频按首次出现先后；只在数据重置时算一次，
-       录入新流水不改变顺序，避免候选来回跳动（真实系统由服务端按频次聚合）。 */
-    function computeCommon(limit) {
-      const stat = new Map();
-      rows.forEach(function (r) {
-        if (r.deletedAt) return;
-        const key = r.materialName.trim().toLowerCase();
-        const hit = stat.get(key);
-        if (hit) hit.count += 1;
-        else stat.set(key, { name: r.materialName.trim(), count: 1, first: stat.size });
-      });
-      return Array.from(stat.values())
-        .sort(function (a, b) {
-          if (a.count !== b.count) return b.count - a.count;
-          return a.first - b.first;
-        })
-        .slice(0, limit)
-        .map(function (item) { return item.name; });
-    }
-
     /* ---------- 鉴权 ---------- */
 
     async function login(username, password) {
@@ -233,7 +211,9 @@ window.Proto = window.Proto || {};
       lastUpdatedAt = null;
     }
 
-    /* ---------- 流水查询 ---------- */
+    /* ---------- 流水查询 ----------
+       按页取数（对齐 GET /movements?page&pageSize）：默认 page=1、pageSize=20，上限 100，
+       只返回当页 items 与 total，调用方不整表重算。 */
 
     async function listMovements(query) {
       const q = query || {};
@@ -276,6 +256,8 @@ window.Proto = window.Proto || {};
       };
     }
 
+    /* 按页取数（对齐 GET /stock?page&pageSize）：默认 page=1、pageSize=20，上限 100，
+       只返回当页分组与 total。 */
     async function listStock(query) {
       const q = query || {};
       const keyword = String(q.keyword || '').trim().toLowerCase();
@@ -497,9 +479,10 @@ window.Proto = window.Proto || {};
         .map(function (item) { return item.name; });
     }
 
-    /* 常用置顶（按演示流水频次，最多 6 个，顺序固定） */
-    function commonMaterials() {
-      return common.slice();
+    /* 当前方向的常用物料 Top10（演示期静态清单；实现阶段由服务端按方向聚合计次提供） */
+    function quickMaterials(direction) {
+      const list = (P.demoData.quick || {})[direction === 'out' ? 'out' : 'in'] || [];
+      return list.slice();
     }
 
     function materialExists(name) {
@@ -544,7 +527,7 @@ window.Proto = window.Proto || {};
       balanceFor: balanceFor,
       movementById: movementById,
       searchMaterials: searchMaterials,
-      commonMaterials: commonMaterials,
+      quickMaterials: quickMaterials,
       createMaterial: createMaterial,
       materialExists: materialExists,
       allMaterials: allMaterials,

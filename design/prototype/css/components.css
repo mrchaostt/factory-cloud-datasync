@@ -1,7 +1,7 @@
 /* 组件层：与 JS 组件一一对应
    banner / modal / toast / stat-card / empty-state / pagination / search-bar /
    movement-table / movement-list / stock-table / material-selector / balance-hint /
-   movement-form / refresh-stamp / demo-panel */
+   movement-form（含常用物料 chips） / refresh-stamp / demo-panel */
 
 /* ============ banner 提示条 ============ */
 .banner {
@@ -919,6 +919,46 @@
   font-size: 10.5px;
   color: var(--ink-4);
   letter-spacing: .02em;
+}
+
+/* 常用物料快捷 chips（当前方向 Top10，点击即选中该物料） */
+.quick-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quick-picks__label {
+  font-size: 11px;
+  color: var(--ink-3);
+  letter-spacing: .02em;
+}
+
+.quick-pick {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.quick-pick:hover {
+  border-color: var(--brand-2);
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.quick-pick.is-active {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
 }
 
 /* ============ balance-hint 当前结存 ============ */
