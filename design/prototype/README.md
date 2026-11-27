@@ -1,0 +1,356 @@
+# 工厂物料入出库管理 · 两端可点击原型
+
+Windows 桌面端与 Android 手机端共 8 个页面的静态 HTML 原型，用于验收页面结构、字段与交互状态。
+纯静态 HTML + CSS + 原生 JS：无构建、无外部依赖、无真实接口，内置演示数据。
+
+- 依据：《工厂物料入出库管理_最小实现文档》§3（角色与页面）、§7（客户端要求）
+- 范围：只做页面与状态；不做 Electron / Expo 工程、云函数、数据库、真实请求
+- 边界：不实现文档外功能（无导出、无账号管理、无离线缓存、无批次/单价/金额）
+
+---
+
+## 1. 打开方式
+
+直接双击 `index.html`，或在仓库根目录起一个静态服务后打开（推荐，避免个别浏览器对 `file://` 的限制）：
+
+```bash
+cd design/prototype
+python3 -m http.server 8899
+# 浏览器打开 http://127.0.0.1:8899/index.html
+```
+
+`index.html` 是走查入口，包含两端入口卡片与「11 个必现状态」的直达链接。
+也可以直接打开 `desktop.html` / `mobile.html`。
+
+演示账号（登录页已预填，密码全部为 `demo1234`）：
+
+| 端 | 用户名 | 角色 | 说明 |
+|---|---|---|---|
+| Windows | `editor01` / `editor02` | editor 录入员 | 王建国 / 赵明，可写 |
+| Android | `viewer01` | viewer 查看员 | 李海燕，只读 |
+
+演示数据：17 条流水，日期相对「今天」生成，因此「今日统计」始终有值；`C-3011 / M10×40` 只剩
+5.000 件 / 0.750 千克，用于演示 409；`G-7788` 故意不在物料主数据里，用于演示「新物料」确认。
+
+> 分页每页条数：桌面 6 条、手机 5 条（真实默认 20 条）。原型为了在一屏内看到翻页/加载更多而调小，不是业务规则。
+
+---
+
+## 2. 目录结构
+
+```text
+design/prototype/
+├── index.html               # 走查入口：两端入口 + 11 状态直达链接
+├── desktop.html             # Windows 桌面端外壳（窗口框 + 挂载点）
+├── mobile.html              # Android 手机端外壳（手机框 + 挂载点）
+├── css/
+│   ├── tokens.css           # 设计令牌：颜色/字体/圆角/阴影
+│   ├── base.css             # 重置、排版、通用控件（按钮/输入/分段/徽标）
+│   ├── components.css       # 组件样式，与 js/components 一一对应
+│   ├── desktop.css          # 桌面窗口框、侧边栏、顶栏、首页、登录
+│   ├── mobile.css           # 手机框、状态栏、头部、滚动区、标签栏
+│   └── entry.css            # 走查入口页
+├── js/
+│   ├── core/
+│   │   ├── dom.js           # h()/icon()/日期时间格式化
+│   │   ├── decimal.js       # 十进制字符串定点运算（BigInt，3 位小数）
+│   │   ├── demo-data.js     # 演示数据（物料主数据 + 17 条流水）
+│   │   └── store.js         # 内存数据层：模拟 API（延迟/鉴权/错误码/库存校验）
+│   ├── components/          # 16 个组件，每个文件一个组件
+│   │   ├── banner.js            ├── stat-card.js        ├── stock-table.js
+│   │   ├── modal.js             ├── empty-state.js      ├── autocomplete.js
+│   │   ├── toast.js             ├── pagination.js       ├── balance-hint.js
+│   │   ├── search-bar.js        ├── movement-table.js   ├── movement-form.js
+│   │   ├── movement-list.js     ├── refresh-stamp.js    ├── pull-refresh.js
+│   │   └── demo-panel.js    # 演示开关（原型工具，不进入产品）
+│   ├── desktop-app.js       # 桌面端页面组装：登录/首页/流水/结存
+│   └── mobile-app.js        # 手机端页面组装：登录/首页/流水/结存
+└── README.md
+```
+
+分层约定（为后续组件化接入留空间）：
+
+```text
+页面（desktop-app / mobile-app）  只做组装、路由与状态编排
+        ↓ 显式入参
+组件（js/components/*）           只渲染 + 抛事件，不访问 store、不发请求
+        ↓ 回调
+数据层（js/core/store.js）        统一取数与错误码；真实实现替换为 packages/shared 的 api client
+```
+
+---
+
+## 3. 8 个页面走查入口
+
+| 端 | 页面 | 直达链接 | 页面要点 |
+|---|---|---|---|
+| Windows | 登录 | `desktop.html?page=login` | 用户名 + 密码，预建账号，无注册/找回 |
+| Windows | 首页 | `desktop.html?page=home` | 今日入库/出库的记录数、总数量、总重量 + 新增入库/新增出库 |
+| Windows | 流水 | `desktop.html?page=movements` | 搜索筛选、分页、编辑、删除确认 |
+| Windows | 结存 | `desktop.html?page=stock` | 按编码 + 规格显示累计入库/出库/当前结存（数量与重量） |
+| Android | 登录 | `mobile.html?page=login` | 查看员登录 |
+| Android | 首页 | `mobile.html?page=home` | 同桌面端统计，无写入口 |
+| Android | 流水 | `mobile.html?page=movements` | 搜索筛选、加载更多、下拉刷新 |
+| Android | 结存 | `mobile.html?page=stock` | 搜索、加载更多、下拉刷新，数量与重量均显示 |
+
+URL 参数：
+`page=login|home|movements|stock` 指定首屏（登录后跳转）；`open=create-in|create-out|edit:<id>|delete:<id>` 直接打开表单或删确认；`demo=empty|offline|401|timeout|newcode|insufficient` 预置演示状态。
+
+---
+
+## 4. 11 个必现状态的走查入口
+
+| # | 状态 | 桌面端入口 | 手机端入口 | 判定标准 |
+|---|---|---|---|---|
+| 1 | 空数据（列表/统计/结存） | `desktop.html?page=movements&demo=empty`、`?page=stock&demo=empty`、`?page=home&demo=empty` | `mobile.html?page=movements&demo=empty`、`?page=stock&demo=empty` | 列表空态、统计全 0、结存空态 |
+| 2 | 出库录入显示当前结存 | `desktop.html?page=movements&open=create-out` | —（无写入口） | 填 `C-3011` / `M10×40` 后出现「当前结存 5.000 件 / 0.750 千克」 |
+| 3 | 409 提示 | `desktop.html?page=movements&open=create-out&demo=insufficient` | — | 显示可用结存、指明「数量不足」或「重量不足」、已填内容不丢 |
+| 4 | 删除二次确认 | `desktop.html?page=movements&open=delete:mv-017` | — | 文案含「界面无法恢复」，并显示删除后结存 |
+| 5 | 断网 / 401 且表单保留 | `desktop.html?page=movements&open=create-in&demo=offline`、`...&demo=401` | `mobile.html?page=movements&demo=offline`、`?page=stock&demo=401` | 保存失败有明确提示；401 点「重新登录」登录后回到原表单且内容回填 |
+| 6 | 超时（结果未知） | `desktop.html?page=movements&open=create-in&demo=timeout` | — | 提示「结果未知，请先刷新流水核对」，动作按钮为「核对流水」 |
+| 7 | 新编码首录确认 | `desktop.html?page=movements&open=create-in&demo=newcode` | — | 保存时弹出「新物料，请确认编码」，可选「返回修改」/「确认并保存」 |
+| 8 | 自动补全候选 | `desktop.html?page=movements&open=create-in` | — | 输入 `C-30` 出现「编码 + 规格」候选，选中后带出名称 |
+| 9 | 保存并继续 | `desktop.html?page=movements&open=create-in` | — | 保存后保留方向与日期、清空其余字段、焦点回编码框 |
+| 10 | 创建人 / 最后修改人 | `desktop.html?page=movements`、`...&open=edit:mv-017` | `mobile.html?page=movements` | 流水行显示创建人；编辑弹窗显示最后修改人 |
+| 11 | 手机端常驻最后刷新时间 | — | `mobile.html?page=home` | 头部常驻「最后刷新 HH:mm:ss」，刷新中显示「刷新中…」 |
+
+任意页面右下（窄屏在页面下方）还有「演示开关」，可即时切换空数据 / 断网 / 401 / 超时并重置演示数据。
+
+---
+
+## 5. 组件清单（名称 / 职责 / 入参）
+
+所有组件通过 `window.Proto.components.<name>` 暴露，返回值均为 `HTMLElement`（除标注外）。
+入参即契约，组件内部不读取全局 store、不发请求。
+
+| 组件 | 文件 | 职责 | 入参 | 返回 |
+|---|---|---|---|---|
+| `banner` | `js/components/banner.js` | 提示条：网络/401/409/超时等需决策的错误 | `{ tone: 'info'\|'danger'\|'warn'\|'success', title, message?, details?: Array<{label,value}>, actions?: Array<{label, tone?, onClick(ev)}>, dismissible?, onClose? }` | `HTMLElement` |
+| `modal` | `js/components/modal.js` | 模态弹窗：确认、新物料、承载表单；支持多层，Esc 只关最上层 | `open(layerEl, { title, message?, details?, note?, body?: HTMLElement\|(host)=>void, actions?: Array<{label, tone?, onClick(close)}>, tone?, width?, dismissible?, formMode?, headIcon?, onClose? })` | `{ close(), el }` |
+| `toast` | `js/components/toast.js` | 轻提示：保存成功、已刷新，自动消失 | `toast(layerEl, { message, tone?: 'success'\|'danger'\|'warn'\|'info', duration? })` | `void` |
+| `stat-card` | `js/components/stat-card.js` | 今日入库/出库统计卡；`variant` 区分桌面与手机排版 | `{ direction: 'in'\|'out', variant?: 'desktop'\|'mobile', recordCount, quantity, weightKg, badge?, foot?, emptyHint? }` | `HTMLElement` |
+| `empty-state` | `js/components/empty-state.js` | 空态（列表/统计/结存共用），可带一个动作 | `{ title, description?, icon?, actionLabel?, onAction? }` | `HTMLElement` |
+| `pagination` | `js/components/pagination.js` | 桌面端分页器，只回传目标页 | `{ page, pageSize, total, onChange(page) }` | `HTMLElement` |
+| `search-bar` | `js/components/search-bar.js` | 搜索筛选条；桌面含方向与日期，手机含方向分段 | `{ variant?: 'desktop'\|'mobile', keyword?, direction?, from?, to?, placeholder?, fields?: ('keyword'\|'direction'\|'from'\|'to')[], actions?: HTMLElement[], onSubmit(values), onReset? }` | `HTMLElement` |
+| `movement-table` | `js/components/movement-table.js` | 桌面流水表格：日期/方向/编码/名称/规格/数量/重量/创建人/操作 | `{ items: Movement[], onEdit?(id), onDelete?(id), showActions? }` | `HTMLElement` |
+| `movement-list` | `js/components/movement-list.js` | 手机流水卡片列表 + 加载更多，只读 | `{ items, total?, hasMore?, loadingMore?, onLoadMore? }` | `HTMLElement` |
+| `stock-table` | `js/components/stock-table.js` | 结存视图：桌面表格 / 手机卡片，累计入库、累计出库、当前结存 | `{ variant: 'desktop'\|'mobile', items: StockRow[], onLoadMore?, hasMore?, loadingMore?, total? }` | `HTMLElement` |
+| `autocomplete` | `js/components/autocomplete.js` | 物料编码自动补全：候选 = 编码 + 规格，选中回传完整物料 | `{ inputEl, getCandidates(keyword), onPick(item), minChars?, emptyText?, onOpenChange? }` | `{ open(keyword?), close(), destroy() }` |
+| `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过结存 | `{ code, specification, quantity, weightKg, exists, compare?: { quantity, weightKg } }` | `HTMLElement` |
+| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新编码确认、编辑显示修改人 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, suggestionSource(keyword), resolveBalance(code, spec), checkNewMaterial?(payload), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusCode(), getValue(), isDirty() }` |
+| `refresh-stamp` | `js/components/refresh-stamp.js` | 数据时间/刷新状态，可带刷新按钮 | `{ at: Date\|null, refreshing?, error?, label?, compact?, onRefresh? }` | `HTMLElement` |
+| `pull-refresh` | `js/components/pull-refresh.js` | 手机端下拉刷新手势与状态（下拉刷新/松开刷新/刷新中） | `{ scrollEl, onRefresh(): Promise\|void, threshold? }` | `{ busy(bool), destroy() }` |
+| `demo-panel` | `js/components/demo-panel.js` | 原型演示开关（非产品功能） | `{ switches: Array<{key,label,checked}>, onToggle(key,checked), onReset?, hint? }` | `HTMLElement` |
+
+核心工具：
+
+| 模块 | 职责 | 关键 API |
+|---|---|---|
+| `js/core/dom.js` | 元素构造与时间格式化 | `h(tag, props, children)`、`icon(name,size)`、`clock/clockShort/dateISO/dateCN/dateFullCN` |
+| `js/core/decimal.js` | 十进制字符串定点运算（BigInt，3 位小数），全程无浮点 | `parse/format/normalize/isValid/isPositive/add/sub/units` |
+| `js/core/demo-data.js` | 演示物料主数据 + 17 条流水（相对今天生成） | `build()` |
+| `js/core/store.js` | 模拟 API：延迟、鉴权、错误码、库存校验 | `login/logout/listMovements/createMovement/updateMovement/deleteMovement/listStock/statsToday/balanceFor/movementById/suggestions/materialExists/setDemo/reset` |
+
+页面 → 组件拓扑：
+
+| 页面 | 使用组件 |
+|---|---|
+| 桌面登录 | `banner`（登录失败） |
+| 桌面首页 | `stat-card`、`banner`、`refresh-stamp` |
+| 桌面流水 | `search-bar`、`movement-table`、`pagination`、`empty-state`、`modal`（表单/删除）、`movement-form`、`autocomplete`、`balance-hint`、`toast`、`banner` |
+| 桌面结存 | `search-bar`、`stock-table`、`pagination`、`empty-state` |
+| 手机登录 | `banner` |
+| 手机首页 | `stat-card`(mobile)、`refresh-stamp`、`banner` |
+| 手机流水 | `search-bar`(mobile)、`movement-list`、`empty-state`、`refresh-stamp`、`pull-refresh`、`banner` |
+| 手机结存 | `search-bar`(mobile)、`stock-table`(mobile)、`empty-state`、`refresh-stamp`、`pull-refresh`、`banner` |
+
+---
+
+## 6. 后续 React 组件接入预留点
+
+原型组件与目标 React 组件一一对应，替换时保持「页面组装 + 受控组件」的结构即可，无需改页面路由与交互逻辑。
+
+### 6.1 映射表与 props 契约建议
+
+| 原型组件 | React 组件 | props 契约建议 | 备注 |
+|---|---|---|---|
+| `banner` | `<Banner />` | `{ tone, title, message?, details?, actions?: {label,tone?,onClick}[], dismissible?, onClose? }` | 纯展示，无状态 |
+| `modal` | `<Modal />` + `useModal()` | `{ open, title, message?, details?, note?, footer?, size?, dismissible?, onClose }` | 原型里的多层栈改为 `open` 布尔 + Portal 层级 |
+| `toast` | `<ToastHost />` + `useToast()` | `{ message, tone?, duration? }` | 顶部单例容器，避免每页各挂一个 |
+| `stat-card` | `<StatCard />` | `{ direction, recordCount, quantity, weightKg, badge?, foot?, variant? }` | `quantity/weightKg` 保持 string |
+| `empty-state` | `<EmptyState />` | `{ title, description?, icon?, action?: {label,onClick} }` | — |
+| `pagination` | `<Pagination />` | `{ page, pageSize, total, onChange(page) }` | 受控；页码窗口算法可沿用 |
+| `search-bar` | `<SearchBar />` | `{ value: {keyword,direction,from,to}, fields?, onChange(next), onSubmit(), onReset() }` | 受控 + 受控校验，提交前不请求 |
+| `movement-table` | `<MovementTable />` | `{ items: MovementDTO[], onEdit?(id), onDelete?(id), showActions? }` | 行内操作只抛事件 |
+| `movement-list` | `<MovementList />` + RN `FlatList` | `{ items, total, hasMore, loadingMore, onLoadMore }` | 手机端建议 `FlatList` + `onEndReached` |
+| `stock-table` | `<StockTable />` | `{ items: StockRowDTO[], variant }` | 桌面表格 / 手机卡片两种渲染 |
+| `autocomplete` | `<MaterialAutocomplete />` | `{ value, onChange(code), onPick(material), search(keyword), candidates, loading }` | 原型为输入框挂载式；React 改为受控 + 异步候选（可防抖后调 `GET /stock?keyword=` 或主数据接口） |
+| `balance-hint` | `<BalanceHint />` | `{ code, specification, quantity, weightKg, exists, compare? }` | 只展示；真实结存由 `GET /stock` 提供 |
+| `movement-form` | `<MovementForm />` | `{ mode, direction, defaultValues?, record?, onSubmit(payload), onSaved(intent), onCancel, error? }` | 推荐 react-hook-form + `packages/shared` 的 zod schema；`draft` → `defaultValues` |
+| `refresh-stamp` | `<RefreshStamp />` | `{ at, refreshing, error?, label?, compact?, onRefresh? }` | 与查询状态同源 |
+| `pull-refresh` | RN `RefreshControl` | `{ refreshing, onRefresh }` | 手机端直接映射原生下拉刷新，不保留手势实现 |
+| `demo-panel` | 不迁移 | — | 仅原型走查工具 |
+
+### 6.2 三条接入原则
+
+1. **数据形状不变**：`MovementDTO`、`StockRowDTO`、`stats` 沿用 `js/core/store.js` 的字段与十进制字符串，React 侧直接替换数据源，不改组件 props。
+2. **错误归一化**：组件只接收 `{ code, message, details }`（`VALIDATION_ERROR / UNAUTHORIZED / FORBIDDEN / NOT_FOUND / INSUFFICIENT_STOCK / NETWORK_ERROR / TIMEOUT / INTERNAL_ERROR`），由 api client 统一转换；提示文案与动作在页面层决定（见 §8 映射）。
+3. **计算留在服务端**：`quantity`、`weightKg` 及所有合计一律字符串展示；前端不得 `parseFloat` 求和。原型里的 `decimal.js` 只用于本地演示与 409 文案中的差额展示，接入后应删除或仅保留格式化。
+
+### 6.3 设计令牌对接
+
+`css/tokens.css` 的 CSS 变量即设计令牌，可直接落到 React 项目的全局样式或 Tailwind 主题：
+
+| 令牌 | 值 | 用途 |
+|---|---|---|
+| `--ink` / `--ink-2` / `--ink-3` | `#151b21` / `#47525d` / `#78838e` | 主文字 / 次文字 / 辅助文字 |
+| `--brand` / `--brand-tint` | `#1c4a6e` / `#e9f1f7` | 主操作、导航激活 |
+| `--in` / `--in-tint` | `#0d6a4d` / `#e4f3ed` | 入库方向 |
+| `--out` / `--out-tint` | `#a0520c` / `#fdf1e2` | 出库方向 |
+| `--danger` / `--warn` | `#b02a20` / `#8a5a00` | 错误 / 警示 |
+| `--radius` / `--radius-lg` | `6px` / `10px` | 控件 / 卡片圆角 |
+| `--font` | 系统字体栈 | 中文优先 PingFang / 微软雅黑 |
+
+---
+
+## 7. 数据契约（与文档 §4 对齐）
+
+```ts
+type Direction = 'in' | 'out';
+
+interface MovementDTO {
+  id: string;
+  direction: Direction;
+  occurredOn: string;        // YYYY-MM-DD
+  materialCode: string;      // 大写、去首尾空格
+  materialName: string;      // 名称快照
+  specification: string;
+  quantity: string;          // "12.500" 件
+  weightKg: string;          // "1440.000" 千克
+  createdByName: string;     // 列表展示用（真实接口可为 createdBy + 关联展示名）
+  updatedByName: string;
+  createdAt: string;         // ISO
+  updatedAt: string;
+}
+
+interface StockRowDTO {
+  code: string;
+  specification: string;     // 分组键 = code + specification
+  name: string;              // 取该分组最新一条未删除记录的名称
+  inQuantity: string; inWeightKg: string;
+  outQuantity: string; outWeightKg: string;
+  quantityBalance: string; weightBalance: string;
+}
+
+interface StatsDTO {
+  date: string;
+  in:  { recordCount: number; quantity: string; weightKg: string };
+  out: { recordCount: number; quantity: string; weightKg: string };
+}
+```
+
+写请求字段：`direction, occurredOn, materialCode, materialName, specification, quantity, weightKg`
+（创建人/修改人/时间由服务端维护，客户端不可传）。
+
+---
+
+## 8. 错误码 → 界面反馈映射
+
+| code | 触发场景 | 界面表现（原型已实现） |
+|---|---|---|
+| `VALIDATION_ERROR` | 字段缺失、格式错误、数值 ≤ 0 | 表单内黄色提示 + 定位到出错字段 |
+| `UNAUTHORIZED` | 未登录、token 过期、账号停用 | 红色提示「登录已过期」+「重新登录」；重新登录后回到原表单并回填（桌面） |
+| `FORBIDDEN` | viewer 调写接口 | 手机端不产生写请求；真实协作时同样走红色提示 |
+| `NOT_FOUND` | 记录不存在或已删除 | 页面级提示「记录可能已被删除，请刷新流水」 |
+| `INSUFFICIENT_STOCK` | 结存不足 | 表单内红色提示：可用结存、本次出库、哪一项不足及差额；保留已填内容 |
+| 网络失败 | 断网 | 「网络不可用，记录未保存」；不伪装成功、不生成待发记录 |
+| `TIMEOUT` | 请求超时 | 「结果未知，请先刷新流水核对」+「核对流水」动作 |
+| `INTERNAL_ERROR` | 其他服务端错误 | 通用失败提示，不暴露 SQL/堆栈 |
+
+---
+
+## 9. 与文档 §3 / §7 的对照
+
+| 文档要求 | 原型落地 |
+|---|---|
+| §3 桌面四页：登录/首页/流水/结存 | `desktop.html`，左侧导航切换 |
+| §3 手机四页：登录/首页/流水/结存 | `mobile.html`，底部标签切换 |
+| §3 首页＝今日记录数/总数量/总重量 + 新增入口 | 两张统计卡 + 右上「新增入库/新增出库」 |
+| §3 流水＝新增、搜索筛选、分页、编辑、删除确认 | 页面操作行 + 筛选条 + 表格 + 分页 + 弹窗 |
+| §3 结存＝编码+规格的累计入库/出库/当前结存 | 结存表/卡，数量与重量分列 |
+| §7 保存期间禁用按钮 | 提交时三个按钮禁用、主按钮变「保存中…」 |
+| §7 成功后才提示成功并刷新 | 成功 toast + 列表/统计刷新 |
+| §7 网络失败/401/403/409/500 明确提示 | 见 §8 映射 |
+| §7 删除必须二次确认并说明影响结存 | 弹窗含「界面无法恢复」+ 删除后结存 |
+| §7 库存不足保留已填内容 | 409 提示挂在表单顶部，字段值不变 |
+| §7 Android 不展示新增/编辑/删除，长按菜单也无写操作 | 手机端无写按钮、无 FAB、`contextmenu` 被阻止 |
+| §7 表单随方向显示入库/出库数量与重量，单位件/千克 | 分段切换即改标签与单位后缀 |
+| §7 API 客户端统一处理 JSON/token/错误/超时 | `js/core/store.js` 一处模拟，页面不拼请求 |
+| §4 十进制字符串 | 所有数量/重量与合计均为 `"x.000"`；运算用 BigInt 定点 |
+
+---
+
+## 10. 明确未做
+
+- 不做真实 API、Electron/Expo 工程、云函数、数据库迁移
+- 不做离线缓存/补传、冲突合并、实时推送
+- 不做账号管理、设备管理、导出、批次、单价金额、多仓库、审批
+- 手机端不提供任何写入口（含长按菜单），登录后仅 GET
+
+---
+
+## 11. 实跑验证记录
+
+环境：macOS + Chrome `--headless=new`，通过 DevTools Protocol 驱动真实点击，逐页逐状态断言，同时收集 `Runtime.exceptionThrown` / `console.error` / `Log.entryAdded`。
+
+```bash
+cd design/prototype && python3 -m http.server 8899     # 静态服务
+# 另一个终端用 CDP 驱动 Chrome（脚本为一次性验证脚本，未提交）
+node /tmp/proto-test.mjs
+```
+
+结果：
+
+```text
+desktop: 登录 → 首页统计 3 条 / 513.000 件 / 1762.500 千克，出库 3 条 / 126.000 件 / 783.000 千克
+desktop: 流水 17 条 / 6 条每页 / 3 页，行内有创建人，翻页生效
+desktop: 自动补全 C-30 → 候选「编码+规格」→ 选中带出名称
+desktop: 出库显示当前结存 5.000 件 / 0.750 千克
+desktop: 409 提示含可用结存与「数量不足：超出 5.000 件」，字段值保留
+desktop: 改小数量后保存成功，列表刷新 18 条
+desktop: 保存并继续 → 保留方向与日期、清空字段、焦点回编码框
+desktop: 编辑视图显示「最后修改人」；删除确认含「界面无法恢复」
+desktop: 新编码 → 「新物料，请确认编码」→ 确认后保存成功
+desktop: 断网提示 + 表单保留；401 → 重新登录 → 回原表单且回填
+desktop: 超时提示「结果未知，请先刷新流水核对」
+desktop: 空数据（流水/结存/统计）全部为空态或 0
+desktop: 结存 C-3011 由 5.000/0.750 变为 4.000/0.250（验证写入影响结存）
+mobile:  登录 → 首页两张统计卡，常驻「最后刷新 hh:mm:ss」
+mobile:  流水 5 条/页、加载更多到 10 条、搜索 C-3011 命中 2 条
+mobile:  下拉手势出现「刷新中…」并更新时间
+mobile:  结存卡显示累计入库/出库/当前结存（数量+重量）
+mobile:  无编辑/删除/新增按钮，长按菜单被阻止
+mobile:  断网 / 401 提示 + 重新登录回到原页面；空数据空态
+result:  64 passed, 0 failed；两端无 JS 运行时报错
+```
+
+截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/首页/流水/结存、出库表单（含当前结存）、409、删除确认、手机登录/首页/流水/结存/空态，布局与文案均符合预期。
+
+### 结构化自检清单（无头浏览器不可用时按此逐项点）
+
+| 页面 | 必查点 | 通过标准 |
+|---|---|---|
+| 入口 `index.html` | 两端卡片、11 状态链接 | 11 行链接均可点击且落到目标状态 |
+| 桌面登录 | 空密码/错密码 | 红色「用户名或密码不正确」 |
+| 桌面首页 | 两卡数值与日期 | 记录数/数量/重量均 3 位小数，单位件/千克 |
+| 桌面流水 | 筛选 + 翻页 + 空态 | 关键字/方向/日期生效；共 N 条与页码一致；筛选无结果时给空态 |
+| 桌面流水 | 编辑 | 弹窗底部显示创建人与最后修改人 |
+| 桌面流水 | 删除 | 二次确认含「界面无法恢复」与删除后结存 |
+| 桌面表单 | 切换入库/出库 | 标签变「入库/出库数量·重量」，单位仍为件/千克 |
+| 桌面表单 | 出库超量 | 409 提示含可用结存、不足项、差额，输入不清空 |
+| 桌面表单 | 断网/401/超时 | 三种提示文案与动作各不相同；401 登录后回填 |
+| 桌面表单 | 保存并继续 | 方向/日期保留，其余清空，焦点在编码框 |
+| 桌面结存 | 分组与合计 | 同编码不同规格分行；结存=入库−出库（数量与重量） |
+| 手机全部页面 | 写入口 | 无新增/编辑/删除按钮、无长按菜单、无 FAB |
+| 手机流水/结存 | 刷新 | 头部常驻最后刷新时间；下拉出现「刷新中…」；加载更多累加 |
+| 手机全部页面 | 状态 | 断网/401/空数据均有明确提示与可恢复动作 |
