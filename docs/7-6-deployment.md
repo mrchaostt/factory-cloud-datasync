@@ -266,10 +266,75 @@ EXPO_PUBLIC_API_BASE_URL="$BASE" npm run export:android -w @factory-cloud-datasn
 
 移动端 APK：EAS 云构建需 Expo 账号，按主控决定暂缓，先以 `expo export` + 只读接口联调留证，APK 列为待办。
 
-## 6. 凭据与安全
+## 6. 凭据与安全（2026-11-28 起改为 ExecutePGSql，PG* 已全部移除，见 §7）
 
 - `PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD/JWT_SECRET` 全部经 `{{env.*}}` 模板注入，
   `cloudbaserc.json` 只有变量名，没有任何口令；函数侧 `PGPOOL_MAX=3`、`connectionTimeoutMillis=3000`、
   `statement_timeout=5000` 由代码固定。
 - 本机凭据文件：`~/.config/factory-datasnyc/pg.env`、`~/.config/factory-datasnyc/demo-accounts.env`（均 600）。
 - 仓库零凭据：`git grep -n "PGPASSWORD="` 仅命中脚本/文档里的变量名与示例占位。
+## 7. A 方案落地：云函数改走 ExecutePGSql（2026-11-28）
+
+§1.2 已实测「单次 ExecutePGSql 调用＝一个事务、advisory lock 调用内有效」，据此把 DB 访问层
+从 `pg.Pool` 直连整体换掉，API 契约、错误码、响应体与 §6 库存原子语义保持不变。
+
+### 7.1 代码与迁移
+
+| 文件 | 变更 |
+|---|---|
+| `cloudfunctions/material-api/db/execute-pgsql.js` | TC3-HMAC-SHA256 自签（tcb `2018-06-08`）调 `tcb:ExecutePGSql`；8000ms 超时、不重试；结果按 Columns/ColumnTypes 归一（numeric 保字符串、int/bool/jsonb 还原）；错误→400/401/403/404/409/500 |
+| `cloudfunctions/material-api/db/store.js` | 全部 SQL 与字面量转义（`E''` 兼容 standard_conforming_strings）；写路径 `select apply_movement(...)` |
+| `cloudfunctions/material-api/db/index.js` | 用运行时 `TENCENTCLOUD_*` 临时凭据装配 store |
+| `cloudfunctions/material-api/index.js` | 去掉 `pg` 与连接池；handler 改调 store；`respondError` 接数据库错误映射 |
+| `cloudbase/migrations/20261128120000_apply_movement.sql` | `apply_movement(payload jsonb)`：advisory lock(1) → 读 → 写 → 按 material_id 重聚合（改料含新旧）→ 负结存抛 409；另含 `movement_json`、`assert_stock_non_negative` |
+| `cloudbase/migrations/20261128121500_revoke_apply_movement_execute.sql` | 收回平台默认给 anon/authenticated/service_role 的函数执行权（见 7.4） |
+
+平台差异（实测，已适配）：`INSERT ... RETURNING` 经 ExecutePGSql 时 `Rows` 为 null，
+只有 SELECT 的结果会回传；`POST /materials` 因此改用 data-modifying CTE 套 SELECT。
+
+环境变量：`PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD/PGPOOL_MAX` 全部移除；
+`cloudbaserc.json` 固定写入 `CLOUDBASE_ENV_ID`、`CLOUDBASE_REGION`，只保留 `JWT_SECRET` 模板。
+
+### 7.2 验证（本机）
+
+```bash
+npm ci --workspaces=false                                      # → added 21 packages
+node --test cloudfunctions/material-api/test/api.test.mjs \
+           cloudfunctions/material-api/test/execute-pgsql.test.mjs
+# → tests 31, pass 31, fail 0（§9-4 并发只过一个、负结存回滚、改料跨分组、软删、numeric 精度）
+```
+
+嵌入式 PG 还需先补 `anon`/`authenticated` 两个空角色（云上是平台预置，加固迁移要 REVOKE）。
+
+### 7.3 云上落地与验收
+
+```bash
+tcb db pg migration up -e handsome-coral-d3gfzgcs3fa4cb26c
+# → + 20261128120000_apply_movement.sql（task-4c3b694d21a44b91）
+# → + 20261128121500_revoke_apply_movement_execute.sql（task-0eba800b47834677）
+tcb fn deploy material-api --force      # → deployed successfully
+tcb deploy --only gateway               # → Gateway /material-api
+curl -s <app 域>/material-api/health    # → {"data":{"status":"ok","database":"up"}}
+```
+
+| 项 | 结果 |
+|---|---|
+| 云上 §9 十条 + 物料三键（`scripts/acceptance-e2e.mjs`） | **10/10 PASS**（运行号 e2e1795799861533） |
+| 桌面端实机走查（CDP，对云 API） | ok=true：登录→流水→结存→内联新建→入库 10/20→复核；10 张截图在 `.tmp/walk-cloud/` |
+| 移动端 export 同址 | `Android Bundled 658 modules`，`.hbc` 1.6MB；`test:unit` 32 passed |
+| 函数执行权（云上 `proacl` 实测） | anon/authenticated/service_role 均 `false`，owner `true` |
+| 负结存错误跨平台透传 | `ERROR: {"code":"NOT_FOUND",...} (SQLSTATE P0002)` 可被适配层还原 |
+
+延迟（云上 app 域，warm，各 10 次中位）：404（不查库）566ms，`/health`（1 跳）710ms，
+即**单跳约 +144ms**；`ExecutionTimeMs` 2~19ms。限频 20 次/秒，单请求 1~3 跳，
+单厂低频（<1 请求/秒）余量充足，详见 `cloudfunctions/material-api/README.md`。
+
+### 7.4 安全与遗留
+
+- 函数零存储密钥：只读运行时注入的临时凭据，`JWT_SECRET` 是唯一长期变量。
+- 平台在 `public` schema 给 owner 配了 `ALTER DEFAULT PRIVILEGES ... GRANT EXECUTE ON FUNCTIONS TO anon/authenticated/service_role`，
+  新建函数会被自动授权；`20261128121500` 已逐个收回（实测 proacl 无 X），写入口只留 owner。
+- `service_role` 仍保留全量表级 DML 与 `BYPASSRLS`（§1.2 的已知遗留，未改口径）。
+- `scripts/test/foundation.test.mjs` 目前在嵌入式 PG 上失败（`role "anon" does not exist`）：
+  该测试直接重放全部迁移，而加固迁移 REVOKE 了云上才有的角色；本轮范围禁碰 `scripts/` 与既有加固迁移，
+  未修，建议后续在测试里补同名空角色（与 `material-api/test/api.test.mjs` 的做法一致）。
