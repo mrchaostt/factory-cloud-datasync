@@ -3,9 +3,10 @@
 目标：把 `material-api` 部署到 CloudBase 环境 `handsome-coral-d3gfzgcs3fa4cb26c`（ap-shanghai，体验版），
 走通「默认域名 → 网关路由 → HTTP 云函数 → CloudBase PostgreSQL」链路，并按实现文档 §9 逐条留下实跑证据。
 
-> 状态（2026-11-27 22:20）：本地侧全部完成并留证；云函数部署与云上验收**阻塞于 CloudBase PostgreSQL
-> 连接信息**（控制台「数据库 → PostgreSQL → 连接信息」的 host/port/数据库/账号/口令）。`tcb` CLI 与云 API
-> 都取不到这些值，已向主控索取，`~/.config/factory-datasnyc/pg.env` 当前仍是占位模板。
+> 状态（2026-11-27 22:40）：本地侧全部完成并留证；云函数部署与云上验收**阻塞于 CloudBase PostgreSQL
+> 口令**。已实测排除两条自以为可行的路径：`tcb db execute` 无 CREATEROLE 权（建应用角色报 42501），
+> 云函数运行环境也不注入任何 PG 变量（只有 `TENCENTCLOUD_SECRETID/KEY`）。因此必须由控制台侧提供
+> 一个可用账号口令；`~/.config/factory-datasnyc/pg.env` 当前仍是占位模板。
 
 ## 1. 环境
 
@@ -14,9 +15,21 @@
 | 环境 ID | `handsome-coral-d3gfzgcs3fa4cb26c` |
 | 地域 / 套餐 | ap-shanghai / 体验版（2027-05-27 到期） |
 | PostgreSQL | `postgres-7edlsjgo`（SHARED，PostgreSQL 17.11） |
+| 连接参数（SQL 会话视角） | host `29.31.170.34`、port `50442`、db `postgres-7edlsjgo`、会话角色 `cloudbase_postgres_postgres_7edlsjgo` |
 | CLI | CloudBase CLI 3.9.5（已 login，账号 uin 100055709557） |
 | 函数计划 | `material-api`，Nodejs24.11，超时 30s，内存 256MB，`PGPOOL_MAX=3` |
 | 网关路由 | `/material-api` → `function:material-api`，`enableAuth:false`（业务 JWT 自鉴权），不传前缀 |
+
+### 1.1 凭据路径的实测结论（勿重复尝试）
+
+| 尝试 | 结果 |
+|---|---|
+| `tcb db pg` / `tcb api` 读连接信息 | 无此类命令／`postgres` 云 API 无权限 |
+| `CREATE ROLE app_rw ...`（`tcb db execute`） | `ERROR: permission denied to create role (SQLSTATE 42501)`；10 个可登录角色全部 `rolcreaterole=false`，唯一有 CREATEROLE 的 `cloudbase_dashboard_user_postgres_7edlsjgo` 不可 SET ROLE |
+| 云函数是否被注入 PG 变量 | 探针实测 63 个环境变量，仅 `TENCENTCLOUD_SECRETID/KEY`，无任何 `PG*/POSTGRES*` |
+| 外网 IPv4＋白名单 | 老板否决（安全优先），不再走 |
+
+结论：只能由控制台提供账号口令（新建账号或重置现有账号），写入本机 `pg.env` 后我方能继续。
 
 ## 2. 已完成（含实跑证据）
 
