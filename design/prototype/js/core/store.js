@@ -404,11 +404,13 @@ window.Proto = window.Proto || {};
         { code: current.materialCode, spec: current.specification },
         { code: next.materialCode, spec: next.specification }
       ];
+      // 编辑态的可出库量必须扣除本条，否则 409 明细会拿「含本条」的结存当可用量
+      const others = activeRows().filter(function (r) { return r.id !== id; });
       keys.forEach(function (k) {
-        const before = groupState(activeRows(), k.code, k.spec);
+        const before = groupState(others, k.code, k.spec);
         const after = groupState(nextRows, k.code, k.spec);
         if (after.q < 0n || after.w < 0n) {
-          throw stockError(merged.materialCode, merged.specification, before, merged, after);
+          throw stockError(k.code, k.spec, before, merged, after);
         }
       });
       rows = nextRows;

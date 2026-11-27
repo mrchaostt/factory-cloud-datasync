@@ -27,7 +27,7 @@ window.Proto = window.Proto || {};
     refreshing: false,
     error: null,
     loading: false,
-    returnPage: 'home'
+    returnPage: null
   };
 
   const movements = { keyword: '', direction: '', page: 1, pageSize: 5, total: 0, items: [] };
@@ -38,6 +38,7 @@ window.Proto = window.Proto || {};
 
   let ticket = 0;
   let refs = {};
+  let demoBootApplied = false;
 
   /* 手机端无写入口：连浏览器长按菜单也屏蔽 */
   screen.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
@@ -127,16 +128,32 @@ window.Proto = window.Proto || {};
   }
 
   function afterLogin() {
-    applyBootDemo();
+    if (!demoBootApplied) {
+      applyBootDemo();
+      demoBootApplied = true;
+    }
     renderDemoPanel();
     renderApp();
-    const target = app.returnPage && app.returnPage !== 'login' ? app.returnPage : (bootPage !== 'login' ? bootPage : 'home');
+    const target = app.returnPage || (bootPage !== 'login' ? bootPage : 'home');
     goto(target === 'login' ? 'home' : target);
   }
 
   function applyBootDemo() {
     const map = { empty: 'empty', offline: 'offline', '401': 'tokenExpired' };
     if (bootDemo && map[bootDemo]) store.setDemo(map[bootDemo], true);
+    stripDemoParam();
+  }
+
+  /* demo 只作用于首次登录前；从地址栏去掉，避免重新登录后再次置位 */
+  function stripDemoParam() {
+    try {
+      const url = new URL(location.href);
+      if (!url.searchParams.has('demo')) return;
+      url.searchParams.delete('demo');
+      history.replaceState(null, '', url.href);
+    } catch (err) {
+      /* file:// 或受限环境下忽略 */
+    }
   }
 
   /* ================= 外壳 ================= */

@@ -31,6 +31,7 @@ window.Proto = window.Proto || {};
 
   let renderTicket = 0;
   let refs = {};
+  let demoBootApplied = false;
 
   /* ================= 公共小件 ================= */
 
@@ -267,25 +268,29 @@ window.Proto = window.Proto || {};
   }
 
   function applyBootDemo() {
+    if (demoBootApplied) return;
+    demoBootApplied = true;
     const map = { empty: 'empty', offline: 'offline', '401': 'tokenExpired', timeout: 'timeout' };
     if (boot.demo && map[boot.demo]) store.setDemo(map[boot.demo], true);
-    boot.demo = map[boot.demo] ? boot.demo : boot.demo;
+    stripDemoParam();
+  }
+
+  /* demo 只作用于首次登录前；从地址栏去掉，避免重新登录后再次置位 */
+  function stripDemoParam() {
+    try {
+      const url = new URL(location.href);
+      if (!url.searchParams.has('demo')) return;
+      url.searchParams.delete('demo');
+      history.replaceState(null, '', url.href);
+    } catch (err) {
+      /* file:// 或受限环境下忽略 */
+    }
   }
 
   function runOpenIntent(intent) {
     const open = intent.open || '';
-    if (open === 'create-in') { openForm({ mode: 'create', direction: 'in' }); return; }
-    if (open === 'create-out') { openForm({ mode: 'create', direction: 'out' }); return; }
-    if (open.indexOf('edit:') === 0) {
-      const record = store.movementById(open.slice(5));
-      if (record) openForm({ mode: 'edit', record: record });
-      return;
-    }
-    if (open.indexOf('delete:') === 0) {
-      const record = store.movementById(open.slice(7));
-      if (record) confirmDelete(record);
-      return;
-    }
+
+    /* demo 预填优先：index.html 的「预填超量出库 / 预填新编码」会同时带 open=create-* */
     if (intent.demo === 'newcode') {
       openForm({
         mode: 'create',
@@ -314,6 +319,19 @@ window.Proto = window.Proto || {};
           weightKg: '0.500'
         }
       });
+      return;
+    }
+
+    if (open === 'create-in') { openForm({ mode: 'create', direction: 'in' }); return; }
+    if (open === 'create-out') { openForm({ mode: 'create', direction: 'out' }); return; }
+    if (open.indexOf('edit:') === 0) {
+      const record = store.movementById(open.slice(5));
+      if (record) openForm({ mode: 'edit', record: record });
+      return;
+    }
+    if (open.indexOf('delete:') === 0) {
+      const record = store.movementById(open.slice(7));
+      if (record) confirmDelete(record);
     }
   }
 
@@ -656,7 +674,10 @@ window.Proto = window.Proto || {};
           draft: draft,
           record: record,
           suggestionSource: store.suggestions,
-          resolveBalance: store.balanceFor,
+          resolveBalance: function (code, specification) {
+            /* 编辑态要扣掉本条流水，否则会拿「含本条」的结存当可出库量 */
+            return store.balanceFor(code, specification, mode === 'edit' && record ? record.id : null);
+          },
           onSubmit: function (payload) {
             return mode === 'edit'
               ? store.updateMovement(record.id, payload)

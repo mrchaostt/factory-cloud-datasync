@@ -106,7 +106,7 @@ URL 参数：
 | 2 | 出库录入显示当前结存 | `desktop.html?page=movements&open=create-out` | —（无写入口） | 填 `C-3011` / `M10×40` 后出现「当前结存 5.000 件 / 0.750 千克」 |
 | 3 | 409 提示 | `desktop.html?page=movements&open=create-out&demo=insufficient` | — | 显示可用结存、指明「数量不足」或「重量不足」、已填内容不丢 |
 | 4 | 删除二次确认 | `desktop.html?page=movements&open=delete:mv-017` | — | 文案含「界面无法恢复」，并显示删除后结存 |
-| 5 | 断网 / 401 且表单保留 | `desktop.html?page=movements&open=create-in&demo=offline`、`...&demo=401` | `mobile.html?page=movements&demo=offline`、`?page=stock&demo=401` | 保存失败有明确提示；401 点「重新登录」登录后回到原表单且内容回填 |
+| 5 | 断网 / 401 且表单保留 | `desktop.html?page=movements&open=create-in&demo=offline`、`...&demo=401` | `mobile.html?page=movements&demo=offline`、`?page=stock&demo=401` | 保存/刷新失败有明确提示；401 点「重新登录」后回到原表单（桌面内容回填）或原页面（手机正常加载，不再 401） |
 | 6 | 超时（结果未知） | `desktop.html?page=movements&open=create-in&demo=timeout` | — | 提示「结果未知，请先刷新流水核对」，动作按钮为「核对流水」 |
 | 7 | 新编码首录确认 | `desktop.html?page=movements&open=create-in&demo=newcode` | — | 保存时弹出「新物料，请确认编码」，可选「返回修改」/「确认并保存」 |
 | 8 | 自动补全候选 | `desktop.html?page=movements&open=create-in` | — | 输入 `C-30` 出现「编码 + 规格」候选，选中后带出名称 |
@@ -115,12 +115,18 @@ URL 参数：
 | 11 | 手机端常驻最后刷新时间 | — | `mobile.html?page=home` | 头部常驻「最后刷新 HH:mm:ss」，刷新中显示「刷新中…」 |
 
 任意页面右下（窄屏在页面下方）还有「演示开关」，可即时切换空数据 / 断网 / 401 / 超时并重置演示数据。
+`page=` 深链在两端均生效：登录后直接落在指定页面（手机端同时选中对应底部标签）。`demo=` 只作用于首次登录前，
+登录成功后地址栏会自动去掉该参数，因此重新登录后可正常重试（不会再次触发 401/断网）。
 
 ---
 
 ## 5. 组件清单（名称 / 职责 / 入参）
 
-所有组件通过 `window.Proto.components.<name>` 暴露，返回值均为 `HTMLElement`（除标注外）。
+所有组件通过 `window.Proto.components.<导出名>` 暴露，返回值均为 `HTMLElement`（除标注外）。
+下表「组件」列为文件名（kebab-case），**实际导出名为 camelCase**：`stat-card → statCard`、`empty-state → emptyState`、
+`search-bar → searchBar`、`movement-table → movementTable`、`movement-list → movementList`、`stock-table → stockTable`、
+`balance-hint → balanceHint`、`movement-form → movementForm`、`refresh-stamp → refreshStamp`、`pull-refresh → pullRefresh`、
+`demo-panel → demoPanel`；`banner`、`modal`、`toast`、`pagination`、`autocomplete` 同名。示例：`Proto.components.statCard({...})`。
 入参即契约，组件内部不读取全局 store、不发请求。
 
 | 组件 | 文件 | 职责 | 入参 | 返回 |
@@ -136,8 +142,8 @@ URL 参数：
 | `movement-list` | `js/components/movement-list.js` | 手机流水卡片列表 + 加载更多，只读 | `{ items, total?, hasMore?, loadingMore?, onLoadMore? }` | `HTMLElement` |
 | `stock-table` | `js/components/stock-table.js` | 结存视图：桌面表格 / 手机卡片，累计入库、累计出库、当前结存 | `{ variant: 'desktop'\|'mobile', items: StockRow[], onLoadMore?, hasMore?, loadingMore?, total? }` | `HTMLElement` |
 | `autocomplete` | `js/components/autocomplete.js` | 物料编码自动补全：候选 = 编码 + 规格，选中回传完整物料 | `{ inputEl, getCandidates(keyword), onPick(item), minChars?, emptyText?, onOpenChange? }` | `{ open(keyword?), close(), destroy() }` |
-| `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过结存 | `{ code, specification, quantity, weightKg, exists, compare?: { quantity, weightKg } }` | `HTMLElement` |
-| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新编码确认、编辑显示修改人 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, suggestionSource(keyword), resolveBalance(code, spec), checkNewMaterial?(payload), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusCode(), getValue(), isDirty() }` |
+| `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过可出库量；编辑态可标注「不含本条」 | `{ code, specification, quantity, weightKg, exists, excludingSelf?, compare?: { quantity, weightKg } }` | `HTMLElement` |
+| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新编码确认、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, suggestionSource(keyword), resolveBalance(code, spec), checkNewMaterial?(payload), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusCode(), getValue(), isDirty() }` |
 | `refresh-stamp` | `js/components/refresh-stamp.js` | 数据时间/刷新状态，可带刷新按钮 | `{ at: Date\|null, refreshing?, error?, label?, compact?, onRefresh? }` | `HTMLElement` |
 | `pull-refresh` | `js/components/pull-refresh.js` | 手机端下拉刷新手势与状态（下拉刷新/松开刷新/刷新中） | `{ scrollEl, onRefresh(): Promise\|void, threshold? }` | `{ busy(bool), destroy() }` |
 | `demo-panel` | `js/components/demo-panel.js` | 原型演示开关（非产品功能） | `{ switches: Array<{key,label,checked}>, onToggle(key,checked), onReset?, hint? }` | `HTMLElement` |
@@ -306,10 +312,11 @@ interface StatsDTO {
 ```bash
 cd design/prototype && python3 -m http.server 8899     # 静态服务
 # 另一个终端用 CDP 驱动 Chrome（脚本为一次性验证脚本，未提交）
-node /tmp/proto-test.mjs
+node /tmp/proto-test.mjs        # 主流程 64 项
+node /tmp/proto-regress.mjs     # 深链与编辑态回归 20 项
 ```
 
-结果：
+结果（返工后复跑，覆盖 URL 深链与编辑态）：
 
 ```text
 desktop: 登录 → 首页统计 3 条 / 513.000 件 / 1762.500 千克，出库 3 条 / 126.000 件 / 783.000 千克
@@ -331,16 +338,25 @@ mobile:  下拉手势出现「刷新中…」并更新时间
 mobile:  结存卡显示累计入库/出库/当前结存（数量+重量）
 mobile:  无编辑/删除/新增按钮，长按菜单被阻止
 mobile:  断网 / 401 提示 + 重新登录回到原页面；空数据空态
-result:  64 passed, 0 failed；两端无 JS 运行时报错
+result:  64 passed, 0 failed（主流程）
+
+regress: 手机 ?page=movements / ?page=stock 登录后落在对应页（active tab 与列表一致）
+regress: 手机 ?page=stock&demo=401 → 401 → 重新登录 → 回到结存页且正常加载，不再是 401 循环
+regress: 桌面 ?open=create-out&demo=insufficient 打开即预填 C-3011 / 10.000 / 0.500，保存得 409
+regress: 桌面 ?open=create-in&demo=newcode 打开即预填 G-7788
+regress: 桌面编辑 mv-009：结存基准「不含本条」= 60.000 件 / 9.000 千克，原数量不报警
+regress: 桌面编辑 mv-009 改 61.000 → 409：「可用结存 60.000 件 / 9.000 千克」「超出 1.000 件」「重量充足：可用 9.000 千克」，无矛盾数字
+regress: 桌面 ?demo=401（不带 open）重登后正常进首页，不重复置位
+result:  20 passed, 0 failed；两端无 JS 运行时报错
 ```
 
-截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/首页/流水/结存、出库表单（含当前结存）、409、删除确认、手机登录/首页/流水/结存/空态，布局与文案均符合预期。
+截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/首页/流水/结存、出库表单（含当前结存）、409、删除确认、手机登录/首页/流水/结存/空态；另核对编辑态结存（「不含本条」60.000 件 / 9.000 千克）与 `demo=insufficient` 预填表单的 409，布局与数字均符合预期。
 
 ### 结构化自检清单（无头浏览器不可用时按此逐项点）
 
 | 页面 | 必查点 | 通过标准 |
 |---|---|---|
-| 入口 `index.html` | 两端卡片、11 状态链接 | 11 行链接均可点击且落到目标状态 |
+| 入口 `index.html` | 两端卡片、11 状态链接 | 11 行链接均可点击且落到目标状态；`?page=movements\|stock` 登录后落在对应页 |
 | 桌面登录 | 空密码/错密码 | 红色「用户名或密码不正确」 |
 | 桌面首页 | 两卡数值与日期 | 记录数/数量/重量均 3 位小数，单位件/千克 |
 | 桌面流水 | 筛选 + 翻页 + 空态 | 关键字/方向/日期生效；共 N 条与页码一致；筛选无结果时给空态 |
@@ -348,6 +364,7 @@ result:  64 passed, 0 failed；两端无 JS 运行时报错
 | 桌面流水 | 删除 | 二次确认含「界面无法恢复」与删除后结存 |
 | 桌面表单 | 切换入库/出库 | 标签变「入库/出库数量·重量」，单位仍为件/千克 |
 | 桌面表单 | 出库超量 | 409 提示含可用结存、不足项、差额，输入不清空 |
+| 桌面表单 | 编辑出库行 | 结存块标「不含本条」（C-3011 为 60.000 件 / 9.000 千克）；原数量不报警；改超量时 409 的可用量与差额自洽 |
 | 桌面表单 | 断网/401/超时 | 三种提示文案与动作各不相同；401 登录后回填 |
 | 桌面表单 | 保存并继续 | 方向/日期保留，其余清空，焦点在编码框 |
 | 桌面结存 | 分组与合计 | 同编码不同规格分行；结存=入库−出库（数量与重量） |

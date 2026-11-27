@@ -288,6 +288,7 @@ window.Proto = window.Proto || {};
         quantity: balance.quantity,
         weightKg: balance.weightKg,
         exists: balance.exists,
+        excludingSelf: opts.mode === 'edit',
         compare: { quantity: value.quantity, weightKg: value.weightKg }
       }));
     }
