@@ -1,0 +1,167 @@
+# #7-6 部署联调与端到端验收
+
+目标：把 `material-api` 部署到 CloudBase 环境 `handsome-coral-d3gfzgcs3fa4cb26c`（ap-shanghai，体验版），
+走通「默认域名 → 网关路由 → HTTP 云函数 → CloudBase PostgreSQL」链路，并按实现文档 §9 逐条留下实跑证据。
+
+> 状态（2026-11-27 22:20）：本地侧全部完成并留证；云函数部署与云上验收**阻塞于 CloudBase PostgreSQL
+> 连接信息**（控制台「数据库 → PostgreSQL → 连接信息」的 host/port/数据库/账号/口令）。`tcb` CLI 与云 API
+> 都取不到这些值，已向主控索取，`~/.config/factory-datasnyc/pg.env` 当前仍是占位模板。
+
+## 1. 环境
+
+| 项 | 值 |
+|---|---|
+| 环境 ID | `handsome-coral-d3gfzgcs3fa4cb26c` |
+| 地域 / 套餐 | ap-shanghai / 体验版（2027-05-27 到期） |
+| PostgreSQL | `postgres-7edlsjgo`（SHARED，PostgreSQL 17.11） |
+| CLI | CloudBase CLI 3.9.5（已 login，账号 uin 100055709557） |
+| 函数计划 | `material-api`，Nodejs24.11，超时 30s，内存 256MB，`PGPOOL_MAX=3` |
+| 网关路由 | `/material-api` → `function:material-api`，`enableAuth:false`（业务 JWT 自鉴权），不传前缀 |
+
+## 2. 已完成（含实跑证据）
+
+### 2.1 建表迁移（云 PG）
+
+```bash
+tcb db pg migration up -e handsome-coral-d3gfzgcs3fa4cb26c
+# → migration up completed; task ID: task-96c9bd4ac61f42cd；+ 20261127121753_init.sql
+```
+
+校验：
+
+```bash
+tcb db execute -e <envId> --sql "select table_name from information_schema.tables where table_schema='public'"
+# → materials / movements / users（owner=cloudbase_postgres_postgres_7edlsjgo）
+```
+
+### 2.2 物料与账号（云 PG）
+
+CloudBase PG 只暴露内网地址，本机 `node scripts/*.mjs` 无法直连，故本轮改由 `tcb db execute`
+执行等价 SQL（数据与脚本同一口径：`materials` 去重插入、账号 scrypt 哈希取自 `scripts/lib/password.mjs`）：
+
+```bash
+MATERIALS_XLSX="/Users/wanlf/Downloads/简易出入库表(1).xlsx" \
+  node .tmp/gen-cloud-sql.mjs seed   # 生成 INSERT ... unnest(ARRAY[...]) ON CONFLICT DO NOTHING
+tcb db execute -e <envId> --sql "$(cat .tmp/seed.sql)"      # → Affected rows: 87
+
+ACCOUNTS_ENV=~/.config/factory-datasnyc/demo-accounts.env \
+  node .tmp/gen-cloud-sql.mjs accounts
+tcb db execute -e <envId> --sql "$(cat .tmp/accounts.sql)"  # → Affected rows: 2
+```
+
+校验：
+
+```text
+materials=87 users=2（editor 1 / viewer 1）movements=0
+editor01 scrypt$16384$8$...（130 字符）  viewer01 同格式
+```
+
+演示账号：`editor01`（录入员）/ `viewer01`（查看员），20 位随机口令，仅存本机
+`~/.config/factory-datasnyc/demo-accounts.env`（600 权限），未入仓库、未发群。
+
+### 2.3 函数部署包准备
+
+```bash
+cd cloudfunctions/material-api && npm install --omit=dev --no-package-lock   # → added 14 packages，832K
+```
+
+`scf_bootstrap` 已由 #7-2 的测试守护（LF 换行 + 执行位 + `/var/lang/node24/bin/node index.js`），
+`cloudbaserc.json` 声明 `type: HTTP`、`runtime: Nodejs24.11`、`timeout: 30`、`installDependency: false`。
+
+### 2.4 桌面端安装包（macOS arm64 交叉构建）
+
+```bash
+cd apps/desktop && npm run build
+ELECTRON_BUILDER_NSIS_DIR=/tmp/nsis-bundle \
+ELECTRON_BUILDER_NSIS_RESOURCES_DIR="$HOME/Library/Caches/electron-builder/nsis-resources-3.4.1/nsis-resources-3.4.1-2jx2y" \
+  npx electron-builder --win nsis --x64
+# → release/FactoryMaterial-Desktop-0.1.0-setup.exe（116 MB，未签名）
+```
+
+asar 校验：`/dist/electron/main.js`、`/dist/electron/preload.js`、`/dist/renderer/index.html` 均在包内（107 项）。
+
+### 2.5 移动端
+
+```bash
+npm run test:unit  -w @factory-cloud-datasnyc/mobile   # → 32 passed（含只读源码审计：无业务写请求/无写入口）
+npm run export:android -w @factory-cloud-datasnyc/mobile  # → Android Bundled 658 modules，index-*.hbc 1.6MB
+```
+
+### 2.6 验收工具
+
+- `scripts/acceptance-e2e.mjs`：§9 十条 + 物料三键，全部走 HTTP（不直连库），对任意 `API_BASE_URL` 可跑，
+  输出 `[PASS]/[FAIL]` 清单与可选 `--json` 报告。
+- `scripts/desktop-walkthrough.mjs`：CDP 驱动真实 Electron，完成「登录 → 首页 → 流水 → 结存 →
+  内联新建物料 → 新增入库 → 回查流水/结存」并逐屏截图。
+
+## 3. 本地验证结果（嵌入式 PostgreSQL）
+
+```bash
+node --test cloudfunctions/material-api/test/api.test.mjs
+# → tests 20, pass 19, skipped 1（shared 未构建时的口径比对）
+
+API_BASE_URL=http://127.0.0.1:<port> EDITOR_USERNAME=editor_t ... node scripts/acceptance-e2e.mjs
+# → 10/10 通过（selftest1/2/3 连跑三次结果一致）
+```
+
+| 检查 | 结果 |
+|---|---|
+| §9-1 录入入库 A/S/10 件/20 千克，查看员可见同记录与结存 | PASS |
+| §9-2 出库超量 409 且无新增记录 | PASS |
+| §9-3 改/删历史入库致负结存整单回滚；合法修改提交 | PASS |
+| §9-4 两并发出库超库存只过一个 | PASS |
+| §9-5 改物料同时校验新旧分组 | PASS |
+| §9-6 查看员写 403、未登录 401 | PASS |
+| §9-7 筛选/分页/今日统计/结存与台账一致，软删排除 | PASS |
+| 物料-唯一 / 内联新建 / quick Top10 | PASS |
+
+桌面实机走查（本地 API）：
+
+```text
+movementRow: 2026-11-27 入库 走查物料-script 10.000 20.000 王建国
+stockRow:    走查物料-script 10.000 件 20.000 千克 0.000 件 0.000 千克 10.000 件 20.000 千克
+```
+
+§9-8 断网保存（TCP 代理中途掐断，模拟断网）：
+
+```json
+{ "dialogStillOpen": true, "retainedQuantity": "5.000",
+  "bannerText": "网络不可用，记录未保存网络不可用，请检查连接后重试。", "serverRecords": 0 }
+```
+
+## 4. 待执行（凭据到位后）
+
+```bash
+# 1) 载入本机凭据（不回显）
+set -a; . ~/.config/factory-datasnyc/pg.env; set +a
+export JWT_SECRET="$(openssl rand -base64 48)"
+
+# 2) 云函数部署（环境变量经 {{env.*}} 模板注入，密钥不入仓）
+tcb fn deploy material-api --httpFn --force
+
+# 3) 网关路由（若未随部署创建）
+tcb routes add -e <envId> --data '{"domain":"<默认域名>","routes":[{"path":"/material-api","upstreamResourceType":"WEB_SCF","upstreamResourceName":"material-api","enableAuth":false}]}'
+
+# 4) 链路验证
+curl -s https://<默认域名>/material-api/health          # → {"data":{"status":"ok","database":"up"}}
+
+# 5) 云上 §9 验收
+API_BASE_URL=https://<默认域名>/material-api \
+EDITOR_USERNAME=editor01 EDITOR_PASSWORD=... VIEWER_USERNAME=viewer01 VIEWER_PASSWORD=... \
+  node scripts/acceptance-e2e.mjs --json .tmp/acceptance-cloud.json
+
+# 6) 桌面端对云 API 实机走查 + 移动端 export 指向同一地址
+WALK_API_BASE_URL=https://<默认域名>/material-api WALK_USERNAME=editor01 WALK_PASSWORD=... \
+  node scripts/desktop-walkthrough.mjs
+EXPO_PUBLIC_API_BASE_URL=https://<默认域名>/material-api npm run export:android -w @factory-cloud-datasnyc/mobile
+```
+
+移动端 APK：EAS 云构建需 Expo 账号，按主控决定暂缓，先以 `expo export` + 只读接口联调留证，APK 列为待办。
+
+## 5. 凭据与安全
+
+- `PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD/JWT_SECRET` 全部经 `{{env.*}}` 模板注入，
+  `cloudbaserc.json` 只有变量名，没有任何口令；函数侧 `PGPOOL_MAX=3`、`connectionTimeoutMillis=3000`、
+  `statement_timeout=5000` 由代码固定。
+- 本机凭据文件：`~/.config/factory-datasnyc/pg.env`、`~/.config/factory-datasnyc/demo-accounts.env`（均 600）。
+- 仓库零凭据：`git grep -n "PGPASSWORD="` 仅命中脚本/文档里的变量名与示例占位。
