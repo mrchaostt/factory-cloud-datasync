@@ -211,13 +211,34 @@ export function createStore(db) {
     },
 
     async quickMaterials(direction) {
+      // 冷启动兜底：实时频次（未删除流水）优先，不足 10 条时用 material_quick_seed 按 rank 补齐。
+      // 兜底只取 materials 里真实存在的同名物料，保证 chips 带可用的 material_id。
       const { rows } = await query(
-        `select m.material_id as id, mat.name as name
-           from movements m
-           join materials mat on mat.id = m.material_id
-          where m.deleted_at is null and m.direction = ${literal(direction)}
-          group by m.material_id, mat.name
-          order by count(*) desc, max(m.occurred_on) desc, mat.name asc, m.material_id asc
+        `with live as (
+           select m.material_id as id,
+                  mat.name as name,
+                  row_number() over (
+                    order by count(*) desc, max(m.occurred_on) desc, mat.name asc, m.material_id asc
+                  ) as ord
+             from movements m
+             join materials mat on mat.id = m.material_id
+            where m.deleted_at is null and m.direction = ${literal(direction)}
+            group by m.material_id, mat.name
+         ), seed as (
+           select mat.id as id, mat.name as name, s.rank as ord
+             from material_quick_seed s
+             join materials mat on mat.name = s.material_name
+            where s.direction = ${literal(direction)}
+         ), merged as (
+           select id, name, ord, 0 as source from live
+           union all
+           select seed.id, seed.name, seed.ord, 1 as source
+             from seed
+            where not exists (select 1 from live where live.id = seed.id or live.name = seed.name)
+         )
+         select id, name
+           from merged
+          order by source, ord
           limit 10`,
       );
       return rows;

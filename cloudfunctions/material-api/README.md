@@ -14,6 +14,7 @@ db/index.js           默认 store 装配（运行时临时凭据）
 scf_bootstrap         SCF 启动脚本（LF、执行位、/var/lang/node24/bin/node）
 test/api.test.mjs     嵌入式 PostgreSQL 集成测试（HTTP 全链路 + §9 语义）
 test/execute-pgsql.test.mjs  适配层单测（签名向量、归一、错误映射、超时不重试）
+test/quick-fallback.test.mjs 常用物料冷启动兜底与频次优先
 ```
 
 ## 环境变量
@@ -70,6 +71,19 @@ PL/pgSQL 用单行 JSON 放进 `RAISE ... MESSAGE`（平台只透传 MESSAGE 与
 
 `mapSqlError()` 在 `db/execute-pgsql.js`，HTTP 信封组装在 `index.js`。
 
+## 常用物料（GET /materials/quick）的冷启动规则
+
+两个方向的 Top10 chips 是录入表单的默认候选，新环境零流水时也必须可用（原型是写死清单）：
+
+1. 先按该方向**未删除流水**的使用次数取 Top10（同次数按最近发生日期、名称、`material_id` 排序）；
+2. 不足 10 条时，用 `material_quick_seed` 按 `rank` 补齐，跳过已在实时结果里的物料，保持种子顺序；
+3. 种子清单与 `design/prototype/js/core/demo-data.js` 逐字一致（老板批准），且只取 `materials`
+   里真实存在的同名物料，保证 chips 带回可用的 `material_id`；
+4. 真实数据积累后自然退化为纯频次排序；响应契约不变 `{direction, items:[{id,name}]}`。
+
+种子落在独立小表（迁移 `20261128140000_material_quick_seed.sql`），不写 `materials`、不伪造 `movements`，
+并对 `anon` / `authenticated` 收回读权限、开启 RLS（与 P0 口径一致）。
+
 ## 部署与迁移
 
 ```bash
@@ -95,7 +109,9 @@ curl -s https://<app 域>/material-api/health   # {"data":{"status":"ok","databa
 
 ```bash
 # 仓库根：npm ci --workspaces=false（或 npm install）
-node --test cloudfunctions/material-api/test/api.test.mjs cloudfunctions/material-api/test/execute-pgsql.test.mjs
+node --test cloudfunctions/material-api/test/api.test.mjs \
+           cloudfunctions/material-api/test/execute-pgsql.test.mjs \
+           cloudfunctions/material-api/test/quick-fallback.test.mjs
 # 或
 npm test -w material-api
 ```

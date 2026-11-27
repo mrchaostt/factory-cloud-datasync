@@ -116,6 +116,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128090000_harden_grants_rls.sql',
       '20261128120000_apply_movement.sql',
       '20261128121500_revoke_apply_movement_execute.sql',
+      '20261128140000_material_quick_seed.sql',
     ]);
 
     const tables = await client.query(
@@ -123,8 +124,16 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
     assert.deepEqual(
       tables.rows.map((row) => row.table_name),
-      ['materials', 'movements', 'users'],
+      ['material_quick_seed', 'materials', 'movements', 'users'],
     );
+
+    const seedRows = await client.query(
+      'select direction, count(*)::int as count from material_quick_seed group by direction order by direction',
+    );
+    assert.deepEqual(seedRows.rows, [
+      { direction: 'in', count: 10 },
+      { direction: 'out', count: 10 },
+    ]);
 
     const users = await describeTable(client, 'users');
     assert.equal(users.get('id')?.data_type, 'uuid');
