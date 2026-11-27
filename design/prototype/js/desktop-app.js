@@ -748,11 +748,12 @@ window.Proto = window.Proto || {};
   }
 
   /* 新建物料确认：仅 editor；名称唯一；确认后写入物料主数据并加入候选。
-     返回采用的名称，取消/失败返回 null（表单据此决定是否继续保存）。 */
+     用 rejected promise 表示「无权限」，由表单在表单内展示；取消返回 null（表单据此停止保存）。 */
   function confirmNewMaterial(name) {
     if (!app.user || app.user.role !== 'editor') {
-      setBanner({ tone: 'danger', title: '没有新建物料权限', message: '查看员账号不能新建物料。' });
-      return Promise.resolve(null);
+      const err = new Error('查看员账号不能新建物料。');
+      err.code = 'FORBIDDEN';
+      return Promise.reject(err);
     }
     return new Promise(function (resolve) {
       let settled = false;

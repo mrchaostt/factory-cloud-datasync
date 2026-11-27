@@ -35,6 +35,7 @@ window.Proto = window.Proto || {};
     UNAUTHORIZED: '登录已过期',
     TIMEOUT: '请求超时，结果未知',
     VALIDATION_ERROR: '请检查填写内容',
+    FORBIDDEN: '没有新建物料的权限',
     NOT_FOUND: '记录不存在或已删除',
     INTERNAL_ERROR: '服务异常，记录未保存'
   };
@@ -196,11 +197,16 @@ window.Proto = window.Proto || {};
       }
     });
 
+    /* 新增与编辑同一条路径：不在主数据里的名称一律先走「新建物料」确认，确认后才允许提交。
+       确认被拒（如查看员账号）时把错误显示在表单内，返回 null 中止本次提交。 */
     async function requestMaterial(name) {
-      if (opts.mode === 'create' && !opts.isKnownMaterial(name)) {
-        return opts.ensureMaterial(name);
+      if (opts.isKnownMaterial(name)) return name;
+      try {
+        return await opts.ensureMaterial(name);
+      } catch (err) {
+        renderError(err, collect());
+        return null;
       }
-      return name;
     }
 
     function applyMaterial(name) {
@@ -430,7 +436,7 @@ window.Proto = window.Proto || {};
         return;
       }
 
-      if (opts.mode === 'create' && !opts.isKnownMaterial(payload.materialName)) {
+      if (!opts.isKnownMaterial(payload.materialName)) {
         const name = await requestMaterial(payload.materialName);
         if (!name) return;
         payload.materialName = name;

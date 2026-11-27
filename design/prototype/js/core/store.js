@@ -167,6 +167,12 @@ window.Proto = window.Proto || {};
       if (!payload.materialName) {
         throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
       }
+      /* 主数据只经 createMaterial 写入；流水写接口不接受未知名称，避免绕过新建确认 */
+      if (!findMaterial(payload.materialName)) {
+        throw fail('VALIDATION_ERROR',
+          '物料「' + payload.materialName + '」不在物料主数据里，请先在物料框里确认新建。',
+          { field: 'materialName' });
+      }
       if (!dec.isPositive(payload.quantity)) {
         throw fail('VALIDATION_ERROR', '数量必须大于 0，最多 3 位小数。', { field: 'quantity' });
       }
@@ -181,10 +187,6 @@ window.Proto = window.Proto || {};
     function findMaterial(name) {
       const key = String(name || '').trim().toLowerCase();
       return master.find(function (m) { return m.trim().toLowerCase() === key; }) || null;
-    }
-
-    function touchMaster(name) {
-      if (!findMaterial(name)) master.push(String(name).trim());
     }
 
     /* 常用置顶：按演示流水频次降序，同频按首次出现先后；只在数据重置时算一次，
@@ -371,7 +373,6 @@ window.Proto = window.Proto || {};
         deletedAt: null
       };
       rows.push(record);
-      touchMaster(payload.materialName);
       lastUpdatedAt = now;
       return clone(record);
     }
@@ -405,7 +406,6 @@ window.Proto = window.Proto || {};
         }
       });
       rows = nextRows;
-      touchMaster(merged.materialName);
       lastUpdatedAt = new Date();
       return clone(next);
     }
