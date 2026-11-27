@@ -111,7 +111,7 @@ URL 参数：
 | 4 | 删除二次确认 | `desktop.html?page=movements&open=delete:mv-017` | — | 文案含「界面无法恢复」，并显示删除后结存 |
 | 5 | 断网 / 401 且表单保留 | `desktop.html?page=movements&open=create-in&demo=offline`、`...&demo=401` | `mobile.html?page=movements&demo=offline`、`?page=stock&demo=401` | 保存/刷新失败有明确提示；401 点「重新登录」后回到原表单（桌面内容回填）或原页面（手机正常加载，不再 401） |
 | 6 | 超时（结果未知） | `desktop.html?page=movements&open=create-in&demo=timeout` | — | 提示「结果未知，请先刷新流水核对」，动作按钮为「核对流水」 |
-| 7 | 新物料确认 | `desktop.html?page=movements&open=create-in&demo=newcode` | — | 预填 `镀锌钢丝4.0`，保存时弹出「新建物料『镀锌钢丝4.0』？」，可选「返回修改」/「确认新建」 |
+| 7 | 新物料确认 | `desktop.html?page=movements&open=create-in&demo=newcode` | — | 预填 `镀锌钢丝4.0`，保存时弹出「新建物料『镀锌钢丝4.0』？」，可选「返回修改」/「确认新建」；编辑流水改成未知名称时同样弹这个确认 |
 | 8 | 物料搜索选择器＋常用置顶 | `desktop.html?page=movements&open=create-in` | — | 物料框获焦即列出 6 个常用置顶（顺序固定）；输入 `钢丝` 后置顶让位、候选按匹配度排序；上下键移动、回车选中 |
 | 9 | 保存并继续 | `desktop.html?page=movements&open=create-in` | — | 保存后保留方向与日期、清空物料/数量/重量、焦点回物料框（并摊开常用置顶） |
 | 10 | 创建人 / 最后修改人 | `desktop.html?page=movements`、`...&open=edit:mv-017` | `mobile.html?page=movements` | 流水行显示创建人；编辑弹窗显示最后修改人 |
@@ -147,7 +147,7 @@ URL 参数：
 | `stock-table` | `js/components/stock-table.js` | 结存视图：桌面表格 / 手机卡片，累计入库、累计出库、当前结存 | `{ variant: 'desktop'\|'mobile', items: StockRow[], onLoadMore?, hasMore?, loadingMore?, total? }` | `HTMLElement` |
 | `material-selector` | `js/components/material-selector.js` | 物料搜索选择器：按名称搜索、键盘上下/回车、选中确认；空关键字时平铺常用置顶（不分组、不分类别）；无精确匹配时给出「新建物料『X』」入口 | `{ value?, placeholder?, pinned?: string[], getMatches?(keyword): string[], onPick?(name), onCreate?(keyword), onInput?(keyword), hintText?, emptyText? }` | `{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }` |
 | `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过可出库量；编辑态可标注「不含本条」 | `{ name, quantity, weightKg, exists, excludingSelf?, compare?: { quantity, weightKg } }` | `HTMLElement` |
-| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新物料确认、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, commonMaterials(): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
+| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新物料确认（新增与编辑同一确认流）、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, commonMaterials(): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
 | `refresh-stamp` | `js/components/refresh-stamp.js` | 数据时间/刷新状态，可带刷新按钮 | `{ at: Date\|null, refreshing?, error?, label?, compact?, onRefresh? }` | `HTMLElement` |
 | `pull-refresh` | `js/components/pull-refresh.js` | 手机端下拉刷新手势与状态（下拉刷新/松开刷新/刷新中） | `{ scrollEl, onRefresh(): Promise\|void, threshold? }` | `{ busy(bool), destroy() }` |
 | `demo-panel` | `js/components/demo-panel.js` | 原型演示开关（非产品功能） | `{ switches: Array<{key,label,checked}>, onToggle(key,checked), onReset?, hint? }` | `HTMLElement` |
@@ -267,7 +267,11 @@ interface MaterialOptionDTO {   // 候选：常用置顶 + 搜索命中（均为
 ```
 
 写请求字段：`direction, occurredOn, materialName, quantity, weightKg`
-（创建人/修改人/时间由服务端维护，客户端不可传）。新建物料：`POST /materials { name }`，名称唯一，仅 editor 可调。
+（创建人/修改人/时间由服务端维护，客户端不可传）。
+
+物料主数据只经新建物料接口写入：`POST /materials { name }`（原型 `store.createMaterial`），名称唯一、仅 editor 可调。
+`POST /movements`、`PATCH /movements/:id` 都**不接受**主数据里没有的名称——返回 `VALIDATION_ERROR`（field = `materialName`），
+不会顺带写入主数据；新增与编辑改未知名称时，前端一律先弹「新建物料『X』」确认，确认后才调 `createMaterial` 再保存。
 
 ---
 
@@ -275,9 +279,9 @@ interface MaterialOptionDTO {   // 候选：常用置顶 + 搜索命中（均为
 
 | code | 触发场景 | 界面表现（原型已实现） |
 |---|---|---|
-| `VALIDATION_ERROR` | 字段缺失、格式错误、数值 ≤ 0、物料名称为空/重名 | 表单内黄色提示 + 定位到出错字段 |
+| `VALIDATION_ERROR` | 字段缺失、格式错误、数值 ≤ 0、物料名称为空、物料不在主数据、新建重名 | 表单内黄色提示 + 定位到出错字段 |
 | `UNAUTHORIZED` | 未登录、token 过期、账号停用 | 红色提示「登录已过期」+「重新登录」；重新登录后回到原表单并回填（桌面） |
-| `FORBIDDEN` | viewer 调写接口或新建物料 | 手机端不产生写请求；桌面端按账号拦截并提示 |
+| `FORBIDDEN` | viewer 调写接口或新建物料 | 手机端不产生写请求；桌面端 viewer 改未知名称时表单内提示「没有新建物料的权限」，不写主数据也不保存 |
 | `NOT_FOUND` | 记录不存在或已删除 | 页面级提示「记录可能已被删除，请刷新流水」 |
 | `INSUFFICIENT_STOCK` | 结存不足 | 表单内红色提示：「『物料名称』数量不足 / 重量不足 / 数量与重量都不足」+ 可用结存 + 数量与重量逐项差额；保留已填内容 |
 | 网络失败 | 断网 | 「网络不可用，记录未保存」；不伪装成功、不生成待发记录 |
@@ -326,7 +330,7 @@ interface MaterialOptionDTO {   // 候选：常用置顶 + 搜索命中（均为
 cd design/prototype && python3 -m http.server 8899     # 静态服务
 # 另一个终端用 CDP 驱动 Chrome（脚本为一次性验证脚本，未提交）
 node /tmp/proto-test-7-1.mjs       # 主流程 81 项
-node /tmp/proto-regress-7-1.mjs    # 深链与编辑态回归 25 项
+node /tmp/proto-regress-7-1.mjs    # 深链、编辑态与主数据写入回归 42 项
 ```
 
 结果：
@@ -360,9 +364,15 @@ regress: 桌面 ?open=create-in&demo=newcode 打开即预填 镀锌钢丝4.0，�
 regress: 桌面编辑 mv-009：结存基准「不含本条」= 60.000 件 / 9.000 千克，原数量不报警
 regress: 桌面编辑 mv-009 改 61.000 → 409：「可用结存 60.000 件 / 9.000 千克」「超出 1.000 件」「重量充足：可用 9.000 千克」，无矛盾数字
 regress: 桌面 ?open=delete:mv-017 深链直接打开删除确认（含「界面无法恢复」与物料名称）
+regress: 编辑 mv-001 点候选里的「新建物料『镀锌钢丝6.0』」→ 同样弹确认；返回修改后表单仍在
+regress: 编辑 mv-001 改成未知「镀锌钢丝5.0」→ 保存先弹「新建物料『镀锌钢丝5.0』」；返回修改后流水仍 17 条、再次输入仍给新建入口（无主数据写入）
+regress: 编辑 mv-001 确认新建 → 保存成功、搜索该名称命中 1 条、候选里已有精确匹配（不再给新建入口）
+regress: store 单测：createMaterial 重名 → VALIDATION_ERROR「物料「钢丝2.0」已存在。」；viewer → FORBIDDEN 且未写入
+regress: store 单测：updateMovement / createMovement 用未知名称 → VALIDATION_ERROR「不在物料主数据里」，mv-001 名称不变、主数据未新增
+regress: viewer 走 UI 编辑改未知名称 → 表单内「没有新建物料的权限」，表单保留、流水仍 17 条
 regress: 入口 index.html 11 行状态链接齐全（14 条直达链接）
 regress: 桌面 ?demo=401（不带 open）重登后正常进首页，不重复置位
-result:  25 passed, 0 failed；两端无 JS 运行时报错
+result:  42 passed, 0 failed；两端无 JS 运行时报错
 ```
 
 截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/流水/结存、新增出库（物料框获焦摊开常用置顶，保存按钮仍可见）、
@@ -379,7 +389,7 @@ result:  25 passed, 0 failed；两端无 JS 运行时报错
 | 桌面流水 | 编辑 | 弹窗底部显示创建人与最后修改人 |
 | 桌面流水 | 删除 | 二次确认含「界面无法恢复」与删除后结存 |
 | 桌面表单 | 物料选择器 | 空框获焦列 6 个常用置顶；输入后置顶让位、按匹配度排序；↑↓ 移动、回车选中；Esc 只关候选 |
-| 桌面表单 | 新建物料 | 无精确匹配时出现「新建物料『X』」，确认后入候选；重名/查看员不可新建 |
+| 桌面表单 | 新建物料 | 无精确匹配时出现「新建物料『X』」，确认后入候选；重名/查看员不可新建；编辑改成未知名称也必须走同一确认，取消不写主数据 |
 | 桌面表单 | 切换入库/出库 | 标签变「入库/出库数量·重量」，单位仍为件/千克 |
 | 桌面表单 | 出库超量 | 409 提示含物料名称、可用结存、不足项与差额，输入不清空 |
 | 桌面表单 | 编辑出库行 | 结存块标「不含本条」（钢丝2.0 为 60.000 件 / 9.000 千克）；原数量不报警；改超量时 409 的可用量与差额自洽 |
