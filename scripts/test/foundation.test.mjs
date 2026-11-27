@@ -87,6 +87,22 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
   const client = new Client({ host: '127.0.0.1', port, database, user: 'factory_test', password: DB_PASSWORD });
   await client.connect();
 
+  // CloudBase 平台预置 anon / authenticated / service_role，加固迁移会对它们 REVOKE；
+  // 本地库没有这三个角色，补同名的空角色（NOLOGIN、幂等）后才能重放全部迁移。
+  await client.query(`
+    DO $$
+    DECLARE
+      v_role text;
+    BEGIN
+      FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
+          EXECUTE format('create role %I nologin', v_role);
+        END IF;
+      END LOOP;
+    END;
+    $$;
+  `);
+
   t.after(async () => {
     await client.end().catch(() => {});
     await embedded.stop().catch(() => {});
@@ -95,7 +111,12 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
 
   await t.test('迁移建立 users / materials / movements 三表且列类型符合 D1', async () => {
     const applied = await applyMigrations(client, MIGRATIONS_DIR);
-    assert.deepEqual(applied, ['20261127121753_init.sql']);
+    assert.deepEqual(applied, [
+      '20261127121753_init.sql',
+      '20261128090000_harden_grants_rls.sql',
+      '20261128120000_apply_movement.sql',
+      '20261128121500_revoke_apply_movement_execute.sql',
+    ]);
 
     const tables = await client.query(
       "select table_name from information_schema.tables where table_schema = 'public' order by table_name",
