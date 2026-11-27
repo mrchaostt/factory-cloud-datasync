@@ -148,9 +148,9 @@ URL 参数：
 | `movement-table` | `js/components/movement-table.js` | 桌面流水表格：日期/方向/物料名称/数量/重量/创建人/操作 | `{ items: Movement[], onEdit?(id), onDelete?(id), showActions? }` | `HTMLElement` |
 | `movement-list` | `js/components/movement-list.js` | 手机流水卡片列表 + 加载更多，只读 | `{ items, total?, hasMore?, loadingMore?, onLoadMore? }` | `HTMLElement` |
 | `stock-table` | `js/components/stock-table.js` | 结存视图：桌面表格 / 手机卡片，累计入库、累计出库、当前结存 | `{ variant: 'desktop'\|'mobile', items: StockRow[], onLoadMore?, hasMore?, loadingMore?, total? }` | `HTMLElement` |
-| `material-selector` | `js/components/material-selector.js` | 物料搜索选择器：按名称搜索、键盘上下/回车、选中确认；空关键字时平铺当前方向常用 Top10（不分组、不分类别，`pinned` 可传函数以随方向变化）；无精确匹配时给出「新建物料『X』」入口 | `{ value?, placeholder?, pinned?: string[] \| (() => string[]), getMatches?(keyword): string[], onPick?(name), onCreate?(keyword), onInput?(keyword), hintText?, emptyText? }` | `{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }` |
+| `material-selector` | `js/components/material-selector.js` | 物料搜索选择器：按名称搜索、键盘上下/回车、选中确认（点击/输入/↑↓ 才展开，获焦不自动展开）；空关键字时平铺当前方向常用 Top10（不分组、不分类别，`pinned` 可传函数以随方向变化）；无精确匹配时给出「新建物料『X』」入口 | `{ value?, placeholder?, pinned?: string[] \| (() => string[]), getMatches?(keyword): string[], onPick?(name), onCreate?(keyword), onInput?(keyword), hintText?, emptyText? }` | `{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }` |
 | `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过可出库量；编辑态可标注「不含本条」 | `{ name, quantity, weightKg, exists, excludingSelf?, compare?: { quantity, weightKg } }` | `HTMLElement` |
-| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 当前方向 10 个常用 chips（点击即选中）+ 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用、错误提示保留内容、保存并继续、新物料确认（新增与编辑同一确认流）、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, quickMaterials(direction): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
+| `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 当前方向 10 个常用 chips（点击即选中）+ 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用（含 chips 与物料框）、错误提示保留内容、保存并继续、新物料确认（新增与编辑同一确认流）、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, quickMaterials(direction): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
 | `refresh-stamp` | `js/components/refresh-stamp.js` | 数据时间/刷新状态，可带刷新按钮 | `{ at: Date\|null, refreshing?, error?, label?, compact?, onRefresh? }` | `HTMLElement` |
 | `pull-refresh` | `js/components/pull-refresh.js` | 手机端下拉刷新手势与状态（下拉刷新/松开刷新/刷新中） | `{ scrollEl, onRefresh(): Promise\|void, threshold? }` | `{ busy(bool), destroy() }` |
 | `demo-panel` | `js/components/demo-panel.js` | 原型演示开关（非产品功能） | `{ switches: Array<{key,label,checked}>, onToggle(key,checked), onReset?, hint? }` | `HTMLElement` |
@@ -317,7 +317,7 @@ GET /stock?page&pageSize&keyword
 | §3 桌面四页：登录/首页/流水/结存 | `desktop.html`，左侧导航切换 |
 | §3 手机四页：登录/首页/流水/结存 | `mobile.html`，底部标签切换 |
 | §3 首页＝今日记录数/总数量/总重量 + 新增入口 | 两张统计卡 + 右上「新增入库/新增出库」 |
-| §3 流水＝新增、搜索筛选、分页、编辑、删除确认 | 页面操作行 + 筛选条 + 表格 + 分页 + 弹窗；翻页/筛选按下页取数、只重绘列表 |
+| §3 流水＝新增、搜索筛选、分页、编辑、删除确认 | 页面操作行 + 筛选条 + 表格 + 分页 + 弹窗；翻页/筛选按页取数、只重绘列表 |
 | §3 结存＝累计入库/出库/当前结存（数量与重量） | 结存表/卡按**物料名称**单键分组，数量与重量分列；桌面结存同样分页（page/pageSize 同契约） |
 | §7 保存期间禁用按钮 | 提交时三个按钮禁用、主按钮变「保存中…」 |
 | §7 成功后才提示成功并刷新 | 成功 toast + 列表/统计刷新 |
@@ -345,11 +345,13 @@ GET /stock?page&pageSize&keyword
 ## 11. 实跑验证记录
 
 环境：macOS + Chrome `--headless=new`，通过 DevTools Protocol 驱动真实点击，逐页逐状态断言，同时收集 `Runtime.exceptionThrown` / `console.error` / `Log.entryAdded`。
+两个脚本都会先执行 `Emulation.setFocusEmulationEnabled { enabled: true }` + `Page.bringToFront`，让 headless 触发真实 focus/blur 事件——
+否则「获焦自动展开」「重置后输入框未清空」这类问题会被假绿掩盖（审查第 1 次退回即因此漏检）。
 
 ```bash
 cd design/prototype && python3 -m http.server 8899     # 静态服务
 # 另一个终端用 CDP 驱动 Chrome（脚本为一次性验证脚本，未提交）
-node /tmp/proto-test-7-1.mjs       # 主流程 98 项
+node /tmp/proto-test-7-1.mjs       # 主流程 107 项
 node /tmp/proto-regress-7-1.mjs    # 深链、编辑态与主数据写入回归 42 项
 ```
 
@@ -359,7 +361,9 @@ node /tmp/proto-regress-7-1.mjs    # 深链、编辑态与主数据写入回归 
 desktop: 登录 → 首页统计 3 条 / 513.000 件 / 1572.500 千克，出库 3 条 / 126.000 件 / 243.600 千克
 desktop: 流水 17 条 / 6 条每页 / 3 页，行内有创建人，表头只有「物料名称」
 desktop: 流水翻页只取当页：第 2 页 6 条与第 1 页不重叠；筛选条节点未重建（局部刷新）；筛选「钢丝2.0」重置到第 1 页 3 条
+desktop: 关键字+方向+日期联查（钢丝2.0 出库 2 条）后点「重置」：关键字/方向/起止日期四个输入框 DOM 全部清空，列表回 17 条 3 页
 desktop: 出库表单常驻 10 个出库 chips（钢丝1.95 起，顺序与清单一致），标注「出库常用」；点物料框默认候选＝同一清单
+desktop: 打开表单（真实焦点）不自动展开下拉：菜单关闭、10 个 chips 与数量/重量同屏可见
 desktop: 点 chip「钢丝1.6」→ 输入框回填、chip 高亮、出库结存 14.000 件 / 2212.000 千克
 desktop: 输入「钢丝2.0」→ 候选只剩命中项、精确匹配第一、无「新建物料」；输入「钢丝1.」→ 上下键 + 回车选中第 2 项
 desktop: 输入后 chips/默认候选让位（候选里没有围甲1.8），Esc 只关候选不关表单
@@ -367,11 +371,12 @@ desktop: 选中钢丝2.0 → 当前结存 5.000 件 / 0.750 千克
 desktop: 409「『钢丝2.0』数量不足」，可用结存 5.000 / 0.750，超出 5.000 件，字段值保留
 desktop: 改小数量后保存成功，列表 18 条；结存钢丝2.0 变 4.000 件 / 0.250 千克
 desktop: 保存并继续 → 保留方向与日期、清空物料/数量/重量、焦点回物料框；chips 切为入库 Top10、不自动摊开下拉，入库下拉默认候选与 chips 同序
+desktop: 提交中 chips 全部禁用（物料框同步禁用、按钮「保存中…」），此时点 chip 不改物料（仍为钢丝2.2），保存完成后 21 条
 desktop: 编辑视图显示「最后修改人」；删除确认含「界面无法恢复」
 desktop: 输入「镀锌钢丝4.0」→「新建物料『镀锌钢丝4.0』」→ 确认新建 → 入候选、结存 0 → 保存成功（20 条）
 desktop: 断网提示 + 表单保留；401 → 重新登录 → 回原表单且回填；超时提示「结果未知，请先刷新流水核对」
 desktop: 空数据（流水/结存/统计）全部为空态或 0
-desktop: 结存分页：共 11 条 / 每页 6 条 / 第 1 页 6 行 → 第 2 页 5 行且不重叠 → 翻回第 1 页
+desktop: 结存分页：共 11 条 / 每页 6 条 / 第 1 页 6 行 → 第 2 页 5 行且不重叠 → 翻回第 1 页；按关键字筛选 1 行后「重置」输入框清空且回第 1 页
 store:   默认 pageSize=20、上限 100；listMovements 页 1/2 各 6 条不重叠（total=17）；listStock 6 + 3 条不重叠（total=9）
 mobile:  登录 → 首页两张统计卡，常驻「最后刷新 hh:mm:ss」
 mobile:  流水 5 条/页、按物料名称显示、加载更多到 10 条、搜索「钢丝2.0」命中 3 条
@@ -379,7 +384,7 @@ mobile:  下拉手势出现「刷新中…」并更新时间
 mobile:  结存卡按物料名称展示累计入库/出库/当前结存（数量+重量），钢丝2.0 为 5.000/0.750
 mobile:  无编辑/删除/新增按钮，长按菜单被阻止
 mobile:  断网 / 401 提示 + 重新登录回到原页面；空数据空态
-result:  98 passed, 0 failed（主流程）
+result:  107 passed, 0 failed（主流程）
 
 regress: 手机 ?page=movements / ?page=stock 登录后落在对应页（active tab 与列表一致）
 regress: 手机 ?page=stock&demo=401 → 401 → 重新登录 → 回到结存页且正常加载，不再是 401 循环
@@ -398,6 +403,10 @@ regress: 入口 index.html 11 行状态链接齐全（14 条直达链接）
 regress: 桌面 ?demo=401（不带 open）重登后正常进首页，不重复置位
 result:  42 passed, 0 failed；两端无 JS 运行时报错
 ```
+
+反向验证（证明新断言不是假绿）：把同一组检查跑在退回前的提交 `0c5ca00`（`git archive 0c5ca00 design/prototype` 解到 /tmp/oldproto）上，
+实测旧代码「重置后关键字输入框仍为 钢丝2.0」「打开表单即自动展开 10 条下拉」「提交中点 chip 把物料改成 钢丝4.0、chips 未禁用」三处全部复现；
+修复后的同一脚本三项全部转绿（关键字空、菜单关闭、chips 禁用且物料不变）。
 
 截图核对（1440×1000 桌面 / 760×1000 手机）：入口页、桌面登录/流水/结存（含第 2 页）、新增出库（10 个出库 chips 常驻 + 数量/重量可见、
 保存按钮仍可见）、切到入库后的 chips 与下拉 Top10、输入搜索、409、手机登录/首页/流水/结存，布局与数字均符合预期。
@@ -423,6 +432,8 @@ result:  42 passed, 0 failed；两端无 JS 运行时报错
 | 桌面结存 | 分组与合计 | 每个物料名称一行；结存=入库−出库（数量与重量） |
 | 桌面结存 | 分页 | 与流水同一翻页控件；第 2 页只显示剩余行，页间不重复；搜索后回到第 1 页 |
 | 桌面流水 | 按页取数 | 翻页/筛选时筛选条不重建（输入不丢），只换列表与页码；共 N 条口径与实际总条数一致 |
+| 桌面流水/结存 | 重置 | 点「重置」后关键字/方向/起止日期输入框本身清空（DOM 值为空），列表回第 1 页全量 |
+| 桌面表单 | 打开与提交 | 打开表单、保存并继续都不自动展开下拉（chips + 数量/重量 + 保存按钮同屏）；提交中 chips 与物料框禁用，点 chip 不改物料 |
 | 手机全部页面 | 写入口 | 无新增/编辑/删除按钮、无长按菜单、无 FAB |
 | 手机流水/结存 | 刷新 | 头部常驻最后刷新时间；下拉出现「刷新中…」；加载更多累加 |
 | 手机全部页面 | 状态 | 断网/401/空数据均有明确提示与可恢复动作 |
