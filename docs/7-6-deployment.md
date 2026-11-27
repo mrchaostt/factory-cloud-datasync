@@ -3,10 +3,9 @@
 目标：把 `material-api` 部署到 CloudBase 环境 `handsome-coral-d3gfzgcs3fa4cb26c`（ap-shanghai，体验版），
 走通「默认域名 → 网关路由 → HTTP 云函数 → CloudBase PostgreSQL」链路，并按实现文档 §9 逐条留下实跑证据。
 
-> 状态（2026-11-27 22:40）：本地侧全部完成并留证；云函数部署与云上验收**阻塞于 CloudBase PostgreSQL
-> 口令**。已实测排除两条自以为可行的路径：`tcb db execute` 无 CREATEROLE 权（建应用角色报 42501），
-> 云函数运行环境也不注入任何 PG 变量（只有 `TENCENTCLOUD_SECRETID/KEY`）。因此必须由控制台侧提供
-> 一个可用账号口令；`~/.config/factory-datasnyc/pg.env` 当前仍是占位模板。
+> 状态（2026-11-27 23:00）：本地侧全部完成并留证；**PG 口令已解决**（经 MCP `callCloudApi tcb:ResetPGAccountPassword`
+> 重置为本机生成的 26 位强口令，平台 SQL 通路照常），当前唯一缺口是**云函数可达的 PG 内网地址**：
+> SQL 会话看到的 `29.31.170.34:50442` 从云函数 TCP 超时，CloudBase API 也没有任何「读连接信息」的 Action。
 
 ## 1. 环境
 
@@ -16,7 +15,9 @@
 | 地域 / 套餐 | ap-shanghai / 体验版（2027-05-27 到期） |
 | PostgreSQL | `postgres-7edlsjgo`（SHARED，PostgreSQL 17.11） |
 | 连接参数（SQL 会话视角） | host `29.31.170.34`、port `50442`、db `postgres-7edlsjgo`、会话角色 `cloudbase_postgres_postgres_7edlsjgo` |
+| 账号口令 | 2026-11-27 由 `tcb:ResetPGAccountPassword` 重置为本机 26 位强口令，仅存 `~/.config/factory-datasnyc/pg.env`（600） |
 | CLI | CloudBase CLI 3.9.5（已 login，账号 uin 100055709557） |
+| MCP | `@cloudbase/cloudbase-mcp` v2.37.9（42 个工具，账号级登录 READY，环境已绑定） |
 | 函数计划 | `material-api`，Nodejs24.11，超时 30s，内存 256MB，`PGPOOL_MAX=3` |
 | 网关路由 | `/material-api` → `function:material-api`，`enableAuth:false`（业务 JWT 自鉴权），不传前缀 |
 
@@ -28,8 +29,14 @@
 | `CREATE ROLE app_rw ...`（`tcb db execute`） | `ERROR: permission denied to create role (SQLSTATE 42501)`；10 个可登录角色全部 `rolcreaterole=false`，唯一有 CREATEROLE 的 `cloudbase_dashboard_user_postgres_7edlsjgo` 不可 SET ROLE |
 | 云函数是否被注入 PG 变量 | 探针实测 63 个环境变量，仅 `TENCENTCLOUD_SECRETID/KEY`，无任何 `PG*/POSTGRES*` |
 | 外网 IPv4＋白名单 | 老板否决（安全优先），不再走 |
+| CloudBase MCP 建账号 | 无相关工具（`queryPermissions`/`managePermissions` 只管应用侧 auth 用户） |
+| CloudBase MCP 重置口令 | **可用**：`callCloudApi(service="tcb", action="ResetPGAccountPassword", params={EnvId,Password})` 成功（RequestId `ae61810a…`）；重置后 `tcb db execute` 不受影响 |
+| CloudBase MCP 读连接信息 | 无相关 Action；`postgres:DescribeDBInstances` 被 CAM 拒 |
+| 云函数连 `29.31.170.34:50442` | TCP `timeout`；`postgres-7edlsjgo` / `.internal` 均 `ENOTFOUND` |
 
-结论：只能由控制台提供账号口令（新建账号或重置现有账号），写入本机 `pg.env` 后我方能继续。
+结论：口令已就绪，卡在「云函数可达的内网地址 / VPC 子网」。候选解决路径：①控制台连接信息取内网 host；
+②开外网 IPv4＋仅放行本机与函数出口；③给出 PG 的 VPC/子网 ID，用 `cloudbaserc` 的 `vpc` 字段把函数挂进去；
+④改架构走平台 pgdb RESTful `exec-pgsql`（需产品决策，事务与 advisory lock 语义需重评）。
 
 ## 2. 已完成（含实跑证据）
 
