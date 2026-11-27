@@ -38,6 +38,64 @@
 ②开外网 IPv4＋仅放行本机与函数出口；③给出 PG 的 VPC/子网 ID，用 `cloudbaserc` 的 `vpc` 字段把函数挂进去；
 ④改架构走平台 pgdb RESTful `exec-pgsql`（需产品决策，事务与 advisory lock 语义需重评）。
 
+## 1.2 P0 安全收口与 PG 接入可行性实测（2026-11-28）
+
+### ① P0 安全收口（已执行并固化为迁移）
+
+收口前实测：`anon` 对 `users/materials/movements` 全部有 `SELECT`（`users.password_hash` 可被匿名读），
+`authenticated` 有全量 DML，`service_role` 有全量 DML 且 `BYPASSRLS`。
+
+执行内容（`cloudbase/migrations/20261128090000_harden_grants_rls.sql`，经 `tcb db pg migration up` 落地，
+远端 history 2/2，幂等）：
+
+```sql
+REVOKE ALL ON TABLE public.users, public.materials, public.movements FROM anon, authenticated;
+ALTER TABLE public.users     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.materials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.movements ENABLE ROW LEVEL SECURITY;
+```
+
+实测结果：
+
+| 检查 | 结果 |
+|---|---|
+| `--role anon` 读 `users` / `materials` | `ERROR: permission denied for table … (SQLSTATE 42501)` |
+| `--role authenticated` 读 `users` | 同上 42501 |
+| `pg_class.relrowsecurity` | 三表均 `true`（无 policy → 默认拒绝；表 owner 天然绕过，服务端通路不受影响） |
+| owner（`cloudbase_postgres_postgres_7edlsjgo`）读写 | 正常 |
+
+遗留判断：`service_role` 仍保留全量 DML 且 `BYPASSRLS`（PostgREST 服务端管理角色，对应长期 API Key）。
+本轮按任务口径未动；若后续确认不使用 PostgREST 客户端直连，建议一并收回。
+
+### ② TenantType（权威字段原值）
+
+`tcb api tcb DescribeEnvs` / MCP `queryEnv(action="info")` 返回：
+
+```json
+{ "Name": "postgres-7edlsjgo", "InstanceName": "postgres-7edlsjgo",
+  "Status": 0, "Region": "ap-shanghai", "TenantType": "SHARED", "DocumentExt": true }
+```
+
+即**共享租户（SHARED）**，个人版套餐，无实例级内网直连入口。
+
+### ③ pg 接入可行性（探针实测，探针与临时表/函数均已清理）
+
+| 探测项 | 实测结果 |
+|---|---|
+| 网关 `POST /v1/rdb/rest/rpc/<fn>` 无凭据 | `401 MISSING_CREDENTIALS`（必须带 AccessToken/API Key） |
+| 网关 `POST /v1/rdb/exec-pgsql` 无凭据 | 同上 401；文档标注「仅管理员（TC3 签名 / 管理员 Token / API Key）」，固定以 `cloudbase_postgres`（BYPASSRLS）执行 |
+| 云函数运行时凭据 | 注入 `TENCENTCLOUD_SECRETID / SECRETKEY / SESSIONTOKEN`（无任何 PG 变量） |
+| 函数内用注入凭据 TC3 调 `tcb:ExecutePGSql` | **成功**（HTTP 200，返回 `Rows/Columns/ExecutionTimeMs`，SQL 错误透出 `FailedOperation.PGExecuteSqlError`），全程无需人工配置 Key |
+| 单次调用是否一个事务 | **是**：一次调用里 `insert + select count(*)` 得到 1；`insert + select 1/0` 报错后该 insert **已回滚**（复查 count 仍为 1） |
+| advisory lock 语义 | 单次调用内 `pg_advisory_xact_lock(42)` 可见（`pg_locks=1`），调用结束后释放（`0`） |
+| 服务端函数形态 | `select public.probe_stock('<uuid>'::uuid)` 返回 jsonb 正常（SQL/PL-pgSQL 函数可承载聚合与事务逻辑） |
+| 服务端耗时 | `ExecutionTimeMs` 7–19 ms（不含一次 HTTPS 往返） |
+
+结论：**A 方案（网关/云 API Data API＋服务端函数保事务）可行且零密钥**——云函数用运行时注入的临时凭据
+TC3 调 `ExecutePGSql`，单次调用即单事务，advisory lock 与多语句原子性都成立。需要注意两点：
+① `ExecutePGSql` 官方限频 20 次/秒（API＋地域＋子账号维度），需在应用层做并发/排队评估；
+② 每次写请求会多一次平台 API 往返，需重测端到端延迟与超时预算。
+
 ## 2. 已完成（含实跑证据）
 
 ### 2.1 建表迁移（云 PG）
