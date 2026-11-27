@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows 桌面端 · 工厂物料入出库管理原型</title>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/desktop.css">
+</head>
+<body class="page page--desktop">
+  <div class="proto-bar">
+    <span class="proto-bar__tag">原型</span>
+    <span>工厂物料入出库管理 · Windows 桌面端</span>
+    <span class="proto-bar__sep">·</span>
+    <span class="proto-bar__muted">内置演示数据，无真实接口</span>
+    <span class="proto-bar__hint">状态演示：见「演示开关」</span>
+    <a class="proto-bar__link" href="index.html">← 返回走查入口</a>
+  </div>
+
+  <div class="win" id="win">
+    <div class="win-titlebar">
+      <div class="win-title">
+        <span class="win-mark">入出库</span>
+        <span class="win-name">工厂物料入出库管理</span>
+        <span class="win-badge">桌面端原型 · 演示数据</span>
+      </div>
+      <div class="win-controls" aria-hidden="true">
+        <span class="win-btn">–</span>
+        <span class="win-btn">□</span>
+        <span class="win-btn win-btn--close">×</span>
+      </div>
+    </div>
+
+    <div class="win-body" id="app"></div>
+
+    <div class="overlay" id="overlay"></div>
+    <div class="overlay overlay--nested" id="overlay2"></div>
+    <div class="toast-layer" id="toasts"></div>
+  </div>
+
+  <div class="demo-panel-slot" id="demo-slot"></div>
+
+  <script src="js/core/dom.js"></script>
+  <script src="js/core/decimal.js"></script>
+  <script src="js/core/demo-data.js"></script>
+  <script src="js/core/store.js"></script>
+
+  <script src="js/components/banner.js"></script>
+  <script src="js/components/modal.js"></script>
+  <script src="js/components/toast.js"></script>
+  <script src="js/components/stat-card.js"></script>
+  <script src="js/components/empty-state.js"></script>
+  <script src="js/components/pagination.js"></script>
+  <script src="js/components/search-bar.js"></script>
+  <script src="js/components/movement-table.js"></script>
+  <script src="js/components/stock-table.js"></script>
+  <script src="js/components/autocomplete.js"></script>
+  <script src="js/components/balance-hint.js"></script>
+  <script src="js/components/movement-form.js"></script>
+  <script src="js/components/refresh-stamp.js"></script>
+  <script src="js/components/demo-panel.js"></script>
+
+  <script src="js/desktop-app.js"></script>
+</body>
+</html>

@@ -1,0 +1,540 @@
+/**
+ * store —— 原型内存数据层（模拟 HTTPS API：延迟、鉴权、错误码、库存校验）
+ * 职责：一个可替换的「数据网关」；页面与组件只通过它取数，不直接读演示数据。
+ * 说明：真实实现中这里对应 packages/shared 的 api client；汇总一律在服务端 numeric 完成，
+ *       本文件用 dec（BigInt 定点）模拟同样口径，绝不使用浮点数。
+ */
+window.Proto = window.Proto || {};
+(function (P) {
+  'use strict';
+
+  const dec = P.dec;
+  const ACCOUNTS = {
+    editor01: { password: 'demo1234', displayName: '王建国', role: 'editor' },
+    editor02: { password: 'demo1234', displayName: '赵明', role: 'editor' },
+    viewer01: { password: 'demo1234', displayName: '李海燕', role: 'viewer' }
+  };
+
+  function fail(code, message, details) {
+    const err = new Error(message);
+    err.name = 'ApiError';
+    err.code = code;
+    err.details = details || null;
+    return err;
+  }
+
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  P.createStore = function () {
+    const demo = { empty: false, offline: false, tokenExpired: false, timeout: false };
+    let master = [];
+    let rows = [];
+    let user = null;
+    let lastUpdatedAt = null;
+    let seq = 0;
+
+    function reset() {
+      const data = P.demoData.build();
+      master = data.materials;
+      rows = data.movements;
+      seq = rows.length;
+      user = null;
+      lastUpdatedAt = null;
+      demo.empty = false;
+      demo.offline = false;
+      demo.tokenExpired = false;
+      demo.timeout = false;
+    }
+    reset();
+
+    /* ---------- 网络/鉴权模拟 ---------- */
+
+    async function guardRead() {
+      if (demo.offline) throw fail('NETWORK_ERROR', '网络不可用，请检查网络后重试。');
+      await delay(260);
+      if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录。');
+      if (!user) throw fail('UNAUTHORIZED', '请先登录。');
+    }
+
+    async function guardWrite() {
+      if (demo.offline) {
+        throw fail('NETWORK_ERROR', '网络不可用，记录未保存。请恢复网络后重新提交。');
+      }
+      if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录后再保存。');
+      if (!user) throw fail('UNAUTHORIZED', '请先登录。');
+      await delay(680);
+      if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录后再保存。');
+      if (demo.timeout) {
+        demo.timeout = false;
+        throw fail('TIMEOUT', '请求超时，结果未知，请先刷新流水核对是否保存成功。');
+      }
+    }
+
+    /* ---------- 内部计算 ---------- */
+
+    function activeRows() {
+      return rows.filter(function (r) { return !r.deletedAt; });
+    }
+
+    function groupState(source, code, spec) {
+      let q = dec.ZERO;
+      let w = dec.ZERO;
+      const keyCode = String(code || '').toLowerCase();
+      const keySpec = String(spec || '').toLowerCase();
+      source.forEach(function (r) {
+        if (r.deletedAt) return;
+        if (r.materialCode.toLowerCase() !== keyCode) return;
+        if (r.specification.toLowerCase() !== keySpec) return;
+        const sign = r.direction === 'in' ? 1n : -1n;
+        q += sign * (dec.parse(r.quantity) || dec.ZERO);
+        w += sign * (dec.parse(r.weightKg) || dec.ZERO);
+      });
+      return { q: q, w: w };
+    }
+
+    function groups(source) {
+      const map = new Map();
+      source.forEach(function (r) {
+        if (r.deletedAt) return;
+        const key = r.materialCode.toLowerCase() + '|' + r.specification.toLowerCase();
+        let g = map.get(key);
+        if (!g) {
+          g = {
+            code: r.materialCode,
+            specification: r.specification,
+            name: r.materialName,
+            inQuantity: dec.ZERO,
+            inWeightKg: dec.ZERO,
+            outQuantity: dec.ZERO,
+            outWeightKg: dec.ZERO,
+            ord: 0
+          };
+          map.set(key, g);
+        }
+        const q = dec.parse(r.quantity) || dec.ZERO;
+        const w = dec.parse(r.weightKg) || dec.ZERO;
+        if (r.direction === 'in') {
+          g.inQuantity += q;
+          g.inWeightKg += w;
+        } else {
+          g.outQuantity += q;
+          g.outWeightKg += w;
+        }
+        // 名称取该分组最新一条未删除流水
+        if (r.ord >= g.ord) {
+          g.ord = r.ord;
+          g.name = r.materialName;
+        }
+      });
+      return Array.from(map.values());
+    }
+
+    function stockError(code, specification, before, payload, after) {
+      const insufficient = [];
+      if (after.q < 0n) insufficient.push('quantity');
+      if (after.w < 0n) insufficient.push('weight');
+      return fail('INSUFFICIENT_STOCK', '结存不足，操作已回滚。', {
+        materialCode: code,
+        specification: specification,
+        quantityBalance: dec.format(before.q),
+        weightBalance: dec.format(before.w),
+        changeQuantity: payload.quantity,
+        changeWeight: payload.weightKg,
+        attemptedQuantityBalance: dec.format(after.q),
+        attemptedWeightBalance: dec.format(after.w),
+        insufficient: insufficient
+      });
+    }
+
+    function validateWrite(input) {
+      const payload = {
+        direction: String(input.direction || '').trim(),
+        occurredOn: String(input.occurredOn || '').trim(),
+        materialCode: String(input.materialCode || '').trim().toUpperCase(),
+        materialName: String(input.materialName || '').trim(),
+        specification: String(input.specification || '').trim(),
+        quantity: String(input.quantity || '').trim(),
+        weightKg: String(input.weightKg || '').trim()
+      };
+      if (payload.direction !== 'in' && payload.direction !== 'out') {
+        throw fail('VALIDATION_ERROR', '方向必须为入库或出库。', { field: 'direction' });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) {
+        throw fail('VALIDATION_ERROR', '日期格式应为 YYYY-MM-DD。', { field: 'occurredOn' });
+      }
+      if (!payload.materialCode) {
+        throw fail('VALIDATION_ERROR', '物料编码不能为空。', { field: 'materialCode' });
+      }
+      if (!payload.specification) {
+        throw fail('VALIDATION_ERROR', '规格不能为空。', { field: 'specification' });
+      }
+      if (!payload.materialName) {
+        throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
+      }
+      if (!dec.isPositive(payload.quantity)) {
+        throw fail('VALIDATION_ERROR', '数量必须大于 0，最多 3 位小数。', { field: 'quantity' });
+      }
+      if (!dec.isPositive(payload.weightKg)) {
+        throw fail('VALIDATION_ERROR', '重量必须大于 0，最多 3 位小数。', { field: 'weightKg' });
+      }
+      payload.quantity = dec.normalize(payload.quantity);
+      payload.weightKg = dec.normalize(payload.weightKg);
+      return payload;
+    }
+
+    function touchMaster(payload) {
+      const exists = master.some(function (m) {
+        return m.code.toLowerCase() === payload.materialCode.toLowerCase() &&
+          m.specification.toLowerCase() === payload.specification.toLowerCase();
+      });
+      if (!exists) {
+        master.push({
+          code: payload.materialCode,
+          specification: payload.specification,
+          name: payload.materialName
+        });
+      }
+    }
+
+    /* ---------- 鉴权 ---------- */
+
+    async function login(username, password) {
+      if (demo.offline) throw fail('NETWORK_ERROR', '网络不可用，无法登录。');
+      await delay(420);
+      const account = ACCOUNTS[String(username || '').trim()];
+      if (!account || account.password !== String(password || '')) {
+        throw fail('UNAUTHORIZED', '用户名或密码不正确。');
+      }
+      demo.tokenExpired = false;
+      user = {
+        id: 'u-' + String(username).trim(),
+        username: String(username).trim(),
+        displayName: account.displayName,
+        role: account.role
+      };
+      return { token: 'demo-token', user: clone(user) };
+    }
+
+    function logout() {
+      user = null;
+      lastUpdatedAt = null;
+    }
+
+    /* ---------- 流水查询 ---------- */
+
+    async function listMovements(query) {
+      const q = query || {};
+      const keyword = String(q.keyword || '').trim().toLowerCase();
+      const direction = q.direction || '';
+      const from = q.from || '';
+      const to = q.to || '';
+      const page = Math.max(1, Number(q.page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(q.pageSize) || 20));
+
+      await guardRead();
+      lastUpdatedAt = new Date();
+
+      if (demo.empty) {
+        return { items: [], total: 0, page: 1, pageSize: pageSize };
+      }
+
+      let list = activeRows();
+      if (keyword) {
+        list = list.filter(function (r) {
+          return r.materialCode.toLowerCase().indexOf(keyword) >= 0 ||
+            r.materialName.toLowerCase().indexOf(keyword) >= 0 ||
+            r.specification.toLowerCase().indexOf(keyword) >= 0;
+        });
+      }
+      if (direction) list = list.filter(function (r) { return r.direction === direction; });
+      if (from) list = list.filter(function (r) { return r.occurredOn >= from; });
+      if (to) list = list.filter(function (r) { return r.occurredOn <= to; });
+
+      list.sort(function (a, b) {
+        if (a.occurredOn !== b.occurredOn) return a.occurredOn < b.occurredOn ? 1 : -1;
+        return b.ord - a.ord;
+      });
+
+      const total = list.length;
+      const start = (page - 1) * pageSize;
+      return {
+        items: clone(list.slice(start, start + pageSize)),
+        total: total,
+        page: page,
+        pageSize: pageSize
+      };
+    }
+
+    async function listStock(query) {
+      const q = query || {};
+      const keyword = String(q.keyword || '').trim().toLowerCase();
+      const page = Math.max(1, Number(q.page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(q.pageSize) || 20));
+
+      await guardRead();
+      lastUpdatedAt = new Date();
+
+      if (demo.empty) return { items: [], total: 0, page: 1, pageSize: pageSize };
+
+      let list = groups(activeRows());
+      if (keyword) {
+        list = list.filter(function (g) {
+          return g.code.toLowerCase().indexOf(keyword) >= 0 ||
+            g.name.toLowerCase().indexOf(keyword) >= 0 ||
+            g.specification.toLowerCase().indexOf(keyword) >= 0;
+        });
+      }
+      list.sort(function (a, b) {
+        if (a.code !== b.code) return a.code < b.code ? -1 : 1;
+        return a.specification < b.specification ? -1 : 1;
+      });
+
+      const total = list.length;
+      const start = (page - 1) * pageSize;
+      const items = list.slice(start, start + pageSize).map(function (g) {
+        return {
+          code: g.code,
+          specification: g.specification,
+          name: g.name,
+          inQuantity: dec.format(g.inQuantity),
+          inWeightKg: dec.format(g.inWeightKg),
+          outQuantity: dec.format(g.outQuantity),
+          outWeightKg: dec.format(g.outWeightKg),
+          quantityBalance: dec.format(g.inQuantity - g.outQuantity),
+          weightBalance: dec.format(g.inWeightKg - g.outWeightKg)
+        };
+      });
+      return { items: items, total: total, page: page, pageSize: pageSize };
+    }
+
+    async function statsToday() {
+      await guardRead();
+      lastUpdatedAt = new Date();
+      const today = P.dom.dateISO(new Date());
+      const result = {
+        date: today,
+        in: { recordCount: 0, quantity: '0.000', weightKg: '0.000' },
+        out: { recordCount: 0, quantity: '0.000', weightKg: '0.000' }
+      };
+      if (demo.empty) return result;
+      const buckets = { in: { c: 0, q: dec.ZERO, w: dec.ZERO }, out: { c: 0, q: dec.ZERO, w: dec.ZERO } };
+      activeRows().forEach(function (r) {
+        if (r.occurredOn !== today) return;
+        const bucket = buckets[r.direction];
+        if (!bucket) return;
+        bucket.c += 1;
+        bucket.q += dec.parse(r.quantity) || dec.ZERO;
+        bucket.w += dec.parse(r.weightKg) || dec.ZERO;
+      });
+      ['in', 'out'].forEach(function (dir) {
+        result[dir] = {
+          recordCount: buckets[dir].c,
+          quantity: dec.format(buckets[dir].q),
+          weightKg: dec.format(buckets[dir].w)
+        };
+      });
+      return result;
+    }
+
+    /* ---------- 写操作 ---------- */
+
+    async function createMovement(input) {
+      await guardWrite();
+      const payload = validateWrite(input);
+      const before = groupState(activeRows(), payload.materialCode, payload.specification);
+      const sign = payload.direction === 'in' ? 1n : -1n;
+      const after = {
+        q: before.q + sign * dec.parse(payload.quantity),
+        w: before.w + sign * dec.parse(payload.weightKg)
+      };
+      if (after.q < 0n || after.w < 0n) {
+        throw stockError(payload.materialCode, payload.specification, before, payload, after);
+      }
+      seq += 1;
+      const now = new Date();
+      const record = {
+        id: 'mv-' + String(seq).padStart(3, '0'),
+        ord: seq,
+        direction: payload.direction,
+        occurredOn: payload.occurredOn,
+        materialCode: payload.materialCode,
+        materialName: payload.materialName,
+        specification: payload.specification,
+        quantity: payload.quantity,
+        weightKg: payload.weightKg,
+        createdByName: user.displayName,
+        updatedByName: user.displayName,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+        deletedAt: null
+      };
+      rows.push(record);
+      touchMaster(payload);
+      lastUpdatedAt = now;
+      return clone(record);
+    }
+
+    async function updateMovement(id, patch) {
+      await guardWrite();
+      const current = rows.find(function (r) { return r.id === id && !r.deletedAt; });
+      if (!current) throw fail('NOT_FOUND', '流水不存在或已删除。');
+      if (!patch || !Object.keys(patch).length) {
+        throw fail('VALIDATION_ERROR', '至少需要修改一个业务字段。');
+      }
+      const merged = validateWrite(Object.assign({}, current, patch));
+      const next = Object.assign({}, current, {
+        direction: merged.direction,
+        occurredOn: merged.occurredOn,
+        materialCode: merged.materialCode,
+        materialName: merged.materialName,
+        specification: merged.specification,
+        quantity: merged.quantity,
+        weightKg: merged.weightKg,
+        updatedByName: user.displayName,
+        updatedAt: new Date().toISOString()
+      });
+      const nextRows = rows.map(function (r) { return r.id === id ? next : r; });
+      const keys = [
+        { code: current.materialCode, spec: current.specification },
+        { code: next.materialCode, spec: next.specification }
+      ];
+      keys.forEach(function (k) {
+        const before = groupState(activeRows(), k.code, k.spec);
+        const after = groupState(nextRows, k.code, k.spec);
+        if (after.q < 0n || after.w < 0n) {
+          throw stockError(merged.materialCode, merged.specification, before, merged, after);
+        }
+      });
+      rows = nextRows;
+      touchMaster(merged);
+      lastUpdatedAt = new Date();
+      return clone(next);
+    }
+
+    async function deleteMovement(id) {
+      await guardWrite();
+      const current = rows.find(function (r) { return r.id === id && !r.deletedAt; });
+      if (!current) throw fail('NOT_FOUND', '流水不存在或已删除。');
+      const nextRows = rows.map(function (r) {
+        if (r.id !== id) return r;
+        return Object.assign({}, r, {
+          deletedAt: new Date().toISOString(),
+          deletedByName: user.displayName,
+          updatedByName: user.displayName,
+          updatedAt: new Date().toISOString()
+        });
+      });
+      const before = groupState(activeRows(), current.materialCode, current.specification);
+      const after = groupState(nextRows, current.materialCode, current.specification);
+      if (after.q < 0n || after.w < 0n) {
+        throw stockError(current.materialCode, current.specification, before, current, after);
+      }
+      rows = nextRows;
+      lastUpdatedAt = new Date();
+      return clone(current);
+    }
+
+    /* ---------- 同步只读查询（表单内展示，真实实现走 GET /stock） ---------- */
+
+    function balanceFor(code, spec, excludeId) {
+      if (!code || !spec) return null;
+      const source = excludeId
+        ? activeRows().filter(function (r) { return r.id !== excludeId; })
+        : activeRows();
+      const g = groups(source).find(function (item) {
+        return item.code.toLowerCase() === String(code).toLowerCase() &&
+          item.specification.toLowerCase() === String(spec).toLowerCase();
+      });
+      if (!g) return { exists: false, quantity: '0.000', weightKg: '0.000', name: '' };
+      return {
+        exists: true,
+        name: g.name,
+        quantity: dec.format(g.inQuantity - g.outQuantity),
+        weightKg: dec.format(g.inWeightKg - g.outWeightKg)
+      };
+    }
+
+    function movementById(id) {
+      const found = rows.find(function (r) { return r.id === id && !r.deletedAt; });
+      return found ? clone(found) : null;
+    }
+
+    function suggestions(keyword) {
+      const key = String(keyword || '').trim();
+      if (!key) return [];
+      const lowered = key.toLowerCase();
+      const pool = [];
+      const seen = {};
+      groups(activeRows()).forEach(function (g) {
+        const k = g.code + '|' + g.specification;
+        if (seen[k]) return;
+        seen[k] = true;
+        pool.push({ code: g.code, specification: g.specification, name: g.name });
+      });
+      master.forEach(function (m) {
+        const k = m.code + '|' + m.specification;
+        if (seen[k]) return;
+        seen[k] = true;
+        pool.push({ code: m.code, specification: m.specification, name: m.name });
+      });
+      return pool
+        .filter(function (m) {
+          return m.code.toLowerCase().indexOf(lowered) >= 0 ||
+            m.name.toLowerCase().indexOf(lowered) >= 0 ||
+            m.specification.toLowerCase().indexOf(lowered) >= 0;
+        })
+        .sort(function (a, b) {
+          const aStarts = a.code.toLowerCase().indexOf(lowered) === 0 ? 0 : 1;
+          const bStarts = b.code.toLowerCase().indexOf(lowered) === 0 ? 0 : 1;
+          if (aStarts !== bStarts) return aStarts - bStarts;
+          return a.code < b.code ? -1 : 1;
+        })
+        .slice(0, 6)
+        .map(function (m) { return clone(m); });
+    }
+
+    function materialExists(code) {
+      const key = String(code || '').trim().toLowerCase();
+      return master.some(function (m) { return m.code.toLowerCase() === key; }) ||
+        rows.some(function (r) {
+          return !r.deletedAt && r.materialCode.toLowerCase() === key;
+        });
+    }
+
+    function allMaterials() {
+      return clone(master);
+    }
+
+    function countMovements() {
+      return activeRows().length;
+    }
+
+    return {
+      login: login,
+      logout: logout,
+      listMovements: listMovements,
+      createMovement: createMovement,
+      updateMovement: updateMovement,
+      deleteMovement: deleteMovement,
+      listStock: listStock,
+      statsToday: statsToday,
+      balanceFor: balanceFor,
+      movementById: movementById,
+      suggestions: suggestions,
+      materialExists: materialExists,
+      allMaterials: allMaterials,
+      countMovements: countMovements,
+      setDemo: function (key, value) { demo[key] = !!value; },
+      getDemo: function () { return Object.assign({}, demo); },
+      reset: reset,
+      getUser: function () { return user ? clone(user) : null; },
+      getLastUpdatedAt: function () { return lastUpdatedAt; }
+    };
+  };
+})(window.Proto);

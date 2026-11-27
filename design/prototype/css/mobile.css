@@ -1,0 +1,555 @@
+/* Android 手机端：手机框 / 状态栏 / 头部（常驻最后刷新时间）/ 滚动区 / 底部标签栏 / 下拉刷新 */
+
+.page--mobile {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 24px 40px;
+  background:
+    radial-gradient(900px 480px at 50% -10%, #f2f5f8 0%, var(--canvas) 60%),
+    var(--canvas);
+}
+
+.page--mobile .proto-bar {
+  width: min(560px, 100%);
+}
+
+.phone {
+  width: 390px;
+  height: min(844px, calc(100vh - 128px));
+  min-height: 580px;
+  padding: 9px;
+  border-radius: 40px;
+  background: linear-gradient(160deg, #20272e, #0e1317 60%);
+  box-shadow: 0 30px 70px rgba(13, 20, 28, .34), 0 6px 18px rgba(13, 20, 28, .2);
+}
+
+.phone-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 32px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+/* 状态栏 */
+.phone-status {
+  flex: 0 0 34px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 20px;
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.phone-status__time {
+  letter-spacing: .01em;
+}
+
+.phone-status__right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sig {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 9px;
+}
+
+.sig i {
+  width: 2px;
+  background: currentColor;
+  border-radius: .5px;
+  display: block;
+}
+
+.sig i:nth-child(1) { height: 3px; }
+.sig i:nth-child(2) { height: 5px; }
+.sig i:nth-child(3) { height: 7px; }
+.sig i:nth-child(4) { height: 9px; }
+
+.batt {
+  width: 20px;
+  height: 10px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  position: relative;
+  padding: 1.5px;
+}
+
+.batt::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: -3px;
+  width: 2px;
+  height: 4px;
+  border-radius: 0 1px 1px 0;
+  background: currentColor;
+}
+
+.batt i {
+  display: block;
+  height: 100%;
+  width: 72%;
+  background: currentColor;
+  border-radius: 1px;
+}
+
+.phone-notch {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 84px;
+  height: 20px;
+  border-radius: 12px;
+  background: #0e1317;
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* 状态栏之下、标签栏之上的主体 */
+.screen-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.m-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+
+/* 头部：标题 + 常驻最后刷新时间 */
+.phone-header {
+  flex: 0 0 auto;
+  padding: 4px 16px 11px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.phone-header__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.phone-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1.25;
+}
+
+.phone-title__badge {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--ink-3);
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  padding: 1px 4px;
+  align-self: center;
+}
+
+.phone-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.4;
+}
+
+/* 常驻刷新条 */
+.phone-stampbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-stampbar .stamp {
+  font-size: 11px;
+}
+
+.phone-stampbar__hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--ink-4);
+}
+
+/* 滚动区 */
+.phone-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 14px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pull {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+  transition: height .16s ease;
+  background: var(--surface-2);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.pull.is-visible {
+  height: 34px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pull__spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-2);
+  border-top-color: var(--brand);
+}
+
+.pull.is-busy .pull__spinner {
+  animation: spin .7s linear infinite;
+}
+
+/* 底部标签栏 */
+.phone-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  height: 56px;
+  padding-bottom: 6px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+.tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.tab .ic {
+  width: 19px;
+  height: 19px;
+}
+
+.tab.is-active {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+/* 手机端首页 */
+.m-home {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.m-home__date {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-home__date .ic {
+  color: var(--ink-3);
+}
+
+/* 手机端统计卡（纵向） */
+.m-stat {
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  position: relative;
+  overflow: hidden;
+}
+
+.m-stat::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--ink-4);
+}
+
+.m-stat--in::before { background: var(--in); }
+.m-stat--out::before { background: var(--out); }
+
+.m-stat__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.m-stat--in .m-stat__head { color: var(--in); }
+.m-stat--out .m-stat__head { color: var(--out); }
+
+.m-stat__count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-stat__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.m-stat__label {
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-bottom: 2px;
+}
+
+.m-stat__value {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+  color: var(--ink);
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.m-stat__unit {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.m-home__foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 11px;
+  border: 1px dashed var(--line-2);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .66);
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+.m-home__foot .ic {
+  margin-top: 1px;
+  color: var(--ink-4);
+}
+
+/* 手机端搜索 */
+.m-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-search__row {
+  display: flex;
+  gap: 8px;
+}
+
+.m-search .input,
+.m-search .select {
+  height: 36px;
+  font-size: 13.5px;
+}
+
+.m-seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: #eaedf1;
+  gap: 3px;
+}
+
+.m-seg__btn {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.m-seg__btn.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(21, 27, 33, .12);
+}
+
+/* 手机端登录 */
+.m-login {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  padding: 0 24px 28px;
+  background: var(--surface);
+}
+
+.m-login__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+
+.m-login__mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--side);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+.m-login__suite {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.m-login__title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.m-login__desc {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+.m-login__form {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-login .input {
+  height: 42px;
+  font-size: 14px;
+  border-radius: 8px;
+}
+
+.m-login__submit {
+  height: 44px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.m-login__hint {
+  margin-top: 18px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px dashed var(--line-2);
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.7;
+}
+
+.m-login__hint code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  background: #eaeef2;
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: var(--ink-2);
+}
+
+.m-login__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 14px;
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+.m-login__notice .ic {
+  margin-top: 1px;
+  color: var(--ink-4);
+}
+
+/* 手机端空态紧凑 */
+.page--mobile .empty {
+  padding: 40px 16px;
+}
+
+@media (max-height: 760px) {
+  .phone {
+    height: min(720px, calc(100vh - 110px));
+  }
+}

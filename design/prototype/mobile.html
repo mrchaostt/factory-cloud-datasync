@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Android 手机端 · 工厂物料入出库管理原型</title>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/mobile.css">
+</head>
+<body class="page page--mobile">
+  <div class="proto-bar">
+    <span class="proto-bar__tag">原型</span>
+    <span>工厂物料入出库管理 · Android 手机端</span>
+    <span class="proto-bar__sep">·</span>
+    <span class="proto-bar__muted">只读 · 无写入口</span>
+    <a class="proto-bar__link" href="index.html">← 返回走查入口</a>
+  </div>
+
+  <div class="phone">
+    <div class="phone-screen" id="screen">
+      <div class="phone-notch"></div>
+
+      <div class="phone-status" aria-hidden="true">
+        <span class="phone-status__time" id="status-time">9:41</span>
+        <span class="phone-status__right">
+          <span class="sig"><i></i><i></i><i></i><i></i></span>
+          <span class="batt"><i></i></span>
+        </span>
+      </div>
+
+      <div class="screen-body" id="body"></div>
+
+      <div class="overlay" id="overlay"></div>
+      <div class="toast-layer" id="toasts"></div>
+    </div>
+  </div>
+
+  <div id="demo-slot"></div>
+
+  <script src="js/core/dom.js"></script>
+  <script src="js/core/decimal.js"></script>
+  <script src="js/core/demo-data.js"></script>
+  <script src="js/core/store.js"></script>
+
+  <script src="js/components/banner.js"></script>
+  <script src="js/components/toast.js"></script>
+  <script src="js/components/stat-card.js"></script>
+  <script src="js/components/empty-state.js"></script>
+  <script src="js/components/search-bar.js"></script>
+  <script src="js/components/movement-list.js"></script>
+  <script src="js/components/stock-table.js"></script>
+  <script src="js/components/refresh-stamp.js"></script>
+  <script src="js/components/pull-refresh.js"></script>
+  <script src="js/components/demo-panel.js"></script>
+
+  <script src="js/mobile-app.js"></script>
+</body>
+</html>

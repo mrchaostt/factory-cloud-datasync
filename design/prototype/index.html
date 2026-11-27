@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工厂物料入出库管理 · 可点击原型走查入口</title>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/entry.css">
+</head>
+<body>
+  <div class="entry">
+    <div class="entry__wrap">
+
+      <header class="entry__head">
+        <div class="entry__mark">入出库</div>
+        <div>
+          <h1 class="entry__title">工厂物料入出库管理 · 可点击原型</h1>
+          <p class="entry__desc">
+            Windows 桌面端与 Android 手机端共 8 个页面的静态原型，内置演示数据，浏览器直接打开即可走查。
+            页面与字段依据《工厂物料入出库管理_最小实现文档》§3 / §7，不含文档外功能。
+          </p>
+        </div>
+        <div class="entry__tags">
+          <span class="chip">纯静态 HTML</span>
+          <span class="chip">无构建</span>
+          <span class="chip">无外部依赖</span>
+        </div>
+      </header>
+
+      <section class="entry-grid">
+        <a class="entry-card" href="desktop.html">
+          <div class="entry-card__preview">
+            <div class="mini-win">
+              <div class="mini-win__bar"><span class="mini-win__dot"></span><span class="mini-win__dot"></span><span class="mini-win__dot"></span></div>
+              <div class="mini-win__body">
+                <div class="mini-win__side"><i></i><i></i><i></i><i></i></div>
+                <div class="mini-win__main">
+                  <div class="mini-win__cards"><i></i><i></i></div>
+                  <div class="mini-win__row mini-win__row--head"></div>
+                  <div class="mini-win__row"></div>
+                  <div class="mini-win__row"></div>
+                  <div class="mini-win__row"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="entry-card__body">
+            <div class="entry-card__kind">Windows · 录入员</div>
+            <div class="entry-card__title">桌面端：登录 / 首页 / 流水 / 结存</div>
+            <div class="entry-card__text">新增、查询、修改、删除流水；出库前显示当前结存；删除二次确认。</div>
+            <div class="entry-card__go">进入桌面端 →</div>
+          </div>
+        </a>
+
+        <a class="entry-card" href="mobile.html">
+          <div class="entry-card__preview">
+            <div class="mini-phone">
+              <div class="mini-phone__screen">
+                <div class="mini-phone__bar"></div>
+                <div class="mini-phone__card"></div>
+                <div class="mini-phone__card"></div>
+                <div class="mini-phone__bar"></div>
+                <div class="mini-phone__bar"></div>
+                <div class="mini-phone__tab"><i></i><i></i><i></i></div>
+              </div>
+            </div>
+          </div>
+          <div class="entry-card__body">
+            <div class="entry-card__kind">Android · 查看员</div>
+            <div class="entry-card__title">手机端：登录 / 首页 / 流水 / 结存</div>
+            <div class="entry-card__text">只读，无任何写入口；常驻最后刷新时间、下拉刷新、加载更多。</div>
+            <div class="entry-card__go">进入手机端 →</div>
+          </div>
+        </a>
+      </section>
+
+      <section class="entry-section">
+        <h2 class="entry-section__title">11 个必现状态 · 走查入口</h2>
+        <p class="entry-section__note">
+          每个入口都在新窗口打开；也可以在任意页面用「演示开关」临时切换空数据 / 断网 / 401 / 超时。
+        </p>
+        <table class="entry-table">
+          <thead>
+            <tr>
+              <th class="entry-table__no">#</th>
+              <th>状态</th>
+              <th>桌面端入口</th>
+              <th>手机端入口</th>
+              <th>怎么看到</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="entry-table__no">1</td>
+              <td class="entry-table__state">空数据（列表 / 统计 / 结存）</td>
+              <td><a href="desktop.html?page=movements&demo=empty" target="_blank">流水</a><a href="desktop.html?page=stock&demo=empty" target="_blank">结存</a><a href="desktop.html?page=home&demo=empty" target="_blank">统计</a></td>
+              <td><a href="mobile.html?page=movements&demo=empty" target="_blank">流水</a><a href="mobile.html?page=stock&demo=empty" target="_blank">结存</a></td>
+              <td>登录后列表、统计、结存均为空态与 0 值。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">2</td>
+              <td class="entry-table__state">出库录入显示当前结存</td>
+              <td><a href="desktop.html?page=movements&open=create-out" target="_blank">打开新增出库</a></td>
+              <td>—（手机端无写入口）</td>
+              <td>填编码 <code>C-3011</code>、规格 <code>M10×40</code>，出现「当前结存 5.000 件 / 0.750 千克」。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">3</td>
+              <td class="entry-table__state">409 结存不足</td>
+              <td><a href="desktop.html?page=movements&open=create-out&demo=insufficient" target="_blank">预填超量出库</a></td>
+              <td>—</td>
+              <td>直接点「保存出库」：提示可用结存、指明数量不足，已填内容保留。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">4</td>
+              <td class="entry-table__state">删除二次确认（界面无法恢复）</td>
+              <td><a href="desktop.html?page=movements&open=delete:mv-017" target="_blank">删除确认弹窗</a></td>
+              <td>—</td>
+              <td>弹窗说明「删除后该记录不再计入结存，界面无法恢复」，并显示删除后结存。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">5</td>
+              <td class="entry-table__state">断网 / 401 且表单保留</td>
+              <td><a href="desktop.html?page=movements&open=create-in&demo=offline" target="_blank">断网</a><a href="desktop.html?page=movements&open=create-in&demo=401" target="_blank">401</a></td>
+              <td><a href="mobile.html?page=movements&demo=offline" target="_blank">断网</a><a href="mobile.html?page=stock&demo=401" target="_blank">401</a></td>
+              <td>桌面：填完点保存看提示；401 点提示里的「重新登录」，登录后回到原表单且内容回填。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">6</td>
+              <td class="entry-table__state">超时（结果未知）</td>
+              <td><a href="desktop.html?page=movements&open=create-in&demo=timeout" target="_blank">打开并保存</a></td>
+              <td>—</td>
+              <td>点保存后提示「结果未知，请先刷新流水核对」，并按提示核对流水。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">7</td>
+              <td class="entry-table__state">新编码首录确认</td>
+              <td><a href="desktop.html?page=movements&open=create-in&demo=newcode" target="_blank">预填新编码</a></td>
+              <td>—</td>
+              <td>补全规格/名称/数量/重量后保存，弹出「新物料，请确认编码」。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">8</td>
+              <td class="entry-table__state">自动补全候选</td>
+              <td><a href="desktop.html?page=movements&open=create-in" target="_blank">打开新增入库</a></td>
+              <td>—</td>
+              <td>在编码框输入 <code>C-30</code>，候选显示「编码 + 规格」，选中后带出名称。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">9</td>
+              <td class="entry-table__state">保存并继续</td>
+              <td><a href="desktop.html?page=movements&open=create-in" target="_blank">打开新增入库</a></td>
+              <td>—</td>
+              <td>填一单后点「保存并继续」：保留方向与日期，清空其余字段，焦点回到编码框。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">10</td>
+              <td class="entry-table__state">创建人 / 最后修改人</td>
+              <td><a href="desktop.html?page=movements" target="_blank">流水（创建人）</a><a href="desktop.html?page=movements&open=edit:mv-017" target="_blank">编辑（最后修改人）</a></td>
+              <td><a href="mobile.html?page=movements" target="_blank">流水卡创建人</a></td>
+              <td>表格「创建人」列；编辑弹窗底部显示创建人与最后修改人。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">11</td>
+              <td class="entry-table__state">常驻最后刷新时间</td>
+              <td>—</td>
+              <td><a href="mobile.html?page=home" target="_blank">手机首页</a><a href="mobile.html?page=movements" target="_blank">手机流水</a></td>
+              <td>头部常驻「最后刷新 HH:mm:ss」；下拉刷新时变「刷新中…」。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="entry-section">
+        <h2 class="entry-section__title">走查提示</h2>
+        <div class="entry-foot">
+          <span><b>演示账号</b>：桌面 <code>editor01</code> / <code>editor02</code>，手机 <code>viewer01</code>，密码 <code>demo1234</code></span>
+          <span><b>演示数据</b>：17 条流水，日期相对今天生成，因此「今日统计」始终有值</span>
+          <span><b>低结存样例</b>：<code>C-3011 / M10×40</code> 仅剩 5.000 件 / 0.750 千克</span>
+          <span><b>组件与接入说明</b>：见 <a href="README.md" target="_blank" style="color:var(--brand);font-weight:600">README.md</a></span>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</body>
+</html>
