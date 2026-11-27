@@ -103,14 +103,14 @@
               <td class="entry-table__state">出库录入显示当前结存</td>
               <td><a href="desktop.html?page=movements&open=create-out" target="_blank">打开新增出库</a></td>
               <td>—（手机端无写入口）</td>
-              <td>填编码 <code>C-3011</code>、规格 <code>M10×40</code>，出现「当前结存 5.000 件 / 0.750 千克」。</td>
+              <td>在物料选择器里选 <code>钢丝2.0</code>，出现「当前结存 5.000 件 / 0.750 千克」。</td>
             </tr>
             <tr>
               <td class="entry-table__no">3</td>
               <td class="entry-table__state">409 结存不足</td>
               <td><a href="desktop.html?page=movements&open=create-out&demo=insufficient" target="_blank">预填超量出库</a></td>
               <td>—</td>
-              <td>直接点「保存出库」：提示可用结存、指明数量不足，已填内容保留。</td>
+              <td>直接点「保存出库」：提示「钢丝2.0」可用结存、指明数量不足，已填内容保留。</td>
             </tr>
             <tr>
               <td class="entry-table__no">4</td>
@@ -135,24 +135,24 @@
             </tr>
             <tr>
               <td class="entry-table__no">7</td>
-              <td class="entry-table__state">新编码首录确认</td>
-              <td><a href="desktop.html?page=movements&open=create-in&demo=newcode" target="_blank">预填新编码</a></td>
+              <td class="entry-table__state">新物料确认</td>
+              <td><a href="desktop.html?page=movements&open=create-in&demo=newcode" target="_blank">预填新物料</a></td>
               <td>—</td>
-              <td>补全规格/名称/数量/重量后保存，弹出「新物料，请确认编码」。</td>
+              <td>预填 <code>镀锌钢丝4.0</code>（主数据里没有）与数量/重量，点保存弹出「新建物料『镀锌钢丝4.0』？」，确认后新建并保存。</td>
             </tr>
             <tr>
               <td class="entry-table__no">8</td>
-              <td class="entry-table__state">自动补全候选</td>
+              <td class="entry-table__state">物料搜索选择器＋常用置顶</td>
               <td><a href="desktop.html?page=movements&open=create-in" target="_blank">打开新增入库</a></td>
               <td>—</td>
-              <td>在编码框输入 <code>C-30</code>，候选显示「编码 + 规格」，选中后带出名称。</td>
+              <td>物料框获焦即列出 6 个常用置顶（顺序固定）；输入 <code>钢丝</code> 后置顶让位、候选按匹配度排序；上下键移动、回车选中。</td>
             </tr>
             <tr>
               <td class="entry-table__no">9</td>
               <td class="entry-table__state">保存并继续</td>
               <td><a href="desktop.html?page=movements&open=create-in" target="_blank">打开新增入库</a></td>
               <td>—</td>
-              <td>填一单后点「保存并继续」：保留方向与日期，清空其余字段，焦点回到编码框。</td>
+              <td>填一单后点「保存并继续」：保留方向与日期，清空物料/数量/重量，焦点回到物料框。</td>
             </tr>
             <tr>
               <td class="entry-table__no">10</td>
@@ -176,8 +176,9 @@
         <h2 class="entry-section__title">走查提示</h2>
         <div class="entry-foot">
           <span><b>演示账号</b>：桌面 <code>editor01</code> / <code>editor02</code>，手机 <code>viewer01</code>，密码 <code>demo1234</code></span>
-          <span><b>演示数据</b>：17 条流水，日期相对今天生成，因此「今日统计」始终有值</span>
-          <span><b>低结存样例</b>：<code>C-3011 / M10×40</code> 仅剩 5.000 件 / 0.750 千克</span>
+          <span><b>演示物料</b>：87 个名称取自工厂 Excel「商品名称」表；17 条流水按物料名称记录，日期相对今天生成</span>
+          <span><b>低结存样例</b>：<code>钢丝2.0</code> 仅剩 5.000 件 / 0.750 千克</span>
+          <span><b>新物料样例</b>：<code>镀锌钢丝4.0</code> 不在主数据里，可用于走「新建物料」确认</span>
           <span><b>组件与接入说明</b>：见 <a href="README.md" target="_blank" style="color:var(--brand);font-weight:600">README.md</a></span>
         </div>
       </section>
