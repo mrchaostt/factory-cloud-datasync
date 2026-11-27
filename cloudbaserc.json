@@ -14,12 +14,8 @@
       "installDependency": false,
       "buildStrategy": "zip",
       "envVariables": {
-        "PGHOST": "{{env.PGHOST}}",
-        "PGPORT": "{{env.PGPORT}}",
-        "PGDATABASE": "{{env.PGDATABASE}}",
-        "PGUSER": "{{env.PGUSER}}",
-        "PGPASSWORD": "{{env.PGPASSWORD}}",
-        "PGPOOL_MAX": "3",
+        "CLOUDBASE_ENV_ID": "handsome-coral-d3gfzgcs3fa4cb26c",
+        "CLOUDBASE_REGION": "ap-shanghai",
         "JWT_SECRET": "{{env.JWT_SECRET}}"
       }
     }

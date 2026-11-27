@@ -13,6 +13,8 @@ import pg from 'pg';
 import { hashPassword } from '../../../scripts/lib/password.mjs';
 import { applyMigrations } from '../../../scripts/lib/pg.mjs';
 
+import { createPgStore } from './helpers/pg-executor.mjs';
+
 const { Client } = pg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -82,6 +84,9 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     password: DB_PASSWORD,
   });
   await client.connect();
+  // 加固迁移会 REVOKE anon/authenticated：CloudBase 上这两个角色由平台预置，本地补同名的空角色
+  await client.query('create role anon nologin');
+  await client.query('create role authenticated nologin');
   await applyMigrations(client, MIGRATIONS_DIR);
 
   const editorHash = await hashPassword('editor-pass-1');
@@ -98,23 +103,16 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
   const editorId = userIds.get('editor_t');
 
   Object.assign(process.env, {
-    PGHOST: '127.0.0.1',
-    PGPORT: String(port),
-    PGDATABASE: database,
-    PGUSER: 'factory_api',
-    PGPASSWORD: DB_PASSWORD,
-    PGPOOL_MAX: '3',
     JWT_SECRET,
   });
   const api = await import('../index.js');
-  const server = api.createServer();
+  const server = api.createServer({ store: createPgStore(client) });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const serverAddress = server.address();
   assert.ok(serverAddress && typeof serverAddress === 'object');
   const base = `http://127.0.0.1:${serverAddress.port}`;
 
   t.after(async () => {
-    await api.closePool().catch(() => {});
     server.closeIdleConnections();
     await new Promise((ok) => server.close(() => ok()));
     await client.end().catch(() => {});
@@ -974,6 +972,34 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     );
   });
 
+  await t.test('写入口权限：apply_movement 仅 owner 可执行，anon/authenticated 无权调用', async () => {
+    const privileges = await client.query(
+      `select has_function_privilege('anon', 'public.apply_movement(jsonb)', 'EXECUTE') as anon,
+              has_function_privilege('authenticated', 'public.apply_movement(jsonb)', 'EXECUTE') as authenticated,
+              has_function_privilege(current_user, 'public.apply_movement(jsonb)', 'EXECUTE') as owner`,
+    );
+    assert.deepEqual(privileges.rows[0], { anon: false, authenticated: false, owner: true });
+  });
+
+  await t.test('numeric 精度：大数与三位小数原样透传，无浮点污染', async () => {
+    const material = await createMaterial('精度验证');
+    const created = await createMovement(editorToken, {
+      direction: 'in',
+      occurredOn: day.m7,
+      materialId: material.id,
+      quantity: '123456789.001',
+      weightKg: '0.001',
+    });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.body.data.quantity, '123456789.001');
+    assert.equal(created.body.data.weightKg, '0.001');
+    assert.equal(typeof created.body.data.quantity, 'string');
+
+    const stock = await stockOf(material.id);
+    assert.equal(stock.balanceQty, '123456789.001');
+    assert.equal(stock.balanceWeight, '0.001');
+  });
+
   await t.test('健康检查：数据库连通且不泄露环境信息', async () => {
     const health = await request('GET', '/health');
     assert.equal(health.status, 200);
@@ -1012,8 +1038,10 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(bootstrapPath.includes('.'), false);
 
     const manifest = JSON.parse(await readFile(join(FUNCTION_DIR, 'package.json'), 'utf8'));
-    assert.equal(manifest.dependencies.pg.startsWith('^8.'), true);
+    assert.equal(manifest.dependencies?.pg, undefined, '运行时不再依赖 pg 直连');
     assert.equal(manifest.type, 'module');
+    const indexSource = await readFile(join(FUNCTION_DIR, 'index.js'), 'utf8');
+    assert.equal(indexSource.includes("from 'pg'"), false, 'index.js 不应再 import pg');
   });
 
   let shared = null;

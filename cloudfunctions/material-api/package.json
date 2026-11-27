@@ -9,9 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node index.js"
-  },
-  "dependencies": {
-    "pg": "^8.23.1"
+    "start": "node index.js",
+    "test": "node --test test/api.test.mjs test/execute-pgsql.test.mjs"
   }
 }
