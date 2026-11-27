@@ -179,6 +179,29 @@ describe('MovementForm', () => {
     expect(onTimeout).toHaveBeenCalledTimes(1);
   });
 
+  it('断网提示未保存并保留已填内容，不生成待发记录', async () => {
+    const api = createFakeApi({
+      quickMaterials: vi.fn(async () => [MAT]),
+      listStock: vi.fn(async () => mkPage([mkStockRow()])),
+      createMovement: vi.fn(async () => {
+        throw new ApiError('NETWORK_ERROR', '网络不可用，请检查连接后重试。');
+      })
+    });
+    const { onSaved, onRequireLogin, onTimeout } = setup({ api });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
+    await fillQuantity('4', '0.8');
+    await user.click(screen.getByRole('button', { name: '保存出库' }));
+
+    await waitFor(() => expect(screen.getByText('网络不可用，记录未保存')).toBeInTheDocument());
+    expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('4.000');
+    expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('0.800');
+    expect(api.createMovement).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onRequireLogin).not.toHaveBeenCalled();
+    expect(onTimeout).not.toHaveBeenCalled();
+  });
+
   it('401 提供重新登录并回传完整草稿', async () => {
     const api = createFakeApi({
       quickMaterials: vi.fn(async () => [MAT]),
