@@ -73,12 +73,34 @@ describe('StockPage', () => {
 
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('搜索关键字'), '钢丝');
+    await user.type(screen.getByLabelText('开始日期'), '2026-11-01');
+    await user.type(screen.getByLabelText('结束日期'), '2026-11-28');
     await user.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(api.listStock).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '钢丝', page: 1 })));
+    await waitFor(() =>
+      expect(api.listStock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          keyword: '钢丝',
+          from: '2026-11-01',
+          to: '2026-11-28',
+          page: 1
+        })
+      )
+    );
 
     await user.click(screen.getByRole('button', { name: '重置' }));
-    await waitFor(() => expect(api.listStock).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: undefined, page: 1 })));
+    await waitFor(() =>
+      expect(api.listStock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          keyword: undefined,
+          from: undefined,
+          to: undefined,
+          page: 1
+        })
+      )
+    );
     expect((screen.getByLabelText('搜索关键字') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('开始日期') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('结束日期') as HTMLInputElement).value).toBe('');
   });
 
   it('结存空态', async () => {

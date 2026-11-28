@@ -49,6 +49,7 @@ export interface DesktopApi {
   listUsers(): Promise<UserAccount[]>;
   createUser(input: CreateUserInput): Promise<UserAccount>;
   updateUser(id: string, input: UpdateUserInput): Promise<UserAccount>;
+  deleteUser(id: string): Promise<void>;
   resetUserPassword(id: string, input: ResetPasswordInput): Promise<void>;
 }
 

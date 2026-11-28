@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   WORKER_NAME_MAX_LENGTH,
+  WORKER_PHONE_MAX_LENGTH,
   type Worker,
   type WorkerProductionResult
 } from '@factory-cloud-datasnyc/shared';
@@ -26,9 +27,10 @@ interface AppliedRange {
 }
 
 interface WorkerDialog {
-  mode: 'create' | 'rename';
+  mode: 'create' | 'edit';
   workerId?: string;
-  value: string;
+  name: string;
+  phone: string;
 }
 
 function monthStartISO(): string {
@@ -181,12 +183,17 @@ export function WorkersPage({
 
   const openCreate = () => {
     setDialogError(null);
-    setDialog({ mode: 'create', value: '' });
+    setDialog({ mode: 'create', name: '', phone: '' });
   };
 
-  const openRename = (worker: Worker) => {
+  const openEdit = (worker: Worker) => {
     setDialogError(null);
-    setDialog({ mode: 'rename', workerId: worker.id, value: worker.name });
+    setDialog({
+      mode: 'edit',
+      workerId: worker.id,
+      name: worker.name,
+      phone: worker.phone ?? ''
+    });
   };
 
   const closeDialog = () => {
@@ -201,7 +208,8 @@ export function WorkersPage({
     if (!dialog || saving) {
       return;
     }
-    const name = dialog.value.trim();
+    const name = dialog.name.trim();
+    const phone = dialog.phone.trim();
     if (!name) {
       setDialogError('请输入工人姓名。');
       return;
@@ -210,15 +218,19 @@ export function WorkersPage({
       setDialogError(`工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`);
       return;
     }
+    if (phone.length > WORKER_PHONE_MAX_LENGTH) {
+      setDialogError(`电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`);
+      return;
+    }
     setSaving(true);
     setDialogError(null);
     try {
       if (dialog.mode === 'create') {
-        const created = await api.createWorker({ name });
+        const created = await api.createWorker({ name, phone: phone || null });
         toast.show(`已新增工人「${created.name}」`, 'success');
       } else if (dialog.workerId) {
-        const updated = await api.updateWorker(dialog.workerId, { name });
-        toast.show(`已改名为「${updated.name}」`, 'success');
+        const updated = await api.updateWorker(dialog.workerId, { name, phone: phone || null });
+        toast.show(`已保存「${updated.name}」的资料`, 'success');
       }
       setSaving(false);
       setDialog(null);
@@ -311,7 +323,7 @@ export function WorkersPage({
       <div className="card">
         <SearchBar
           fields={['keyword']}
-          placeholder="搜索工人姓名"
+          placeholder="搜索工人姓名或电话"
           onSubmit={(values) => setKeyword(values.keyword)}
           onReset={() => setKeyword('')}
         />
@@ -347,6 +359,7 @@ export function WorkersPage({
               <thead>
                 <tr>
                   <th>姓名</th>
+                  <th>电话</th>
                   <th>状态</th>
                   <th>创建时间</th>
                   <th className="num">操作</th>
@@ -368,6 +381,7 @@ export function WorkersPage({
                         <span className="worker-row__id">#{worker.id.slice(0, 4)}</span>
                       </div>
                     </td>
+                    <td className="col-muted">{worker.phone || '—'}</td>
                     <td>
                       <span className={`tag tag--${worker.active ? 'in' : 'muted'}`}>
                         {worker.active ? '在厂' : '已离厂'}
@@ -390,13 +404,13 @@ export function WorkersPage({
                         <button
                           type="button"
                           className="btn btn--sm"
-                          aria-label={`改名 ${worker.name}`}
+                          aria-label={`编辑 ${worker.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            openRename(worker);
+                            openEdit(worker);
                           }}
                         >
-                          改名
+                          编辑
                         </button>
                         {worker.active ? (
                           <button
@@ -438,9 +452,9 @@ export function WorkersPage({
         open={selectedWorker !== null}
         title={
           selectedWorker
-            ? `${selectedWorker.name} · #${selectedWorker.id.slice(0, 4)} · ${
-                selectedWorker.active ? '在厂' : '已离厂'
-              } — 入库产量统计`
+            ? `${selectedWorker.name} · #${selectedWorker.id.slice(0, 4)}${
+                selectedWorker.phone ? ` · ${selectedWorker.phone}` : ''
+              } · ${selectedWorker.active ? '在厂' : '已离厂'} — 入库产量统计`
             : '入库产量统计'
         }
         headIcon="user"
@@ -579,7 +593,7 @@ export function WorkersPage({
 
       <Modal
         open={dialog !== null}
-        title={dialog?.mode === 'rename' ? '改名' : '新增工人'}
+        title={dialog?.mode === 'edit' ? '编辑工人' : '新增工人'}
         headIcon="user"
         width="440px"
         formMode
@@ -596,7 +610,7 @@ export function WorkersPage({
               disabled={saving}
               onClick={() => void saveWorker()}
             >
-              {saving ? '保存中…' : dialog?.mode === 'rename' ? '保存姓名' : '确认新增'}
+              {saving ? '保存中…' : dialog?.mode === 'edit' ? '保存修改' : '确认新增'}
             </button>
           </>
         }
@@ -622,17 +636,36 @@ export function WorkersPage({
               id="worker-name"
               className="input"
               type="text"
-              value={dialog?.value ?? ''}
+              value={dialog?.name ?? ''}
               autoComplete="off"
               aria-label="工人姓名"
               disabled={saving}
               onChange={(event) =>
-                setDialog((current) => (current ? { ...current, value: event.target.value } : current))
+                setDialog((current) => (current ? { ...current, name: event.target.value } : current))
               }
             />
             <div className="field__hint">
               允许重名；离厂后历史流水仍保留其姓名记录。
             </div>
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor="worker-phone">
+              电话号码
+            </label>
+            <input
+              id="worker-phone"
+              className="input"
+              type="tel"
+              value={dialog?.phone ?? ''}
+              maxLength={WORKER_PHONE_MAX_LENGTH}
+              autoComplete="off"
+              aria-label="电话号码"
+              placeholder="选填，最多 30 位"
+              disabled={saving}
+              onChange={(event) =>
+                setDialog((current) => (current ? { ...current, phone: event.target.value } : current))
+              }
+            />
           </div>
         </form>
       </Modal>

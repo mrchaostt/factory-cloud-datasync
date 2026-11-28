@@ -116,6 +116,7 @@ function workerFromRecord(record: Movement | null | undefined): Worker | null {
   return {
     id: record.workerId,
     name: record.workerName,
+    phone: null,
     active: true,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

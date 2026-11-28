@@ -99,6 +99,15 @@ describe('WorkerSelector', () => {
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'w-1' }));
   });
 
+  it('候选项有电话时一并展示电话号码', async () => {
+    const user = userEvent.setup();
+    const search = vi.fn(async () => [mkWorker('w-1', '张三', { phone: '13800138000' })]);
+    setup(search);
+    const input = screen.getByLabelText('工人姓名');
+    await user.type(input, '138');
+    expect(await screen.findByText('13800138000')).toBeInTheDocument();
+  });
+
   it('搜索防抖尚未返回时，不展示新建项且按回车不误建工人', async () => {
     const user = userEvent.setup();
     const search = vi.fn(() => new Promise<Worker[]>(() => undefined));

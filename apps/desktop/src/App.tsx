@@ -55,7 +55,7 @@ const PAGE_META: Record<Route, { title: string; sub: string }> = {
   movements: { title: '流水', sub: '查询全厂出入库流水（只读）' },
   stock: { title: '结存', sub: '按物料名称汇总累计入库 / 累计出库 / 当前结存' },
   workers: { title: '工人', sub: '工人主数据维护 · 按人查看成品规格产量，便于核算工资' },
-  accounts: { title: '账号', sub: '账号列表 / 新增 / 角色与启停 / 重置密码（仅老板可见）' }
+  accounts: { title: '账号', sub: '账号列表 / 新增录入员 / 启停与删除 / 重置密码（仅老板可见）' }
 };
 
 const NAV_ITEMS: Array<{ key: Route; label: string; icon: 'home' | 'list' | 'box' | 'user' | 'lock' }> = [
@@ -175,7 +175,7 @@ function AppInner({ bridge, createApi }: AppProps) {
         toast.show('已恢复上次填报内容，请核对后重新保存', 'info');
       } else {
         const nextRoute =
-          resumeRoute === 'accounts' && result.user.role !== 'viewer'
+          resumeRoute === 'accounts' && result.user.role !== 'admin'
             ? 'home'
             : (resumeRoute ?? 'home');
         setRoute(nextRoute);
@@ -349,7 +349,7 @@ function AppInner({ bridge, createApi }: AppProps) {
   }
 
   const meta = PAGE_META[route];
-  const roleLabel = user.role === 'editor' ? '录入员' : '查看员';
+  const roleLabel = user.role === 'logger' ? '录入员' : '老板';
 
   return (
     <ApiProvider api={api}>
@@ -378,7 +378,7 @@ function AppInner({ bridge, createApi }: AppProps) {
                   {item.label}
                 </button>
               ))}
-              {user.role === 'viewer' ? (
+              {user.role === 'admin' ? (
                 <button
                   type="button"
                   className={`nav-item${route === 'accounts' ? ' is-active' : ''}`}
@@ -497,7 +497,7 @@ function AppInner({ bridge, createApi }: AppProps) {
                     actorLabel={actorLabel}
                   />
                 ) : null}
-                {route === 'accounts' && user.role === 'viewer' ? (
+                {route === 'accounts' && user.role === 'admin' ? (
                   <AccountsPage
                     version={version}
                     refreshNonce={refreshNonce}

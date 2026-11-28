@@ -26,9 +26,9 @@ export const pageProps: PageDataProps = {
   onRequireLogin: noop
 };
 
-export const EDITOR_USER: User = { id: 'u-editor', displayName: '王建国', role: 'editor' };
+export const LOGGER_USER: User = { id: 'u-logger', displayName: '王建国', role: 'logger' };
 
-export const VIEWER_USER: User = { id: 'u-viewer', displayName: '老板', role: 'viewer' };
+export const ADMIN_USER: User = { id: 'u-admin', displayName: '老板', role: 'admin' };
 
 export function mkMaterial(id: string, name: string): Material {
   return { id, name };
@@ -59,6 +59,7 @@ export function mkWorker(id = 'w-1', name = '张三', overrides: Partial<Worker>
   return {
     id,
     name,
+    phone: null,
     active: true,
     createdAt: '2026-11-20T02:00:00.000Z',
     updatedAt: '2026-11-20T02:00:00.000Z',
@@ -68,15 +69,15 @@ export function mkWorker(id = 'w-1', name = '张三', overrides: Partial<Worker>
 }
 
 export function mkUserAccount(
-  id = 'u-editor',
-  username = 'editor01',
+  id = 'u-logger',
+  username = 'logger01',
   overrides: Partial<UserAccount> = {}
 ): UserAccount {
   return {
     id,
     username,
     displayName: '王建国',
-    role: 'editor',
+    role: 'logger',
     enabled: true,
     createdAt: '2026-11-20T02:00:00.000Z',
     ...overrides
@@ -124,7 +125,7 @@ export function mkStats(overrides: Partial<StatsToday> = {}): StatsToday {
   };
 }
 
-export function mkLoginResult(user: User = EDITOR_USER): LoginResult {
+export function mkLoginResult(user: User = LOGGER_USER): LoginResult {
   return { token: 'token-1', user };
 }
 
@@ -143,9 +144,13 @@ export function createFakeApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
     quickMaterials: vi.fn(async () => []),
     createMaterial: vi.fn(async (name: string) => mkMaterial('m-new', name)),
     listWorkers: vi.fn(async () => []),
-    createWorker: vi.fn(async (input) => mkWorker('w-new', input.name)),
+    createWorker: vi.fn(async (input) =>
+      mkWorker('w-new', input.name, { phone: input.phone ?? null })
+    ),
     updateWorker: vi.fn(async (id, patch) => {
-      const worker = mkWorker(id, patch.name ?? '张三');
+      const worker = mkWorker(id, patch.name ?? '张三', {
+        phone: patch.phone !== undefined ? patch.phone : null
+      });
       if (patch.active !== undefined) {
         worker.active = patch.active;
         worker.deactivatedAt = patch.active ? null : worker.deactivatedAt;
@@ -159,16 +164,17 @@ export function createFakeApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
     createUser: vi.fn(async (input) =>
       mkUserAccount('u-new', input.username, {
         displayName: input.displayName,
-        role: input.role
+        role: input.role ?? 'logger'
       })
     ),
     updateUser: vi.fn(async (id, input) =>
       mkUserAccount(id, 'account', {
-        role: input.role ?? 'editor',
+        role: 'logger',
         enabled: input.enabled ?? true,
         displayName: input.displayName ?? '账号'
       })
     ),
+    deleteUser: vi.fn(async () => undefined),
     resetUserPassword: vi.fn(async () => undefined)
   };
   return Object.assign(base, overrides);

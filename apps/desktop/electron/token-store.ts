@@ -85,6 +85,6 @@ export function isSessionEnvelope(value: unknown): value is SessionEnvelope {
     record.token.length > 0 &&
     typeof userRecord.id === 'string' &&
     typeof userRecord.displayName === 'string' &&
-    (userRecord.role === 'editor' || userRecord.role === 'viewer')
+    (userRecord.role === 'admin' || userRecord.role === 'logger')
   );
 }

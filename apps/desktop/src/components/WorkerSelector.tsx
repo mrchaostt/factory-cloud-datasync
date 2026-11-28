@@ -32,7 +32,7 @@ export function WorkerSelector({
   selected,
   disabled,
   invalid,
-  placeholder = '输入姓名搜索在厂工人',
+  placeholder = '输入姓名或电话搜索在厂工人',
   inputRef,
   search,
   onChangeText,
@@ -250,9 +250,16 @@ export function WorkerSelector({
               >
                 <span className="ms__worker">
                   <span className="ms__name">{entry.worker.name}</span>
-                  {duplicateNames.has(entry.worker.name.trim().toLowerCase()) ? (
+                  {entry.worker.phone || duplicateNames.has(entry.worker.name.trim().toLowerCase()) ? (
                     <span className="ms__sub">
-                      创建于 {shortDateTime(entry.worker.createdAt)} · #{entry.worker.id.slice(0, 4)}
+                      {[
+                        entry.worker.phone,
+                        duplicateNames.has(entry.worker.name.trim().toLowerCase())
+                          ? `创建于 ${shortDateTime(entry.worker.createdAt)} · #${entry.worker.id.slice(0, 4)}`
+                          : null
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   ) : null}
                 </span>
@@ -265,7 +272,7 @@ export function WorkerSelector({
                 ? searchFailed
                   ? '候选加载失败，请重试或稍后再选。'
                   : '没有匹配的在厂工人，可直接新建'
-                : '输入姓名搜索在厂工人'}
+                : '输入姓名或电话搜索在厂工人'}
             </div>
           ) : null}
           <div className="ms__hint">
@@ -273,7 +280,7 @@ export function WorkerSelector({
               ? searching
                 ? '搜索中…'
                 : '↑↓ 选择 · 回车确认 · Esc 关闭'
-              : '输入姓名可搜索全部在厂工人'}
+              : '输入姓名或电话可搜索全部在厂工人'}
           </div>
         </div>
       ) : null}

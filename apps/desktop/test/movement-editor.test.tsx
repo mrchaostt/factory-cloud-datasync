@@ -17,7 +17,7 @@ import {
 const MAT = mkMaterial('m-1', '钢丝2.0');
 const WORKER = mkWorker('w-1', '张三');
 
-function setup(role: 'editor' | 'viewer' = 'editor') {
+function setup(role: 'logger' | 'admin' = 'logger') {
   const api = createFakeApi({
     login: vi.fn(async () => mkLoginResult()),
     quickMaterials: vi.fn(async () => [MAT]),
@@ -57,7 +57,7 @@ async function fillUnknown() {
 
 describe('MovementEditor 内联新建物料', () => {
   it('未知名称保存时先弹确认，确认新建后继续保存并使用新物料 id', async () => {
-    const { api, onSaved } = setup('editor');
+    const { api, onSaved } = setup('logger');
     const user = await fillUnknown();
 
     expect(await screen.findByRole('dialog', { name: '新建物料「镀锌钢丝4.0」？' })).toBeInTheDocument();
@@ -78,7 +78,7 @@ describe('MovementEditor 内联新建物料', () => {
   });
 
   it('返回修改不写主数据也不保存', async () => {
-    const { api, onSaved } = setup('editor');
+    const { api, onSaved } = setup('logger');
     const user = await fillUnknown();
     await screen.findByRole('dialog', { name: '新建物料「镀锌钢丝4.0」？' });
     await user.click(screen.getByRole('button', { name: '返回修改' }));
@@ -89,8 +89,8 @@ describe('MovementEditor 内联新建物料', () => {
     expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('镀锌钢丝4.0');
   });
 
-  it('查看员没有新建物料权限，表单内提示且不写主数据', async () => {
-    const { api, onSaved } = setup('viewer');
+  it('老板账号没有新建物料权限，表单内提示且不写主数据', async () => {
+    const { api, onSaved } = setup('admin');
     await fillUnknown();
 
     expect(await screen.findByText('没有新建物料的权限')).toBeInTheDocument();

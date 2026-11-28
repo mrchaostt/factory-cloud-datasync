@@ -21,6 +21,8 @@ export function StockPage({
 }: StockPageProps) {
   const api = useApi();
   const [keyword, setKeyword] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Paginated<StockRow> | null>(null);
   const [error, setError] = useState<{ title: string; message: string; unauthorized: boolean } | null>(null);
@@ -33,6 +35,8 @@ export function StockPage({
     api
       .listStock({
         keyword: keyword.trim() || undefined,
+        from: from || undefined,
+        to: to || undefined,
         page,
         pageSize: PAGE_SIZE
       })
@@ -65,19 +69,25 @@ export function StockPage({
     return () => {
       active = false;
     };
-  }, [api, version, refreshNonce, page, keyword, retry, onLoaded, onFetchState]);
+  }, [api, version, refreshNonce, page, keyword, from, to, retry, onLoaded, onFetchState]);
+
+  const hasFilter = Boolean(keyword.trim() || from || to);
 
   return (
     <div className="card">
       <SearchBar
-        fields={['keyword']}
+        fields={['keyword', 'from', 'to']}
         placeholder="搜索物料名称"
         onSubmit={(values) => {
           setKeyword(values.keyword);
+          setFrom(values.from);
+          setTo(values.to);
           setPage(1);
         }}
         onReset={() => {
           setKeyword('');
+          setFrom('');
+          setTo('');
           setPage(1);
         }}
       />
@@ -99,10 +109,10 @@ export function StockPage({
         <Loading />
       ) : data.items.length === 0 ? (
         <EmptyState
-          title={keyword.trim() ? '没有匹配的物料结存' : '暂无结存数据'}
+          title={hasFilter ? '没有匹配的物料结存' : '暂无结存数据'}
           description={
-            keyword.trim()
-              ? '试试更换关键字，或清空搜索条件。'
+            hasFilter
+              ? '试试更换关键字或日期范围，或清空搜索条件。'
               : '录入入库流水后，这里按物料名称显示累计入库、累计出库与当前结存。'
           }
         />

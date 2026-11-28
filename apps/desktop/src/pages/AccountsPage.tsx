@@ -21,11 +21,10 @@ export interface AccountsPageProps extends PageDataProps {}
 interface CreateForm {
   username: string;
   displayName: string;
-  role: Role;
   password: string;
 }
 
-const ROLE_LABEL: Record<Role, string> = { editor: '录入员', viewer: '查看员' };
+const ROLE_LABEL: Record<Role, string> = { admin: '老板', logger: '录入员' };
 
 export function AccountsPage({
   version,
@@ -49,7 +48,6 @@ export function AccountsPage({
   const [createForm, setCreateForm] = useState<CreateForm>({
     username: '',
     displayName: '',
-    role: 'editor',
     password: ''
   });
   const [createError, setCreateError] = useState<string | null>(null);
@@ -59,6 +57,8 @@ export function AccountsPage({
   const [resetPassword, setResetPassword] = useState('');
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<UserAccount | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,7 +104,7 @@ export function AccountsPage({
 
   const openCreate = () => {
     setCreateError(null);
-    setCreateForm({ username: '', displayName: '', role: 'editor', password: '' });
+    setCreateForm({ username: '', displayName: '', password: '' });
     setCreateOpen(true);
   };
 
@@ -144,10 +144,10 @@ export function AccountsPage({
       const created = await api.createUser({
         username,
         displayName,
-        role: createForm.role,
+        role: 'logger',
         password: createForm.password
       });
-      toast.show(`已新增账号「${created.username}」`, 'success');
+      toast.show(`已新增录入员账号「${created.username}」`, 'success');
       setCreating(false);
       setCreateOpen(false);
       setReload((value) => value + 1);
@@ -163,24 +163,8 @@ export function AccountsPage({
     }
   };
 
-  const updateRole = async (user: UserAccount, role: Role) => {
-    if (busyId) return;
-    setBusyId(user.id);
-    try {
-      const updated = await api.updateUser(user.id, { role });
-      setUsers((current) =>
-        current ? current.map((item) => (item.id === updated.id ? updated : item)) : current
-      );
-      toast.show(`已把「${user.username}」设为${ROLE_LABEL[updated.role]}`, 'success');
-    } catch (rawError) {
-      handleWriteError(rawError);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const toggleEnabled = async (user: UserAccount) => {
-    if (busyId) return;
+    if (busyId || user.role === 'admin') return;
     setBusyId(user.id);
     try {
       const updated = await api.updateUser(user.id, { enabled: !user.enabled });
@@ -195,6 +179,21 @@ export function AccountsPage({
       handleWriteError(rawError);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await api.deleteUser(deleteTarget.id);
+      toast.show(`已删除录入员账号「${deleteTarget.username}」`, 'success');
+      setDeleteTarget(null);
+      setReload((value) => value + 1);
+    } catch (rawError) {
+      handleWriteError(rawError);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -286,16 +285,9 @@ export function AccountsPage({
                     <td className="col-name">{user.username}</td>
                     <td>{user.displayName}</td>
                     <td>
-                      <select
-                        className="select account-role"
-                        aria-label={`角色 ${user.username}`}
-                        value={user.role}
-                        disabled={busyId === user.id}
-                        onChange={(event) => void updateRole(user, event.target.value as Role)}
-                      >
-                        <option value="editor">录入员</option>
-                        <option value="viewer">查看员</option>
-                      </select>
+                      <span className={`tag tag--${user.role === 'admin' ? 'in' : 'muted'}`}>
+                        {ROLE_LABEL[user.role]} {user.role}
+                      </span>
                     </td>
                     <td>
                       <span className={`tag tag--${user.enabled ? 'in' : 'muted'}`}>
@@ -313,15 +305,28 @@ export function AccountsPage({
                         >
                           重置密码
                         </button>
-                        <button
-                          type="button"
-                          className={`btn btn--sm ${user.enabled ? 'btn--ghost' : ''}`}
-                          aria-label={`${user.enabled ? '停用' : '启用'} ${user.username}`}
-                          disabled={busyId === user.id}
-                          onClick={() => void toggleEnabled(user)}
-                        >
-                          {user.enabled ? '停用' : '启用'}
-                        </button>
+                        {user.role === 'logger' ? (
+                          <>
+                            <button
+                              type="button"
+                              className={`btn btn--sm ${user.enabled ? 'btn--ghost' : ''}`}
+                              aria-label={`${user.enabled ? '停用' : '启用'} ${user.username}`}
+                              disabled={busyId === user.id}
+                              onClick={() => void toggleEnabled(user)}
+                            >
+                              {user.enabled ? '停用' : '启用'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--sm btn--ghost"
+                              aria-label={`删除 ${user.username}`}
+                              disabled={busyId === user.id || deleting}
+                              onClick={() => setDeleteTarget(user)}
+                            >
+                              删除
+                            </button>
+                          </>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -334,7 +339,7 @@ export function AccountsPage({
 
       <Modal
         open={createOpen}
-        title="新增账号"
+        title="新增录入员账号"
         headIcon="user"
         width="460px"
         formMode
@@ -364,6 +369,7 @@ export function AccountsPage({
             void submitCreate();
           }}
         >
+          <p className="field__hint">新增录入员账号（老板账号唯一，不可新增）</p>
           {createError ? (
             <div className="form__error">
               <Banner tone="danger" title="保存失败" message={createError} />
@@ -402,27 +408,6 @@ export function AccountsPage({
                 setCreateForm((current) => ({ ...current, displayName: event.target.value }))
               }
             />
-          </div>
-          <div className="field">
-            <label className="field__label" htmlFor="account-role">
-              <span className="req">*</span>角色
-            </label>
-            <select
-              id="account-role"
-              className="select"
-              value={createForm.role}
-              aria-label="账号角色"
-              disabled={creating}
-              onChange={(event) =>
-                setCreateForm((current) => ({
-                  ...current,
-                  role: event.target.value as Role
-                }))
-              }
-            >
-              <option value="editor">录入员（可录入/修改流水）</option>
-              <option value="viewer">查看员（老板，可看全部并可登手机端）</option>
-            </select>
           </div>
           <div className="field">
             <label className="field__label" htmlFor="account-password">
@@ -501,6 +486,35 @@ export function AccountsPage({
           </div>
         </form>
       </Modal>
+
+      <Modal
+        open={deleteTarget !== null}
+        tone="warn"
+        title={`删除录入员「${deleteTarget?.username ?? ''}」？`}
+        message="删除后该账号将无法再登录，历史流水记录仍保留其姓名。"
+        dismissible={!deleting}
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={deleting}
+              onClick={() => void confirmDelete()}
+            >
+              {deleting ? '删除中…' : '确认删除'}
+            </button>
+          </>
+        }
+      />
     </>
   );
 }
