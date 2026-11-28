@@ -559,6 +559,54 @@ window.Proto = window.Proto || {};
     C.toast(toastLayer, { message: message, tone: tone || 'success' });
   }
 
+  function openCallWorkerConfirm(worker) {
+    if (!worker || !worker.phone) return;
+    C.modal.open(overlay, {
+      title: '是否拨打电话？',
+      headIcon: 'phone',
+      width: '320px',
+      message: '确认后将调起 Android 系统拨号界面，由系统确认后呼出。',
+      details: [
+        { label: '工人', value: worker.name + ' (#' + worker.id + ')' },
+        { label: '电话号码', value: worker.phone }
+      ],
+      note: 'Android 端通过 tel: / Intent.ACTION_DIAL 调起系统拨号盘，无需额外申请通话权限。',
+      actions: [
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
+        {
+          label: '拨打',
+          tone: 'primary',
+          onClick: function (close) {
+            close();
+            toast('已调起系统拨号：' + worker.phone);
+          }
+        }
+      ]
+    });
+  }
+
+  function renderPhoneRow(label, worker) {
+    if (!worker || !worker.phone) {
+      return h('div', { class: 'm-worker-card__meta-row' }, label + '—');
+    }
+    return h('div', { class: 'm-worker-card__meta-row' }, [
+      h('span', null, label),
+      h('button', {
+        class: 'm-phone-link',
+        type: 'button',
+        'aria-label': '拨打 ' + worker.name + ' 电话 ' + worker.phone,
+        onClick: function (ev) {
+          ev.stopPropagation();
+          openCallWorkerConfirm(worker);
+        }
+      }, [
+        icon('phone', 12),
+        h('span', null, worker.phone),
+        h('span', { class: 'm-phone-link__hint' }, '拨打')
+      ])
+    ]);
+  }
+
   function rangeForPreset(preset) {
     const now = new Date();
     if (preset === 'month') {
@@ -657,7 +705,10 @@ window.Proto = window.Proto || {};
           ]),
           h('span', { class: 'tag ' + (w.active ? 'tag--in' : 'tag--muted') }, w.active ? '在厂' : '已离厂')
         ]),
-        h('div', { style: { fontSize: '12px', color: 'var(--ink-3)', marginTop: '4px' } }, '电话：' + (w.phone || '—')),
+        h('div', { class: 'm-worker-card__meta' }, [
+          renderPhoneRow('电话：', w),
+          h('div', { class: 'm-worker-card__meta-row' }, '进厂时间：' + (w.joinedOn || '—'))
+        ]),
         h('div', { class: 'm-worker-card__actions' }, [
           h('button', {
             class: 'btn btn--primary',
@@ -762,7 +813,10 @@ window.Proto = window.Proto || {};
         d.worker.name + ' (#' + d.worker.id + ')',
         h('span', { class: 'tag ' + (d.worker.active ? 'tag--in' : 'tag--muted') }, d.worker.active ? '在厂' : '已离厂')
       ]),
-      h('div', { style: { fontSize: '12px', color: 'var(--ink-3)', marginBottom: '4px' } }, '电话号码：' + (d.worker.phone || '—')),
+      h('div', { class: 'm-worker-card__meta', style: { marginTop: '0', marginBottom: '4px' } }, [
+        renderPhoneRow('电话号码：', d.worker),
+        h('div', { class: 'm-worker-card__meta-row' }, '进厂时间：' + (d.worker.joinedOn || '—'))
+      ]),
       h('div', { style: { fontSize: '12px', color: 'var(--ink-2)' } },
         '入库产量统计（不含出库）：共 ' + d.totals.recordCount + ' 笔 · ' + P.dec.formatInt(d.totals.inQuantity) + ' 件 · ' + d.totals.inWeightKg + ' 吨')
     ]));
@@ -802,6 +856,7 @@ window.Proto = window.Proto || {};
   function openMobileCreateWorker() {
     const nameInput = h('input', { class: 'input', type: 'text', placeholder: '输入工人姓名（允许重名）' });
     const phoneInput = h('input', { class: 'input', type: 'tel', placeholder: '选填，例如：13800138001' });
+    const joinedOnInput = h('input', { class: 'input', type: 'date', value: dom.dateISO(new Date()) });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
       title: '新增工人',
@@ -809,17 +864,22 @@ window.Proto = window.Proto || {};
       body: h('div', { class: 'form' }, [
         errSlot,
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '进厂时间'), joinedOnInput])
       ]),
       actions: [
-        { label: '取消', tone: 'ghost' },
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
         {
           label: '保存',
           tone: 'primary',
           onClick: async function (close) {
             dom.clear(errSlot);
             try {
-              const created = await store.createWorker({ name: nameInput.value, phone: phoneInput.value });
+              const created = await store.createWorker({
+                name: nameInput.value,
+                phone: phoneInput.value,
+                joinedOn: joinedOnInput.value
+              });
               close();
               toast('已新增工人「' + created.name + '」');
               loadWorkers();
@@ -835,6 +895,7 @@ window.Proto = window.Proto || {};
   function openMobileRenameWorker(worker) {
     const nameInput = h('input', { class: 'input', type: 'text', value: worker.name });
     const phoneInput = h('input', { class: 'input', type: 'tel', value: worker.phone || '', placeholder: '选填，例如：13800138001' });
+    const joinedOnInput = h('input', { class: 'input', type: 'date', value: worker.joinedOn || '' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
       title: '编辑工人',
@@ -842,17 +903,22 @@ window.Proto = window.Proto || {};
       body: h('div', { class: 'form' }, [
         errSlot,
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '进厂时间'), joinedOnInput])
       ]),
       actions: [
-        { label: '取消', tone: 'ghost' },
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
         {
           label: '保存',
           tone: 'primary',
           onClick: async function (close) {
             dom.clear(errSlot);
             try {
-              await store.updateWorker(worker.id, { name: nameInput.value, phone: phoneInput.value });
+              await store.updateWorker(worker.id, {
+                name: nameInput.value,
+                phone: phoneInput.value,
+                joinedOn: joinedOnInput.value
+              });
               close();
               toast('工人信息已更新');
               loadWorkers();

@@ -1566,6 +1566,45 @@
   justify-content: space-between;
   gap: 8px;
 }
+.m-worker-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.m-worker-card__meta-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.5;
+}
+.m-phone-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--brand-tint);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.m-phone-link:hover,
+.m-phone-link:active {
+  background: rgba(15, 118, 110, .16);
+}
+.m-phone-link__hint {
+  font-size: 10.5px;
+  opacity: .78;
+}
 .m-worker-card__actions {
   display: flex;
   flex-wrap: wrap;

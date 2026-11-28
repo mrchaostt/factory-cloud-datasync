@@ -993,6 +993,7 @@ window.Proto = window.Proto || {};
         h('thead', null, h('tr', null, [
           h('th', null, '姓名'),
           h('th', null, '电话号码'),
+          h('th', null, '进厂时间'),
           h('th', null, '状态'),
           h('th', null, '创建时间'),
           h('th', { class: 'num' }, '操作')
@@ -1008,6 +1009,7 @@ window.Proto = window.Proto || {};
               h('span', { class: 'worker-row__id' }, '#' + w.id)
             ])),
             h('td', { class: 'col-muted' }, w.phone || '—'),
+            h('td', { class: 'col-muted' }, w.joinedOn || '—'),
             h('td', null, h('span', { class: 'tag ' + (w.active ? 'tag--in' : 'tag--muted') }, w.active ? '在厂' : '已离厂')),
             h('td', { class: 'col-muted' }, shortDateTime(w.createdAt)),
             h('td', null, h('div', { class: 'table__actions' }, [
@@ -1121,7 +1123,7 @@ window.Proto = window.Proto || {};
 
     dom.clear(host);
     host.appendChild(h('div', { class: 'card__hint', style: { marginBottom: '12px' } },
-      '电话号码：' + (data.worker.phone || '—') + ' · 入库产量统计（仅记录入库产量，不含出库）'));
+      '电话号码：' + (data.worker.phone || '—') + ' · 进厂时间：' + (data.worker.joinedOn || '—') + ' · 入库产量统计（仅记录入库产量，不含出库）'));
 
     host.appendChild(h('div', { class: 'worker-filters' }, [
       h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '开始日期'), fromInput]),
@@ -1162,6 +1164,7 @@ window.Proto = window.Proto || {};
   function openCreateWorkerModal() {
     const nameInput = h('input', { class: 'input', type: 'text', placeholder: '输入工人姓名（允许重名，按编号区分）' });
     const phoneInput = h('input', { class: 'input', type: 'tel', placeholder: '选填，例如：13800138001' });
+    const joinedOnInput = h('input', { class: 'input', type: 'date', value: dom.dateISO(new Date()) });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
       title: '新增工人',
@@ -1175,17 +1178,25 @@ window.Proto = window.Proto || {};
         h('div', { class: 'field' }, [
           h('label', { class: 'field__label' }, '电话号码（选填）'),
           phoneInput
+        ]),
+        h('div', { class: 'field' }, [
+          h('label', { class: 'field__label' }, '进厂时间'),
+          joinedOnInput
         ])
       ]),
       actions: [
-        { label: '取消', tone: 'ghost' },
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
         {
           label: '保存',
           tone: 'primary',
           onClick: async function (close) {
             dom.clear(errSlot);
             try {
-              const created = await store.createWorker({ name: nameInput.value, phone: phoneInput.value });
+              const created = await store.createWorker({
+                name: nameInput.value,
+                phone: phoneInput.value,
+                joinedOn: joinedOnInput.value
+              });
               workerState.selectedId = created.id;
               close();
               toast('已新增工人「' + created.name + '」(' + created.id + ')');
@@ -1202,6 +1213,7 @@ window.Proto = window.Proto || {};
   function openRenameWorkerModal(worker) {
     const nameInput = h('input', { class: 'input', type: 'text', value: worker.name });
     const phoneInput = h('input', { class: 'input', type: 'tel', value: worker.phone || '', placeholder: '选填，例如：13800138001' });
+    const joinedOnInput = h('input', { class: 'input', type: 'date', value: worker.joinedOn || '' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
       title: '编辑工人 (#' + worker.id + ')',
@@ -1215,17 +1227,25 @@ window.Proto = window.Proto || {};
         h('div', { class: 'field' }, [
           h('label', { class: 'field__label' }, '电话号码（选填）'),
           phoneInput
+        ]),
+        h('div', { class: 'field' }, [
+          h('label', { class: 'field__label' }, '进厂时间'),
+          joinedOnInput
         ])
       ]),
       actions: [
-        { label: '取消', tone: 'ghost' },
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
         {
           label: '保存',
           tone: 'primary',
           onClick: async function (close) {
             dom.clear(errSlot);
             try {
-              await store.updateWorker(worker.id, { name: nameInput.value, phone: phoneInput.value });
+              await store.updateWorker(worker.id, {
+                name: nameInput.value,
+                phone: phoneInput.value,
+                joinedOn: joinedOnInput.value
+              });
               close();
               toast('工人信息已更新');
               renderWorkers();

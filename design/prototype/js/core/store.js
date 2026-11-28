@@ -329,15 +329,20 @@ window.Proto = window.Proto || {};
       await guardWrite();
       const name = String((input && input.name) || '').trim();
       const rawPhone = input && input.phone !== undefined && input.phone !== null ? String(input.phone).trim() : '';
+      const rawJoinedOn = input && input.joinedOn !== undefined && input.joinedOn !== null ? String(input.joinedOn).trim() : '';
       if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
       if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
       if (rawPhone.length > 30) throw fail('VALIDATION_ERROR', '电话号码最多 30 个字符。', { field: 'phone' });
+      if (rawJoinedOn && !/^\d{4}-\d{2}-\d{2}$/.test(rawJoinedOn)) {
+        throw fail('VALIDATION_ERROR', '进厂时间格式应为 YYYY-MM-DD。', { field: 'joinedOn' });
+      }
       workerSeq += 1;
       const now = new Date();
       const record = {
         id: 'w-' + String(workerSeq).padStart(2, '0'),
         name: name,
         phone: rawPhone || null,
+        joinedOn: rawJoinedOn || P.dom.dateISO(now),
         active: true,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString()
@@ -362,6 +367,13 @@ window.Proto = window.Proto || {};
         const rawPhone = p.phone === null ? '' : String(p.phone).trim();
         if (rawPhone.length > 30) throw fail('VALIDATION_ERROR', '电话号码最多 30 个字符。', { field: 'phone' });
         target.phone = rawPhone || null;
+      }
+      if (p.joinedOn !== undefined) {
+        const rawJoinedOn = p.joinedOn === null ? '' : String(p.joinedOn).trim();
+        if (rawJoinedOn && !/^\d{4}-\d{2}-\d{2}$/.test(rawJoinedOn)) {
+          throw fail('VALIDATION_ERROR', '进厂时间格式应为 YYYY-MM-DD。', { field: 'joinedOn' });
+        }
+        target.joinedOn = rawJoinedOn || null;
       }
       if (p.active !== undefined) {
         target.active = !!p.active;

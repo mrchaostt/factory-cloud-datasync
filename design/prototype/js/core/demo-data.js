@@ -37,12 +37,12 @@ window.Proto = window.Proto || {};
   };
 
   const WORKERS = [
-    { id: 'w-01', name: '张伟', phone: '13800138001', active: true },
-    { id: 'w-02', name: '张伟', phone: '13800138002', active: true },
-    { id: 'w-03', name: '李强', phone: '13800138003', active: true },
-    { id: 'w-04', name: '王芳', phone: '13800138004', active: true },
-    { id: 'w-05', name: '陈磊', phone: '13800138005', active: true },
-    { id: 'w-06', name: '刘洋', phone: null, active: false }
+    { id: 'w-01', name: '张伟', phone: '13800138001', joinedOn: '2024-03-15', active: true },
+    { id: 'w-02', name: '张伟', phone: '13800138002', joinedOn: '2024-06-01', active: true },
+    { id: 'w-03', name: '李强', phone: '13800138003', joinedOn: '2024-09-10', active: true },
+    { id: 'w-04', name: '王芳', phone: '13800138004', joinedOn: '2025-02-18', active: true },
+    { id: 'w-05', name: '陈磊', phone: '13800138005', joinedOn: '2025-05-06', active: true },
+    { id: 'w-06', name: '刘洋', phone: null, joinedOn: '2023-11-20', active: false }
   ];
 
   const USERS = [
@@ -87,6 +87,7 @@ window.Proto = window.Proto || {};
         id: w.id,
         name: w.name,
         phone: w.phone || null,
+        joinedOn: w.joinedOn || t.on,
         active: w.active,
         createdAt: t.at,
         updatedAt: t.at
