@@ -54,7 +54,11 @@ describe('App', () => {
     const user = userEvent.setup();
     await login(user);
 
-    expect(await screen.findByText('513.000')).toBeInTheDocument();
+    expect(await screen.findByText('513')).toBeInTheDocument();
+    expect(screen.getByText('今日入库 / 出库汇总 · 按北京时间统计')).toBeInTheDocument();
+    expect(screen.queryByText(/Asia\/Shanghai/)).not.toBeInTheDocument();
+    expect(screen.queryByText('数据以云端为唯一来源')).not.toBeInTheDocument();
+    expect(document.querySelector('.side-note')).toBeNull();
     expect(bridge.saveSession).toHaveBeenCalledWith({ token: 'token-1', user: EDITOR_USER });
     expect(await screen.findByText(SECURE_STORAGE_NOTICE)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument();
@@ -69,7 +73,7 @@ describe('App', () => {
       }))
     });
     render(<App bridge={bridge} createApi={() => api} />);
-    expect(await screen.findByText('513.000')).toBeInTheDocument();
+    expect(await screen.findByText('513')).toBeInTheDocument();
     expect(screen.getByText(SECURE_STORAGE_NOTICE)).toBeInTheDocument();
     expect(api.setToken).toHaveBeenCalledWith('saved-token');
   });
@@ -84,7 +88,7 @@ describe('App', () => {
     });
     render(<App bridge={bridge} createApi={() => api} />);
     const user = userEvent.setup();
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '退出登录' }));
     expect(bridge.clearSession).toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: '登录' })).toBeInTheDocument();
@@ -104,7 +108,7 @@ describe('App', () => {
 
     const user = userEvent.setup();
     await login(user);
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '流水' }));
     await screen.findByText('钢丝2.0');
 
@@ -135,9 +139,8 @@ describe('App', () => {
 
     const user = userEvent.setup();
     await login(user);
-    await screen.findByText('513.000');
+    await screen.findByText('513');
 
-    await user.click(screen.getByRole('button', { name: '流水' }));
     await user.click(await screen.findByRole('button', { name: /新增出库/ }));
     await user.type(screen.getByLabelText('出库去向'), '华东机械厂');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
@@ -155,7 +158,7 @@ describe('App', () => {
       expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('钢丝2.0')
     );
     expect((screen.getByLabelText('出库去向') as HTMLInputElement).value).toBe('华东机械厂');
-    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('3.000');
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('3');
     expect((screen.getByLabelText('第 1 条出库重量') as HTMLInputElement).value).toBe('0.600');
   });
 
@@ -171,7 +174,7 @@ describe('App', () => {
     render(<App bridge={bridge} createApi={() => api} />);
 
     const user = userEvent.setup();
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '修改密码' }));
     await user.type(screen.getByLabelText('原密码'), 'oldpass123');
     await user.type(screen.getByLabelText('新密码'), 'newpass123');
@@ -241,7 +244,7 @@ describe('App', () => {
     render(<App bridge={bridge} createApi={() => api} />);
 
     const user = userEvent.setup();
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '工人' }));
     expect(await screen.findByText('张三')).toBeInTheDocument();
 
@@ -260,6 +263,8 @@ describe('App', () => {
     expect(screen.getByRole('columnheader', { name: '入库数量（件）' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '入库重量（吨）' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: '出库数量' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('10')).toHaveLength(2);
+    expect(screen.queryByText('10.000')).not.toBeInTheDocument();
 
     // 关闭弹窗回到工人列表
     await user.click(screen.getByRole('button', { name: '关闭' }));
@@ -308,7 +313,7 @@ describe('App', () => {
     render(<App bridge={bridge} createApi={() => api} />);
 
     const user = userEvent.setup();
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '账号' }));
     expect(await screen.findByText('editor01')).toBeInTheDocument();
   });
@@ -336,7 +341,7 @@ describe('App', () => {
     render(<App bridge={bridge} createApi={() => api} />);
 
     const user = userEvent.setup();
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '工人' }));
     await user.click(await screen.findByText('张三'));
     await screen.findByText('成品规格产量汇总');
@@ -372,7 +377,7 @@ describe('App', () => {
     render(<App bridge={bridge} createApi={() => api} />);
 
     const user = userEvent.setup();
-    await screen.findByText('513.000');
+    await screen.findByText('513');
     await user.click(screen.getByRole('button', { name: '账号' }));
     await user.click(await screen.findByRole('button', { name: '重新登录' }));
     await login(user);

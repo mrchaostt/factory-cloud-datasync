@@ -71,7 +71,7 @@ describe('MovementEditor 内联新建物料', () => {
       expect.objectContaining({
         materialId: 'm-new',
         destination: '华东机械厂',
-        quantity: '1.000',
+        quantity: '1',
         weightKg: '2.000'
       })
     );

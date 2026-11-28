@@ -1,4 +1,5 @@
 import type { StockRow } from '@factory-cloud-datasnyc/shared';
+import { formatQuantity } from '../lib/format';
 
 export interface StockTableProps {
   items: StockRow[];
@@ -7,7 +8,7 @@ export interface StockTableProps {
 function Pair({ quantity, weight }: { quantity: string; weight: string }) {
   return (
     <div className="cell-pair">
-      <span className="num">{quantity} 件</span>
+      <span className="num">{formatQuantity(quantity)} 件</span>
       <span className="num sub">{weight} 吨</span>
     </div>
   );
@@ -39,7 +40,7 @@ export function StockTable({ items }: StockTableProps) {
               </td>
               <td className="num">
                 <div className="cell-pair cell-pair--strong">
-                  <span className="num">{item.balanceQty} 件</span>
+                  <span className="num">{formatQuantity(item.balanceQty)} 件</span>
                   <span className="num sub">{item.balanceWeight} 吨</span>
                 </div>
               </td>

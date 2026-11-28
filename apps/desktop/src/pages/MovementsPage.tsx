@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { Direction, Movement, Paginated, Worker } from '@factory-cloud-datasnyc/shared';
+import type { Movement, Paginated, Worker } from '@factory-cloud-datasnyc/shared';
 import { useApi } from '../lib/api-context';
 import { PAGE_SIZE } from '../lib/constants';
 import { asApiError } from '../lib/errors';
 import { Banner } from '../components/Banner';
 import { EmptyState, Loading } from '../components/EmptyState';
-import { Icon } from '../components/Icon';
 import { MovementTable } from '../components/MovementTable';
 import { Pagination } from '../components/Pagination';
 import { SearchBar, type SearchValues } from '../components/SearchBar';
@@ -13,9 +12,6 @@ import type { PageDataProps } from './page-props';
 
 export interface MovementsPageProps extends PageDataProps {
   actorLabel(id: string): string;
-  onCreate(direction: Direction): void;
-  onEdit(record: Movement): void;
-  onDelete(record: Movement): void;
 }
 
 const EMPTY_FILTERS: SearchValues = {
@@ -32,10 +28,7 @@ export function MovementsPage({
   onLoaded,
   onFetchState,
   onRequireLogin,
-  actorLabel,
-  onCreate,
-  onEdit,
-  onDelete
+  actorLabel
 }: MovementsPageProps) {
   const api = useApi();
   const [filters, setFilters] = useState<SearchValues>(EMPTY_FILTERS);
@@ -124,15 +117,6 @@ export function MovementsPage({
         <span className="page-actions__hint">
           {data ? `共 ${data.total} 条流水 · 每页 ${data.pageSize} 条` : '正在读取流水…'}
         </span>
-        <span className="page-actions__spacer" />
-        <button type="button" className="btn btn--in" onClick={() => onCreate('in')}>
-          <Icon name="plus" size={14} />
-          新增入库
-        </button>
-        <button type="button" className="btn btn--out" onClick={() => onCreate('out')}>
-          <Icon name="plus" size={14} />
-          新增出库
-        </button>
       </div>
 
       <div className="card">
@@ -175,22 +159,7 @@ export function MovementsPage({
             }
           />
         ) : (
-          <MovementTable
-            items={data.items}
-            actorLabel={actorLabel}
-            onEdit={(id) => {
-              const record = data.items.find((item) => item.id === id);
-              if (record) {
-                onEdit(record);
-              }
-            }}
-            onDelete={(id) => {
-              const record = data.items.find((item) => item.id === id);
-              if (record) {
-                onDelete(record);
-              }
-            }}
-          />
+          <MovementTable items={data.items} actorLabel={actorLabel} showActions={false} />
         )}
 
         {data && data.total > 0 && !error ? (

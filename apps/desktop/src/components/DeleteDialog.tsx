@@ -6,6 +6,7 @@ import {
 import type { DesktopApi } from '../lib/api-context';
 import { addDecimal, clampBalance, subtractDecimal } from '../lib/decimal';
 import { WRITE_ERROR_TITLES, asApiError } from '../lib/errors';
+import { formatQuantity } from '../lib/format';
 import { Banner, type BannerAction } from './Banner';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
@@ -137,13 +138,13 @@ export function DeleteDialog({
       details={[
         { label: '物料', value: record.materialName },
         { label: '日期', value: record.occurredOn },
-        { label: `${label}数量`, value: `${record.quantity} 件` },
+        { label: `${label}数量`, value: `${formatQuantity(record.quantity)} 件` },
         { label: `${label}重量`, value: `${record.weightKg} 吨` },
         { label: '创建人', value: record.createdByName.trim() || actorLabel(record.createdBy) },
         {
           label: '删除后结存',
           value: afterBalance
-            ? `${afterBalance.quantity} 件 / ${afterBalance.weightKg} 吨`
+            ? `${formatQuantity(afterBalance.quantity)} 件 / ${afterBalance.weightKg} 吨`
             : balanceFailed
               ? '结存数据暂不可用'
               : '读取中…'
