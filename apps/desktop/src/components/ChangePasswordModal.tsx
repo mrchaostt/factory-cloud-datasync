@@ -7,7 +7,6 @@ import type { DesktopApi } from '../lib/api-context';
 import { WRITE_ERROR_TITLES, asApiError } from '../lib/errors';
 import { Banner } from './Banner';
 import { Modal } from './Modal';
-import { useToast } from './Toast';
 
 export interface ChangePasswordModalProps {
   open: boolean;
@@ -18,7 +17,6 @@ export interface ChangePasswordModalProps {
 }
 
 export function ChangePasswordModal({ open, api, onClose, onChanged }: ChangePasswordModalProps) {
-  const toast = useToast();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -60,7 +58,6 @@ export function ChangePasswordModal({ open, api, onClose, onChanged }: ChangePas
     try {
       await api.changePassword({ currentPassword, newPassword });
       setSubmitting(false);
-      toast.show('密码已修改，请重新登录', 'success');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

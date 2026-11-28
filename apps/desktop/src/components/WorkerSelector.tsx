@@ -103,12 +103,12 @@ export function WorkerSelector({
     }
     const list: Entry[] = matches.map((worker) => ({ type: 'worker', worker }));
     const alreadySelected = selected !== null && selected.name.trim().toLowerCase() === lowered;
-    // 允许重名：即使列表里已有同名工人，也始终提供新建入口
-    if (!alreadySelected && !searchFailed) {
+    // 允许重名：搜索返回后再提供新建入口，避免防抖搜索未完成时回车误建同名工人
+    if (!alreadySelected && !searchFailed && !searching) {
       list.push({ type: 'create', keyword });
     }
     return list;
-  }, [keyword, matches, selected, searchFailed, lowered]);
+  }, [keyword, matches, selected, searchFailed, searching, lowered]);
 
   // 同名工人时用创建日期 + 短编号帮助人工区分
   const duplicateNames = useMemo(() => {

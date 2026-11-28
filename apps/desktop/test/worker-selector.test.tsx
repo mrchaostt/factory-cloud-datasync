@@ -98,4 +98,15 @@ describe('WorkerSelector', () => {
     await user.keyboard('{ArrowDown}{Enter}');
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'w-1' }));
   });
+
+  it('搜索防抖尚未返回时，不展示新建项且按回车不误建工人', async () => {
+    const user = userEvent.setup();
+    const search = vi.fn(() => new Promise<Worker[]>(() => undefined));
+    const { onCreate } = setup(search);
+    const input = screen.getByLabelText('工人姓名');
+    await user.type(input, '张三');
+    expect(screen.queryByRole('option', { name: /新建工人/ })).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(onCreate).not.toHaveBeenCalled();
+  });
 });

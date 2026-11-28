@@ -417,4 +417,27 @@ describe('MovementForm', () => {
     expect(screen.getByText(/最后修改人/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存修改' })).toBeInTheDocument();
   });
+
+  it('只输入姓名未点选下拉且存在多名同名工人时，提示按编号选择并聚焦工人框', async () => {
+    const api = createFakeApi({
+      quickMaterials: vi.fn(async () => [MAT]),
+      listStock: vi.fn(async () => mkPage([mkStockRow()])),
+      listWorkers: vi.fn(async () => [mkWorker('w-1', '张三'), mkWorker('w-2', '张三')])
+    });
+    setup({ api });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('工人姓名'), '张三');
+    await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
+    await fillQuantity('1', '0.2');
+    await user.click(screen.getByRole('button', { name: '保存出库' }));
+
+    expect(
+      await screen.findByText('存在多名同名工人，请从下拉列表中按编号选择具体工人。')
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('工人姓名')).toHaveClass('is-invalid');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByLabelText('工人姓名'))
+    );
+    expect(api.createMovement).not.toHaveBeenCalled();
+  });
 });

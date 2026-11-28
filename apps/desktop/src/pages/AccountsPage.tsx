@@ -421,7 +421,7 @@ export function AccountsPage({
               }
             >
               <option value="editor">录入员（可录入/修改流水）</option>
-              <option value="viewer">查看员（老板，可看全部并可录手机端）</option>
+              <option value="viewer">查看员（老板，可看全部并可登手机端）</option>
             </select>
           </div>
           <div className="field">

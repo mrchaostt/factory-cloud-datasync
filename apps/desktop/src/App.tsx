@@ -174,7 +174,11 @@ function AppInner({ bridge, createApi }: AppProps) {
         setResumeRoute(null);
         toast.show('已恢复上次填报内容，请核对后重新保存', 'info');
       } else {
-        setRoute(resumeRoute ?? 'home');
+        const nextRoute =
+          resumeRoute === 'accounts' && result.user.role !== 'viewer'
+            ? 'home'
+            : (resumeRoute ?? 'home');
+        setRoute(nextRoute);
         setResumeRoute(null);
       }
     },

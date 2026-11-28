@@ -272,4 +272,72 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: '账号' }));
     expect(await screen.findByText('editor01')).toBeInTheDocument();
   });
+
+  it('工人产量统计单边日期展示：仅 from 显示「起」，仅 to 显示「截至」', async () => {
+    const w1 = mkWorker('w-1', '张三');
+    const getWorkerProduction = vi.fn(
+      async (_id: string, query?: { from?: string; to?: string }) =>
+        mkWorkerProduction({
+          worker: w1,
+          from: query?.from ?? null,
+          to: query?.to ?? null
+        })
+    );
+    const api = createFakeApi({
+      listWorkers: vi.fn(async () => [w1]),
+      getWorkerProduction
+    });
+    const bridge = mkBridge({
+      loadSession: vi.fn(async () => ({
+        session: { token: 'saved-token', user: EDITOR_USER },
+        encryptionAvailable: true
+      }))
+    });
+    render(<App bridge={bridge} createApi={() => api} />);
+
+    const user = userEvent.setup();
+    await screen.findByText('513.000');
+    await user.click(screen.getByRole('button', { name: '工人' }));
+    await user.click(await screen.findByText('张三'));
+    await screen.findByText('成品规格产量汇总');
+
+    // 仅填 from
+    await user.click(screen.getByRole('button', { name: '清空筛选' }));
+    await user.type(screen.getByLabelText('产量开始日期'), '2026-11-01');
+    const queryBtns1 = screen.getAllByRole('button', { name: '查询' });
+    await user.click(queryBtns1[queryBtns1.length - 1]!);
+    expect(await screen.findByText(/2026-11-01 起/)).toBeInTheDocument();
+
+    // 仅填 to
+    await user.click(screen.getByRole('button', { name: '清空筛选' }));
+    await user.type(screen.getByLabelText('产量结束日期'), '2026-11-28');
+    const queryBtns2 = screen.getAllByRole('button', { name: '查询' });
+    await user.click(queryBtns2[queryBtns2.length - 1]!);
+    expect(await screen.findByText(/截至 2026-11-28/)).toBeInTheDocument();
+  });
+
+  it('viewer 在账号页 401 后换 editor 登录，回退至首页而不暴露账号页', async () => {
+    const api = createFakeApi({
+      login: vi.fn(async () => mkLoginResult(EDITOR_USER)),
+      listUsers: vi.fn(async () => {
+        throw new ApiError('UNAUTHORIZED', '登录已过期，请重新登录。');
+      })
+    });
+    const bridge = mkBridge({
+      loadSession: vi.fn(async () => ({
+        session: { token: 'viewer-token', user: VIEWER_USER },
+        encryptionAvailable: true
+      }))
+    });
+    render(<App bridge={bridge} createApi={() => api} />);
+
+    const user = userEvent.setup();
+    await screen.findByText('513.000');
+    await user.click(screen.getByRole('button', { name: '账号' }));
+    await user.click(await screen.findByRole('button', { name: '重新登录' }));
+    await login(user);
+
+    expect(await screen.findByRole('heading', { name: '首页' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '账号' })).not.toBeInTheDocument();
+  });
 });

@@ -381,6 +381,7 @@ export function MovementForm({
     setError({ kind: 'banner', tone: 'warn', title: '请检查填写内容', message: problem.message });
     setInvalidTarget(problem.target);
     focusProblem(problem.target);
+    window.setTimeout(() => focusProblem(problem.target), 0);
   };
 
   /** 新建模式允许额外的空白行；编辑模式始终只校验当前这一条 */
@@ -494,21 +495,29 @@ export function MovementForm({
     }
   };
 
-  const resolveWorker = async (): Promise<Worker | null> => {
+  const resolveWorker = async (): Promise<
+    { ok: true; worker: Worker } | { ok: false; reason: 'empty' | 'ambiguous' }
+  > => {
     if (selectedWorker) {
-      return selectedWorker;
+      return { ok: true, worker: selectedWorker };
     }
     const keyword = workerText.trim();
     if (!keyword) {
-      return null;
+      return { ok: false, reason: 'empty' };
     }
     const list = await api.listWorkers({ keyword });
-    const found = list.find((item) => item.name.trim().toLowerCase() === keyword.toLowerCase()) ?? null;
-    if (found) {
-      setSelectedWorker(found);
-      setWorkerText(found.name);
+    const exactMatches = list.filter(
+      (item) => item.name.trim().toLowerCase() === keyword.toLowerCase()
+    );
+    if (exactMatches.length === 1 && exactMatches[0]) {
+      setSelectedWorker(exactMatches[0]);
+      setWorkerText(exactMatches[0].name);
+      return { ok: true, worker: exactMatches[0] };
     }
-    return found;
+    if (exactMatches.length > 1) {
+      return { ok: false, reason: 'ambiguous' };
+    }
+    return { ok: false, reason: 'empty' };
   };
 
   const resolveMaterial = async (line: LineState): Promise<Material | null> => {
@@ -657,15 +666,19 @@ export function MovementForm({
 
     setSubmitting(true);
     try {
-      const worker = await resolveWorker();
-      if (!worker) {
+      const workerResult = await resolveWorker();
+      if (!workerResult.ok) {
         setSubmitting(false);
         showProblem({
           target: { rowKey: null, field: 'worker' },
-          message: '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
+          message:
+            workerResult.reason === 'ambiguous'
+              ? '存在多名同名工人，请从下拉列表中按编号选择具体工人。'
+              : '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
         });
         return;
       }
+      const worker = workerResult.worker;
 
       const targetLines = effectiveLines();
       const resolved: Array<{ line: LineState; material: Material }> = [];

@@ -536,7 +536,13 @@ export function WorkersPage({
                 <div className="worker-detail__title">
                   成品规格产量汇总
                   <span className="card__hint">
-                    {detail.from ? `${detail.from} ~ ${detail.to ?? detail.from}` : '全部日期'}
+                    {detail.from && detail.to
+                      ? `${detail.from} ~ ${detail.to}`
+                      : detail.from
+                        ? `${detail.from} 起`
+                        : detail.to
+                          ? `截至 ${detail.to}`
+                          : '全部日期'}
                     {detail.direction === 'in'
                       ? ' · 仅入库'
                       : detail.direction === 'out'
