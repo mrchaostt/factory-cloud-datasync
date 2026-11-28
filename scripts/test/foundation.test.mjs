@@ -118,6 +118,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128121500_revoke_apply_movement_execute.sql',
       '20261128140000_material_quick_seed.sql',
       '20261128160000_phase2_workers_and_accounts.sql',
+      '20261128170000_worker_productions_and_destination.sql',
     ]);
 
     const tables = await client.query(
@@ -125,7 +126,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
     assert.deepEqual(
       tables.rows.map((row) => row.table_name),
-      ['material_quick_seed', 'materials', 'movements', 'users', 'workers'],
+      ['material_quick_seed', 'materials', 'movements', 'users', 'worker_productions', 'workers'],
     );
 
     const seedRows = await client.query(
@@ -175,6 +176,31 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(movements.get('worker_name')?.data_type, 'character varying');
     assert.equal(movements.get('worker_name')?.character_maximum_length, 50);
     assert.equal(movements.get('worker_name')?.is_nullable, 'YES');
+    assert.equal(movements.get('destination')?.data_type, 'character varying');
+    assert.equal(movements.get('destination')?.character_maximum_length, 100);
+    assert.equal(movements.get('destination')?.is_nullable, 'YES');
+
+    const workerProductions = await describeTable(client, 'worker_productions');
+    assert.equal(workerProductions.get('movement_id')?.data_type, 'uuid');
+    assert.equal(workerProductions.get('movement_id')?.is_nullable, 'NO');
+    assert.equal(workerProductions.get('worker_id')?.data_type, 'uuid');
+    assert.equal(workerProductions.get('worker_name')?.character_maximum_length, 50);
+    assert.equal(workerProductions.get('material_name')?.character_maximum_length, 100);
+    assert.equal(workerProductions.get('quantity')?.numeric_precision, 18);
+    assert.equal(workerProductions.get('quantity')?.numeric_scale, 3);
+    assert.equal(workerProductions.get('weight_kg')?.numeric_precision, 18);
+    assert.equal(workerProductions.get('weight_kg')?.numeric_scale, 3);
+    assert.equal(workerProductions.get('deleted_at')?.is_nullable, 'YES');
+
+    const wpRls = await client.query(
+      "select relrowsecurity from pg_class where oid = 'public.worker_productions'::regclass",
+    );
+    assert.equal(wpRls.rows[0]?.relrowsecurity, true);
+    const wpGrants = await client.query(
+      "select has_table_privilege('anon', 'public.worker_productions', 'SELECT') as anon_select, has_table_privilege('authenticated', 'public.worker_productions', 'INSERT') as authenticated_insert",
+    );
+    assert.equal(wpGrants.rows[0]?.anon_select, false);
+    assert.equal(wpGrants.rows[0]?.authenticated_insert, false);
 
     const workers = await describeTable(client, 'workers');
     assert.equal(workers.get('id')?.data_type, 'uuid');
@@ -648,7 +674,43 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(renamedUntouched.worker_name, workerName, '工人改名不回写历史快照');
     assert.equal(renamedUntouched.worker_id, workerId);
 
+    // 验证 worker_productions 双写、出库 destination 与软删联动
+    const wpCount = await client.query(
+      'select count(*)::int as count from worker_productions where deleted_at is null',
+    );
+    assert.equal(wpCount.rows[0].count, 3); // created + batch[1] + batch[2]（batch[0] 已清 workerId 被软删）
+
+    const outCreated = await apply({
+      op: 'create',
+      actorId: userId,
+      direction: 'out',
+      occurredOn: '2026-11-28',
+      materialId: first.id,
+      workerId,
+      destination: '  测试客户公司  ',
+      quantity: '2.000',
+      weightKg: '4.000',
+    });
+    assert.equal(outCreated.worker_id, null);
+    assert.equal(outCreated.worker_name, null);
+    assert.equal(outCreated.destination, '测试客户公司');
+
+    const wpAfterOut = await client.query(
+      'select count(*)::int as count from worker_productions where movement_id = $1',
+      [outCreated.id],
+    );
+    assert.equal(wpAfterOut.rows[0].count, 0);
+
+    // 软删入库同步软删 worker_productions
+    await apply({ op: 'delete', actorId: userId, id: batch[1].id });
+    const wpDeleted = await client.query(
+      'select deleted_at from worker_productions where movement_id = $1',
+      [batch[1].id],
+    );
+    assert.ok(wpDeleted.rows[0].deleted_at instanceof Date);
+
     // 清理测试流水，保持后续断言环境干净
+    await client.query('delete from worker_productions');
     await client.query('delete from movements');
     await client.query('delete from workers');
   });

@@ -64,6 +64,7 @@ const MOVEMENT_COLUMNS = `m.id,
        m.material_name,
        m.worker_id,
        m.worker_name,
+       m.destination,
        m.quantity::numeric(18,3)::text as quantity,
        m.weight_kg::numeric(18,3)::text as weight_kg,
        m.created_by,
@@ -146,12 +147,24 @@ export function createStore(db) {
       return rows[0] ?? null;
     },
 
+    async findMovement(movementId) {
+      const { rows } = await query(
+        `select ${MOVEMENT_COLUMNS}
+           from movements m
+           ${MOVEMENT_JOINS}
+          where m.id = ${uuidLiteral(movementId)}
+            and m.deleted_at is null`,
+      );
+      return rows[0] ?? null;
+    },
+
     async listMovements({ keyword, direction, from, to, workerId, page, pageSize }) {
       const conditions = ['m.deleted_at is null'];
       if (keyword !== '') {
         conditions.push(
           `(position(lower(${literal(keyword)}) in lower(m.material_name)) > 0
-           or position(lower(${literal(keyword)}) in lower(coalesce(m.worker_name, ''))) > 0)`,
+           or position(lower(${literal(keyword)}) in lower(coalesce(m.worker_name, ''))) > 0
+           or position(lower(${literal(keyword)}) in lower(coalesce(m.destination, ''))) > 0)`,
         );
       }
       if (direction !== undefined) {
@@ -369,40 +382,56 @@ export function createStore(db) {
       return (rows[0]?.count ?? 0) > 0;
     },
 
-    /** 工人产量：按未删除流水聚合（material 当前主数据名）并返回同条件的流水明细。 */
+    /** 工人产量：直接查询 worker_productions（仅记录入库产量），不受出库影响。 */
     async workerProduction({ workerId, from, to, direction }) {
-      const conditions = ['m.deleted_at is null', `m.worker_id = ${uuidLiteral(workerId)}`];
-      if (direction !== undefined) {
-        conditions.push(`m.direction = ${literal(direction)}`);
+      if (direction === 'out') {
+        return { items: [], movements: [] };
       }
+      const conditions = ['wp.deleted_at is null', `wp.worker_id = ${uuidLiteral(workerId)}`];
       if (from !== undefined) {
-        conditions.push(`m.occurred_on >= ${dateLiteral(from)}`);
+        conditions.push(`wp.occurred_on >= ${dateLiteral(from)}`);
       }
       if (to !== undefined) {
-        conditions.push(`m.occurred_on <= ${dateLiteral(to)}`);
+        conditions.push(`wp.occurred_on <= ${dateLiteral(to)}`);
       }
       const whereSql = conditions.join(' and ');
 
       const aggregateResult = await query(
-        `select m.material_id,
+        `select wp.material_id,
                 mat.name as material_name,
                 count(*)::int as record_count,
-                sum(case when m.direction = 'in' then m.quantity else 0 end)::numeric(18,3)::text as in_qty,
-                sum(case when m.direction = 'in' then m.weight_kg else 0 end)::numeric(18,3)::text as in_weight,
-                sum(case when m.direction = 'out' then m.quantity else 0 end)::numeric(18,3)::text as out_qty,
-                sum(case when m.direction = 'out' then m.weight_kg else 0 end)::numeric(18,3)::text as out_weight
-           from movements m
-           join materials mat on mat.id = m.material_id
+                sum(wp.quantity)::numeric(18,3)::text as in_qty,
+                sum(wp.weight_kg)::numeric(18,3)::text as in_weight,
+                '0.000'::text as out_qty,
+                '0.000'::text as out_weight
+           from worker_productions wp
+           join materials mat on mat.id = wp.material_id
           where ${whereSql}
-          group by m.material_id, mat.name
-          order by mat.name asc, m.material_id asc`,
+          group by wp.material_id, mat.name
+          order by mat.name asc, wp.material_id asc`,
       );
       const movementResult = await query(
-        `select ${MOVEMENT_COLUMNS}
-           from movements m
-           ${MOVEMENT_JOINS}
+        `select wp.movement_id as id,
+                'in'::text as direction,
+                to_char(wp.occurred_on, 'YYYY-MM-DD') as occurred_on,
+                wp.material_id,
+                wp.material_name,
+                wp.worker_id,
+                wp.worker_name,
+                null::varchar(100) as destination,
+                wp.quantity::numeric(18,3)::text as quantity,
+                wp.weight_kg::numeric(18,3)::text as weight_kg,
+                wp.created_by,
+                coalesce(created_user.display_name, '') as created_by_name,
+                wp.updated_by,
+                coalesce(updated_user.display_name, '') as updated_by_name,
+                to_char(wp.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+                to_char(wp.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as updated_at
+           from worker_productions wp
+           left join users created_user on created_user.id = wp.created_by
+           left join users updated_user on updated_user.id = wp.updated_by
           where ${whereSql}
-          order by m.occurred_on desc, m.created_at desc, m.id desc`,
+          order by wp.occurred_on desc, wp.created_at desc, wp.movement_id desc`,
       );
       return { items: aggregateResult.rows, movements: movementResult.rows };
     },

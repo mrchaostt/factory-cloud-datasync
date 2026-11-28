@@ -31,6 +31,7 @@ const OCCURRED_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATERIAL_NAME_MAX_LENGTH = 100;
 const WORKER_NAME_MAX_LENGTH = 50;
+const DESTINATION_MAX_LENGTH = 100;
 const USERNAME_MAX_LENGTH = 50;
 const DISPLAY_NAME_MAX_LENGTH = 50;
 const PASSWORD_MIN_LENGTH = 8;
@@ -94,11 +95,31 @@ function isRole(value) {
 }
 
 /**
- * 工人是否必填的单一来源。
- * 当前二期「入库 + 出库」都要求选择工人；后续若客户口径只要求出库，改这一行即可。
+ * 工人是否必填的单一来源：入库关联工人并双写 worker_productions，出库不关联工人。
  */
 function isWorkerRequiredForDirection(direction) {
-  return direction === 'in' || direction === 'out';
+  return direction === 'in';
+}
+
+/**
+ * 出库去向是否必填的单一来源：当前出库必填，后续若需放宽改这一行即可。
+ */
+function isDestinationRequiredForDirection(direction) {
+  return direction === 'out';
+}
+
+function validateDestination(value) {
+  if (typeof value !== 'string') {
+    return '出库去向必须是字符串。';
+  }
+  const destination = value.trim();
+  if (destination.length === 0) {
+    return '出库去向不能为空。';
+  }
+  if (destination.length > DESTINATION_MAX_LENGTH) {
+    return `出库去向不能超过 ${DESTINATION_MAX_LENGTH} 个字符。`;
+  }
+  return null;
 }
 
 function validateMaterialName(value) {
@@ -182,7 +203,7 @@ function validateDecimalField(fields, field, label) {
   return null;
 }
 
-function validateMovementInput(input, { requireWorker = false } = {}) {
+function validateMovementInput(input, { requireWorker = false, requireDestination = false } = {}) {
   const issues = [];
   if (!isDirection(input.direction)) {
     issues.push({ field: 'direction', message: '方向必须是 in 或 out。' });
@@ -210,20 +231,38 @@ function validateMovementInput(input, { requireWorker = false } = {}) {
   } else if (!isUuid(workerId)) {
     issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
   }
+  const destination = input.destination;
+  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  if (destinationAbsent) {
+    if (requireDestination) {
+      issues.push({ field: 'destination', message: '请填写出库去向。' });
+    }
+  } else {
+    const destinationMessage = validateDestination(destination);
+    if (destinationMessage) {
+      issues.push({ field: 'destination', message: destinationMessage });
+    }
+  }
   return issues;
 }
 
 function validateMovementPatch(input) {
-  const present = ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg', 'workerId'].filter(
-    (field) => input[field] !== undefined,
-  );
+  const present = [
+    'direction',
+    'occurredOn',
+    'materialId',
+    'quantity',
+    'weightKg',
+    'workerId',
+    'destination',
+  ].filter((field) => input[field] !== undefined);
   if (present.length === 0) {
     return [{ field: 'body', message: '至少需要提交一个业务字段。' }];
   }
   return validateMovementInput(input).filter((issue) => present.includes(issue.field));
 }
 
-function validateMovementBatchInput(input) {
+function validateMovementBatchInput(input, { requireWorker = false, requireDestination = false } = {}) {
   const issues = [];
   if (!isDirection(input.direction)) {
     issues.push({ field: 'direction', message: '方向必须是 in 或 out。' });
@@ -231,8 +270,26 @@ function validateMovementBatchInput(input) {
   if (!isOccurredOn(input.occurredOn)) {
     issues.push({ field: 'occurredOn', message: '日期必须是 YYYY-MM-DD 的有效日期。' });
   }
-  if (!isUuid(input.workerId)) {
-    issues.push({ field: 'workerId', message: '请选择工人。' });
+  const workerId = input.workerId;
+  const workerAbsent = workerId === undefined || workerId === null || workerId === '';
+  if (workerAbsent) {
+    if (requireWorker) {
+      issues.push({ field: 'workerId', message: '请选择工人。' });
+    }
+  } else if (!isUuid(workerId)) {
+    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+  }
+  const destination = input.destination;
+  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  if (destinationAbsent) {
+    if (requireDestination) {
+      issues.push({ field: 'destination', message: '请填写出库去向。' });
+    }
+  } else {
+    const destinationMessage = validateDestination(destination);
+    if (destinationMessage) {
+      issues.push({ field: 'destination', message: destinationMessage });
+    }
   }
 
   const items = input.items;
@@ -695,6 +752,7 @@ function mapMovementRow(row) {
     materialName: row.material_name,
     workerId: row.worker_id ?? null,
     workerName: row.worker_name ?? null,
+    destination: row.destination ?? null,
     quantity: row.quantity,
     weightKg: row.weight_kg,
     createdBy: row.created_by,
@@ -803,18 +861,21 @@ async function handleCreateMovement(req, res, store) {
   const body = await readJsonBody(req);
   const issues = validateMovementInput(body, {
     requireWorker: isWorkerRequiredForDirection(body.direction),
+    requireDestination: isDestinationRequiredForDirection(body.direction),
   });
   if (issues.length > 0) {
     throwValidationIssues(issues);
   }
 
+  const isIn = body.direction === 'in';
   const movement = await store.applyMovement({
     op: 'create',
     actorId: user.id,
     direction: body.direction,
     occurredOn: body.occurredOn,
     materialId: body.materialId,
-    workerId: body.workerId,
+    workerId: isIn ? body.workerId : null,
+    destination: isIn ? null : typeof body.destination === 'string' ? body.destination.trim() : null,
     quantity: body.quantity,
     weightKg: body.weightKg,
   });
@@ -825,11 +886,15 @@ async function handleCreateMovementBatch(req, res, store) {
   const user = await authenticate(req, store);
   requireEditor(user);
   const body = await readJsonBody(req);
-  const issues = validateMovementBatchInput(body);
+  const issues = validateMovementBatchInput(body, {
+    requireWorker: isWorkerRequiredForDirection(body.direction),
+    requireDestination: isDestinationRequiredForDirection(body.direction),
+  });
   if (issues.length > 0) {
     throwValidationIssues(issues);
   }
 
+  const isIn = body.direction === 'in';
   const items = body.items.map((item) => ({
     materialId: item.materialId,
     quantity: item.quantity,
@@ -840,7 +905,8 @@ async function handleCreateMovementBatch(req, res, store) {
     actorId: user.id,
     direction: body.direction,
     occurredOn: body.occurredOn,
-    workerId: body.workerId,
+    workerId: isIn ? body.workerId : null,
+    destination: isIn ? null : typeof body.destination === 'string' ? body.destination.trim() : null,
     items,
   });
   sendData(res, 201, (Array.isArray(movements) ? movements : []).map(mapMovementRow));
@@ -858,11 +924,35 @@ async function handleUpdateMovement(req, res, id, store) {
     throw validationError(issues[0].message, { issues });
   }
 
+  const existing = await store.findMovement(id);
+  if (!existing) {
+    throw notFound();
+  }
+  const nextDirection = body.direction ?? existing.direction;
+  if (nextDirection === 'out' && isDestinationRequiredForDirection(nextDirection)) {
+    const nextDestination =
+      body.destination !== undefined
+        ? typeof body.destination === 'string'
+          ? body.destination.trim()
+          : ''
+        : (existing.destination ?? '');
+    if (!nextDestination) {
+      throwValidationIssues([{ field: 'destination', message: '请填写出库去向。' }]);
+    }
+  }
+  if (nextDirection === 'in' && isWorkerRequiredForDirection(nextDirection)) {
+    const nextWorkerId = body.workerId !== undefined ? body.workerId : existing.worker_id;
+    if ((body.workerId !== undefined && !nextWorkerId) || (existing.direction !== 'in' && !nextWorkerId)) {
+      throwValidationIssues([{ field: 'workerId', message: '入库必须选择工人。' }]);
+    }
+  }
+
   // 只把提交了的字段带进服务端函数：未提交的字段保持原值（名称快照也不回写）
   const payload = { op: 'update', actorId: user.id, id };
-  for (const field of ['direction', 'occurredOn', 'materialId', 'workerId', 'quantity', 'weightKg']) {
+  for (const field of ['direction', 'occurredOn', 'materialId', 'workerId', 'destination', 'quantity', 'weightKg']) {
     if (body[field] !== undefined) {
-      payload[field] = body[field];
+      payload[field] =
+        field === 'destination' && typeof body[field] === 'string' ? body[field].trim() : body[field];
     }
   }
   const movement = await store.applyMovement(payload);

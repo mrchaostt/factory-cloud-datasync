@@ -11,6 +11,8 @@ export const MATERIAL_NAME_MAX_LENGTH = 100;
 
 export const WORKER_NAME_MAX_LENGTH = 50;
 
+export const DESTINATION_MAX_LENGTH = 100;
+
 export const USERNAME_MAX_LENGTH = 50;
 
 export const DISPLAY_NAME_MAX_LENGTH = 50;
@@ -84,6 +86,26 @@ export function normalizeMaterialName(value: string): string {
 /** 工人姓名：去首尾空格；写库前必须调用 */
 export function normalizeWorkerName(value: string): string {
   return value.trim();
+}
+
+/** 出库去向：去首尾空格；写库前必须调用 */
+export function normalizeDestination(value: string): string {
+  return value.trim();
+}
+
+/** 返回错误文案；合法返回 null */
+export function validateDestination(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return '出库去向必须是字符串。';
+  }
+  const destination = normalizeDestination(value);
+  if (destination.length === 0) {
+    return '出库去向不能为空。';
+  }
+  if (destination.length > DESTINATION_MAX_LENGTH) {
+    return `出库去向不能超过 ${DESTINATION_MAX_LENGTH} 个字符。`;
+  }
+  return null;
 }
 
 /** 返回错误文案；合法返回 null。工人允许重名，只校验为空与长度 */
@@ -160,7 +182,7 @@ function validateDecimalField(
 /** 整条新增的字段校验（服务端必须重新校验，客户端仅用于提前提示） */
 export function validateMovementInput(
   input: Record<string, unknown>,
-  options: { requireWorker?: boolean } = {},
+  options: { requireWorker?: boolean; requireDestination?: boolean } = {},
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
@@ -190,15 +212,33 @@ export function validateMovementInput(
   } else if (!isUuid(workerId)) {
     issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
   }
+  const destination = input.destination;
+  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  if (destinationAbsent) {
+    if (options.requireDestination) {
+      issues.push({ field: 'destination', message: '请填写出库去向。' });
+    }
+  } else {
+    const destinationMessage = validateDestination(destination);
+    if (destinationMessage) {
+      issues.push({ field: 'destination', message: destinationMessage });
+    }
+  }
   return issues;
 }
 
 /** 部分更新校验：至少一个业务字段，且出现的字段必须合法 */
 export function validateMovementPatch(input: Record<string, unknown>): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  const present = ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg', 'workerId'].filter(
-    (field) => input[field] !== undefined,
-  );
+  const present = [
+    'direction',
+    'occurredOn',
+    'materialId',
+    'quantity',
+    'weightKg',
+    'workerId',
+    'destination',
+  ].filter((field) => input[field] !== undefined);
   if (present.length === 0) {
     return [{ field: 'body', message: '至少需要提交一个业务字段。' }];
   }
@@ -210,8 +250,11 @@ export function validateMovementPatch(input: Record<string, unknown>): Validatio
   return issues;
 }
 
-/** 按工人一次录入多条规格产量：workerId 必填，items 非空且逐条校验 */
-export function validateMovementBatchInput(input: Record<string, unknown>): ValidationIssue[] {
+/** 批量录入多条规格：入库要求 workerId，出库要求 destination，items 非空且逐条校验 */
+export function validateMovementBatchInput(
+  input: Record<string, unknown>,
+  options: { requireWorker?: boolean; requireDestination?: boolean } = {},
+): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   if (!isDirection(input.direction)) {
@@ -220,8 +263,31 @@ export function validateMovementBatchInput(input: Record<string, unknown>): Vali
   if (!isOccurredOn(input.occurredOn)) {
     issues.push({ field: 'occurredOn', message: '日期必须是 YYYY-MM-DD 的有效日期。' });
   }
-  if (!isUuid(input.workerId)) {
-    issues.push({ field: 'workerId', message: '请选择工人。' });
+
+  const requireWorker = options.requireWorker ?? input.direction !== 'out';
+  const requireDestination = options.requireDestination ?? input.direction === 'out';
+
+  const workerId = input.workerId;
+  const workerAbsent = workerId === undefined || workerId === null || workerId === '';
+  if (workerAbsent) {
+    if (requireWorker) {
+      issues.push({ field: 'workerId', message: '请选择工人。' });
+    }
+  } else if (!isUuid(workerId)) {
+    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+  }
+
+  const destination = input.destination;
+  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  if (destinationAbsent) {
+    if (requireDestination) {
+      issues.push({ field: 'destination', message: '请填写出库去向。' });
+    }
+  } else {
+    const destinationMessage = validateDestination(destination);
+    if (destinationMessage) {
+      issues.push({ field: 'destination', message: destinationMessage });
+    }
   }
 
   const items = input.items;
