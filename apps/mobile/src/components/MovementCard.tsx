@@ -1,7 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Movement } from '@factory-cloud-datasnyc/shared';
-import { formatIsoTime, formatShortDate } from '../lib/format';
+import { formatIsoTime, formatQuantity, formatShortDate } from '../lib/format';
 import { cardShadow, colors, numberText, radius } from '../theme';
 
 export interface MovementCardProps {
@@ -16,7 +16,7 @@ export function MovementCard({ item }: MovementCardProps) {
     <View style={styles.card} testID="movement-card">
       <View style={styles.top}>
         <View style={[styles.tag, { backgroundColor: isIn ? colors.inTint : colors.outTint }]}>
-          <Feather name={isIn ? 'arrow-up' : 'arrow-down'} size={11} color={tone} />
+          <Feather name={isIn ? 'arrow-down' : 'arrow-up'} size={11} color={tone} />
           <Text style={[styles.tagText, { color: tone }]}>{label}</Text>
         </View>
         <Text style={styles.name} numberOfLines={1}>
@@ -39,7 +39,7 @@ export function MovementCard({ item }: MovementCardProps) {
       <View style={styles.numbers}>
         <View style={styles.numberItem}>
           <Text style={styles.numberLabel}>{label}数量</Text>
-          <Text style={[styles.numberValue, { color: tone }]}>{item.quantity} 件</Text>
+          <Text style={[styles.numberValue, { color: tone }]}>{formatQuantity(item.quantity)} 件</Text>
         </View>
         <View style={styles.numberItem}>
           <Text style={styles.numberLabel}>{label}重量</Text>

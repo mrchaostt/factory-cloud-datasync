@@ -10,8 +10,8 @@ import { TabBar } from '../src/components/TabBar';
 jest.mock('@expo/vector-icons/Feather', () => {
   const React = require('react');
   const { View } = require('react-native');
-  return function FeatherMock() {
-    return React.createElement(View);
+  return function FeatherMock({ name }: { name: string }) {
+    return React.createElement(View, { testID: `feather-${name}` });
   };
 });
 
@@ -49,11 +49,12 @@ const STOCK: StockRow = {
   balanceWeight: '96.500',
 };
 
-test('入库流水卡片展示工人与十进制数量重量，且无编辑/删除入口', async () => {
+test('入库流水卡片展示工人、去尾零数量、3位小数重量与朝下箭头，且无编辑/删除入口', async () => {
   const view = await render(<MovementCard item={MOVEMENT} />);
   expect(view.getByText('钢丝2.0')).toBeTruthy();
   expect(view.getByText('入库')).toBeTruthy();
-  expect(view.getByText('12.500 件')).toBeTruthy();
+  expect(view.getByTestId('feather-arrow-down')).toBeTruthy();
+  expect(view.getByText('12.5 件')).toBeTruthy();
   expect(view.getByText('1440.000 吨')).toBeTruthy();
   expect(view.getByText('创建人 李海燕')).toBeTruthy();
   expect(view.getByText('工人：王师傅')).toBeTruthy();
@@ -62,11 +63,12 @@ test('入库流水卡片展示工人与十进制数量重量，且无编辑/删�
   expect(view.queryByText('删除')).toBeNull();
 });
 
-test('入库流水缺少工人时回退为 —，出库流水展示去向且缺失时回退为 —', async () => {
+test('入库流水缺少工人时回退为 —，出库流水展示朝上箭头与去向且缺失时回退为 —', async () => {
   const inMissing: Movement = { ...MOVEMENT, direction: 'in', workerId: null, workerName: null };
   const inView = await render(<MovementCard item={inMissing} />);
   expect(inView.getByText('工人：—')).toBeTruthy();
   expect(inView.getByTestId('movement-worker-name').props.children).toBe('工人：—');
+  expect(inView.getByTestId('feather-arrow-down')).toBeTruthy();
 
   const outWithDest: Movement = {
     ...MOVEMENT,
@@ -76,6 +78,7 @@ test('入库流水缺少工人时回退为 —，出库流水展示去向且缺�
     destination: '宏达五金',
   };
   const outView = await render(<MovementCard item={outWithDest} />);
+  expect(outView.getByTestId('feather-arrow-up')).toBeTruthy();
   expect(outView.getByText('去向：宏达五金')).toBeTruthy();
   expect(outView.getByTestId('movement-destination').props.children).toBe('去向：宏达五金');
   expect(outView.queryByText('未关联工人')).toBeNull();
@@ -104,24 +107,33 @@ test('结存卡片按物料名称展示累计入库/出库/当前结存的数量
   const view = await render(<StockCard item={STOCK} />);
   expect(view.getByText('钢丝2.0')).toBeTruthy();
   expect(view.getByText('累计入库')).toBeTruthy();
-  expect(view.getByText('10.000 件')).toBeTruthy();
+  expect(view.getByText('10 件')).toBeTruthy();
   expect(view.getByText('120.500 吨')).toBeTruthy();
   expect(view.getByText('累计出库')).toBeTruthy();
-  expect(view.getByText('2.000 件')).toBeTruthy();
+  expect(view.getByText('2 件')).toBeTruthy();
   expect(view.getByText('24.000 吨')).toBeTruthy();
   expect(view.getByText('当前结存')).toBeTruthy();
-  expect(view.getByText('8.000 件')).toBeTruthy();
+  expect(view.getByText('8 件')).toBeTruthy();
   expect(view.getByText('96.500 吨')).toBeTruthy();
 });
 
-test('统计卡展示记录数、数量与重量，不经过浮点换算', async () => {
+test('统计卡展示记录数、整数数量、3位小数重量与入库朝下/出库朝上箭头', async () => {
   const view = await render(
     <StatCard direction="in" recordCount={3} quantity="513.000" weightKg="1572.500" />,
   );
   expect(view.getByText('今日入库')).toBeTruthy();
+  expect(view.getByTestId('feather-arrow-down')).toBeTruthy();
   expect(view.getByText('3 条记录')).toBeTruthy();
-  expect(view.getByText(/513\.000/)).toBeTruthy();
+  expect(view.getByText('513 件')).toBeTruthy();
+  expect(view.queryByText(/513\.000/)).toBeNull();
   expect(view.getByText(/1572\.500/)).toBeTruthy();
+
+  await view.rerender(
+    <StatCard direction="out" recordCount={1} quantity="0.000" weightKg="0.000" />,
+  );
+  expect(view.getByText('今日出库')).toBeTruthy();
+  expect(view.getByTestId('feather-arrow-up')).toBeTruthy();
+  expect(view.getByText('0 件')).toBeTruthy();
 });
 
 test('刷新条依次优先展示刷新中、失败与最后刷新时间', async () => {

@@ -110,11 +110,12 @@ beforeEach(() => {
 
 test('首页渲染今日入库/出库统计并显示最后刷新时间', async () => {
   const view = await render(<HomeScreen onSessionExpired={jest.fn()} sessionInMemory={false} />);
-  expect(await view.findByText(/513\.000/)).toBeTruthy();
+  expect(await view.findByText('513 件')).toBeTruthy();
+  expect(view.queryByText(/513\.000/)).toBeNull();
   expect(view.getByText('2026年11月27日 星期五')).toBeTruthy();
   expect(view.getByText('今日入库')).toBeTruthy();
   expect(view.getByText('今日出库')).toBeTruthy();
-  expect(view.getByText(/126\.000/)).toBeTruthy();
+  expect(view.getByText('126 件')).toBeTruthy();
   expect(view.getByText(/最后刷新 \d{2}:\d{2}:\d{2}/)).toBeTruthy();
 });
 
@@ -174,9 +175,9 @@ test('结存页按物料名称展示数量与重量', async () => {
   expect(view.getByText('结存')).toBeTruthy();
   expect(view.getByText('按物料名称汇总')).toBeTruthy();
   expect(view.getByText('钢丝2.0')).toBeTruthy();
-  expect(view.getByText('10.000 件')).toBeTruthy();
+  expect(view.getByText('10 件')).toBeTruthy();
   expect(view.getByText('120.500 吨')).toBeTruthy();
-  expect(view.getByText('8.000 件')).toBeTruthy();
+  expect(view.getByText('8 件')).toBeTruthy();
   expect(view.getByText('96.500 吨')).toBeTruthy();
 });
 

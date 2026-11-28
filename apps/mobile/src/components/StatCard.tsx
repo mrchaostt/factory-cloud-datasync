@@ -1,6 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Direction } from '@factory-cloud-datasnyc/shared';
+import { formatQuantity } from '../lib/format';
 import { cardShadow, colors, numberText, radius } from '../theme';
 
 export interface StatCardProps {
@@ -18,7 +19,7 @@ export function StatCard({ direction, recordCount, quantity, weightKg }: StatCar
     <View style={styles.card}>
       <View style={[styles.accent, { backgroundColor: tone }]} />
       <View style={styles.head}>
-        <Feather name={isIn ? 'arrow-up' : 'arrow-down'} size={14} color={tone} />
+        <Feather name={isIn ? 'arrow-down' : 'arrow-up'} size={14} color={tone} />
         <Text style={[styles.headText, { color: tone }]}>今日{label}</Text>
         <Text style={styles.count}>{recordCount} 条记录</Text>
       </View>
@@ -26,7 +27,7 @@ export function StatCard({ direction, recordCount, quantity, weightKg }: StatCar
         <View style={styles.item}>
           <Text style={styles.label}>总数量</Text>
           <Text style={styles.value}>
-            {quantity}
+            {formatQuantity(quantity)}
             <Text style={styles.unit}> 件</Text>
           </Text>
         </View>
