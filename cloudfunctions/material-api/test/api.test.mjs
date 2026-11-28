@@ -151,8 +151,15 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
   }
 
   async function createMovement(token, body) {
-    // 二期要求工人必填：历史用例默认带主录入工人，需要验证缺省时用 request 直接发原始 body
-    const payload = 'workerId' in body ? body : { ...body, workerId: defaultWorkerId };
+    // 入库默认带主录入工人，出库默认带出库去向；需要验证缺省时用 request 直接发原始 body
+    const payload = { ...body };
+    if (payload.direction === 'out') {
+      if (!('destination' in payload)) {
+        payload.destination = '默认客户公司';
+      }
+    } else if (!('workerId' in payload)) {
+      payload.workerId = defaultWorkerId;
+    }
     return request('POST', '/movements', { token, body: payload });
   }
 
@@ -1245,16 +1252,42 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(batchIn.body.data[0].materialId, matA.id);
     assert.equal(batchIn.body.data[1].materialId, matB.id);
 
-    // 同一工人再录入一条 matA 出库（不同日期）
-    const outOne = await createMovement(editorToken, {
-      direction: 'out',
-      occurredOn: day.m2,
-      materialId: matA.id,
-      workerId: prodWorker.id,
-      quantity: '3',
-      weightKg: '6.5',
+    // 出库缺少 destination 被拒绝（400）
+    const missingDest = await request('POST', '/movements', {
+      token: editorToken,
+      body: {
+        direction: 'out',
+        occurredOn: day.m2,
+        materialId: matA.id,
+        quantity: '1',
+        weightKg: '1',
+      },
+    });
+    assert.equal(missingDest.status, 400);
+    assert.equal(missingDest.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(missingDest.body.error.details.field, 'destination');
+
+    // 出库不关联工人、必填出库去向、不写 worker_productions、正确扣减全厂总结存
+    const outOne = await request('POST', '/movements', {
+      token: editorToken,
+      body: {
+        direction: 'out',
+        occurredOn: day.m2,
+        materialId: matA.id,
+        destination: '  华星制造公司  ',
+        quantity: '3',
+        weightKg: '6.5',
+      },
     });
     assert.equal(outOne.status, 201, outOne.text);
+    assert.equal(outOne.body.data.workerId, null);
+    assert.equal(outOne.body.data.workerName, null);
+    assert.equal(outOne.body.data.destination, '华星制造公司');
+    const outWpCheck = await client.query(
+      'select count(*)::int as count from worker_productions where movement_id = $1',
+      [outOne.body.data.id],
+    );
+    assert.equal(outWpCheck.rows[0].count, 0);
 
     // 另一位工人录入 matA 入库，确认按 workerId 不会串数据
     const otherIn = await createMovement(editorToken, {
@@ -1273,7 +1306,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       body: {
         direction: 'out',
         occurredOn: day.m1,
-        workerId: prodWorker.id,
+        destination: '华星制造公司',
         items: [
           { materialId: matA.id, quantity: '1', weightKg: '1' },
           { materialId: matB.id, quantity: '99', weightKg: '1' },
@@ -1297,10 +1330,10 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(viewerBatch.status, 403);
 
-    // GET /movements 按 workerId 与工人名 keyword 查询
+    // GET /movements 按 workerId、工人名与出库去向 keyword 查询
     const byWorkerId = await request('GET', `/movements?workerId=${prodWorker.id}`, { token: editorToken });
     assert.equal(byWorkerId.status, 200);
-    assert.equal(byWorkerId.body.data.total, 3);
+    assert.equal(byWorkerId.body.data.total, 2);
     assert.ok(byWorkerId.body.data.items.every((row) => row.workerId === prodWorker.id));
     assert.ok(byWorkerId.body.data.items.every((row) => row.workerName === '赵产量'));
 
@@ -1310,7 +1343,16 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       { token: viewerToken },
     );
     assert.equal(byWorkerKeyword.status, 200);
-    assert.equal(byWorkerKeyword.body.data.total, 3);
+    assert.equal(byWorkerKeyword.body.data.total, 2);
+
+    const byDestKeyword = await request(
+      'GET',
+      `/movements?keyword=${encodeURIComponent('华星制造')}`,
+      { token: viewerToken },
+    );
+    assert.equal(byDestKeyword.status, 200);
+    assert.equal(byDestKeyword.body.data.total, 1);
+    assert.equal(byDestKeyword.body.data.items[0].destination, '华星制造公司');
 
     const badWorkerIdQuery = await request('GET', '/movements?workerId=not-a-uuid', { token: editorToken });
     assert.equal(badWorkerIdQuery.status, 400);
@@ -1375,7 +1417,29 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(clearedWorker.body.data.workerId, null);
     assert.equal(clearedWorker.body.data.workerName, null);
 
-    // GET /workers/:id/production：全量 + 日期/方向过滤
+    // 入库改出库：缺 destination 报 400；带 destination 成功并软删 worker_productions
+    const inToOutNoDest = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { direction: 'out' },
+    });
+    assert.equal(inToOutNoDest.status, 400);
+    assert.equal(inToOutNoDest.body.error.details.field, 'destination');
+
+    const inToOutOk = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { direction: 'out', destination: '改出库客户' },
+    });
+    assert.equal(inToOutOk.status, 200, inToOutOk.text);
+    assert.equal(inToOutOk.body.data.direction, 'out');
+    assert.equal(inToOutOk.body.data.workerId, null);
+    assert.equal(inToOutOk.body.data.destination, '改出库客户');
+    const wpAfterSwitchToOut = await client.query(
+      'select deleted_at from worker_productions where movement_id = $1',
+      [patchTarget.body.data.id],
+    );
+    assert.ok(wpAfterSwitchToOut.rows[0].deleted_at instanceof Date);
+
+    // GET /workers/:id/production：从 worker_productions 读取纯入库产量，不受出库影响
     const prodAll = await request('GET', `/workers/${prodWorker.id}/production`, { token: viewerToken });
     assert.equal(prodAll.status, 200, prodAll.text);
     assert.equal(prodAll.body.data.worker.id, prodWorker.id);
@@ -1384,17 +1448,17 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(prodAll.body.data.from, null);
     assert.equal(prodAll.body.data.to, null);
     assert.equal(prodAll.body.data.direction, null);
-    assert.equal(prodAll.body.data.movements.length, 3);
+    assert.equal(prodAll.body.data.movements.length, 2);
     assert.equal(prodAll.body.data.items.length, 2);
     const itemA = prodAll.body.data.items.find((row) => row.materialId === matA.id);
     assert.deepEqual(itemA, {
       materialId: matA.id,
       materialName: '产量规格A',
-      recordCount: 2,
+      recordCount: 1,
       inQty: '10.000',
       inWeight: '20.500',
-      outQty: '3.000',
-      outWeight: '6.500',
+      outQty: '0.000',
+      outWeight: '0.000',
     });
 
     const prodFiltered = await request(
@@ -1406,9 +1470,8 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(prodFiltered.body.data.from, day.m3);
     assert.equal(prodFiltered.body.data.to, day.m1);
     assert.equal(prodFiltered.body.data.direction, 'out');
-    assert.equal(prodFiltered.body.data.items.length, 1);
-    assert.equal(prodFiltered.body.data.items[0].outQty, '3.000');
-    assert.equal(prodFiltered.body.data.movements.length, 1);
+    assert.equal(prodFiltered.body.data.items.length, 0);
+    assert.equal(prodFiltered.body.data.movements.length, 0);
 
     const prodMissing = await request(
       'GET',

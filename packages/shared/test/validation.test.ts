@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   DECIMAL_PATTERN,
+  DESTINATION_MAX_LENGTH,
   DISPLAY_NAME_MAX_LENGTH,
   MATERIAL_NAME_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -14,9 +15,11 @@ import {
   isPositiveDecimal,
   isRole,
   isUuid,
+  normalizeDestination,
   normalizeMaterialName,
   normalizePageParams,
   normalizeWorkerName,
+  validateDestination,
   validateMaterialName,
   validateMovementBatchInput,
   validateMovementInput,
@@ -235,8 +238,62 @@ test('validatePassword 与脚本口径一致：至少 8 位、不 trim', () => {
 
 test('第二期契约常量与数据库/脚本口径一致', () => {
   assert.equal(WORKER_NAME_MAX_LENGTH, 50);
+  assert.equal(DESTINATION_MAX_LENGTH, 100);
   assert.equal(USERNAME_MAX_LENGTH, 50);
   assert.equal(DISPLAY_NAME_MAX_LENGTH, 50);
   assert.equal(PASSWORD_MIN_LENGTH, 8);
   assert.equal(MATERIAL_NAME_MAX_LENGTH, 100);
+});
+
+test('出库去向去首尾空格并限制非空、≤100', () => {
+  assert.equal(normalizeDestination('  XX公司  '), 'XX公司');
+  assert.equal(validateDestination('  XX公司 '), null);
+  assert.equal(validateDestination('   '), '出库去向不能为空。');
+  assert.equal(validateDestination('x'.repeat(101)), '出库去向不能超过 100 个字符。');
+  assert.equal(validateDestination(123), '出库去向必须是字符串。');
+});
+
+test('validateMovementInput / Patch / Batch 支持 destination 校验', () => {
+  const materialId = '8f1b6c2e-2d6a-4f0e-9d6c-2f7a1b3c4d5e';
+  const baseOut = {
+    direction: 'out' as const,
+    occurredOn: '2026-11-28',
+    materialId,
+    quantity: '5.000',
+    weightKg: '10.000',
+  };
+
+  assert.deepEqual(
+    validateMovementInput(baseOut, { requireDestination: true }).map((issue) => issue.field),
+    ['destination'],
+  );
+  assert.deepEqual(
+    validateMovementInput({ ...baseOut, destination: '   ' }, { requireDestination: true }).map(
+      (issue) => issue.field,
+    ),
+    ['destination'],
+  );
+  assert.deepEqual(
+    validateMovementInput({ ...baseOut, destination: '  XX公司  ' }, { requireDestination: true }),
+    [],
+  );
+
+  assert.deepEqual(validateMovementPatch({ destination: '张总' }), []);
+  assert.deepEqual(validateMovementPatch({ destination: null }), []);
+  assert.deepEqual(
+    validateMovementPatch({ destination: 'x'.repeat(101) }).map((issue) => issue.field),
+    ['destination'],
+  );
+
+  const batchOutValid = {
+    direction: 'out',
+    occurredOn: '2026-11-28',
+    destination: 'XX公司',
+    items: [{ materialId, quantity: '2.000', weightKg: '4.000' }],
+  };
+  assert.deepEqual(validateMovementBatchInput(batchOutValid), []);
+  assert.deepEqual(
+    validateMovementBatchInput({ ...batchOutValid, destination: '' }).map((issue) => issue.field),
+    ['destination'],
+  );
 });

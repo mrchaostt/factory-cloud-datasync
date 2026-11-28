@@ -66,10 +66,12 @@ export interface Movement {
   materialId: string;
   /** 物料名称快照，写入时由服务端按 materialId 回填，客户端不可传 */
   materialName: string;
-  /** 工人主键；一期历史流水可为 null */
+  /** 工人主键；入库关联工人，出库或一期历史流水可为 null */
   workerId: string | null;
   /** 工人姓名快照，写入时由服务端按 workerId 回填，客户端不可传 */
   workerName: string | null;
+  /** 出库去向（如 xx公司、xx人）；入库或未填写时为 null */
+  destination?: string | null;
   quantity: string;
   weightKg: string;
   createdBy: string;
@@ -172,8 +174,10 @@ export interface MovementInput {
   direction: Direction;
   occurredOn: string;
   materialId: string;
-  /** 工人主键；第二期由前端/后端按规则校验必填，兼容一期历史编辑可为空 */
+  /** 工人主键；入库由服务端校验必填，出库不关联工人 */
   workerId?: string | null;
+  /** 出库去向；出库由服务端校验必填，入库不填写 */
+  destination?: string | null;
   quantity: string;
   weightKg: string;
 }
@@ -181,7 +185,7 @@ export interface MovementInput {
 /** PATCH 为部分更新，但至少包含一个业务字段 */
 export type MovementPatch = Partial<MovementInput>;
 
-/** 按工人录入多条规格产量：一次提交一个方向、一个工人、多个物料规格 */
+/** 批量录入多条规格：入库传 workerId，出库传 destination */
 export interface MovementBatchItem {
   materialId: string;
   quantity: string;
@@ -191,7 +195,8 @@ export interface MovementBatchItem {
 export interface MovementBatchInput {
   direction: Direction;
   occurredOn: string;
-  workerId: string;
+  workerId?: string | null;
+  destination?: string | null;
   items: MovementBatchItem[];
 }
 
