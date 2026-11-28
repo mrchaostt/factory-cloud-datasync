@@ -433,6 +433,25 @@
   gap: 8px;
 }
 
+.m-search__dates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m-search__date {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px !important;
+  padding: 0 6px !important;
+}
+
+.m-search__sep {
+  font-size: 11px;
+  color: var(--ink-3);
+  flex: 0 0 auto;
+}
+
 .m-search .input,
 .m-search .select {
   height: 36px;

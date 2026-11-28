@@ -30,8 +30,8 @@ window.Proto = window.Proto || {};
     returnPage: null
   };
 
-  const movements = { keyword: '', direction: '', page: 1, pageSize: 5, total: 0, items: [] };
-  const stocks = { keyword: '', page: 1, pageSize: 5, total: 0, items: [] };
+  const movements = { keyword: '', direction: '', from: '', to: '', page: 1, pageSize: 5, total: 0, items: [] };
+  const stocks = { keyword: '', from: '', to: '', page: 1, pageSize: 5, total: 0, items: [] };
   const mWorkers = { keyword: '', includeInactive: false, list: [], detailId: null, rangePreset: 'all', detail: null };
   const mUsers = { list: [] };
 
@@ -61,10 +61,10 @@ window.Proto = window.Proto || {};
     const errorSlot = h('div', null);
     const busy = { value: false };
     const username = h('input', {
-      class: 'input', type: 'text', value: 'viewer01', autocomplete: 'username', 'aria-label': '用户名'
+      class: 'input', type: 'text', value: 'admin', autocomplete: 'username', 'aria-label': '用户名'
     });
     const password = h('input', {
-      class: 'input', type: 'password', value: 'demo1234', autocomplete: 'current-password', 'aria-label': '密码'
+      class: 'input', type: 'password', value: '123456', autocomplete: 'current-password', 'aria-label': '密码'
     });
     const submit = h('button', { class: 'btn btn--primary btn--block m-login__submit', type: 'submit' }, '登录');
 
@@ -114,27 +114,6 @@ window.Proto = window.Proto || {};
         submit,
         errorSlot,
         notice ? C.banner({ tone: 'warn', title: '请重新登录', message: notice }) : null
-      ]),
-      h('div', { class: 'm-login__hint' }, [
-        '手机端仅限老板账号（viewer）登录；录入员账号只能登录工厂电脑，手机端不提供流水与物料的新增、编辑、删除。',
-        h('div', { style: { marginTop: '6px' } }, [
-          '演示账号：',
-          h('code', null, 'viewer01'),
-          '，密码 ',
-          h('code', null, 'demo1234')
-        ]),
-        h('div', { style: { marginTop: '6px', display: 'flex', gap: '6px' } }, [
-          h('button', {
-            class: 'btn btn--sm btn--ghost',
-            type: 'button',
-            onClick: function () { username.value = 'viewer01'; password.value = 'demo1234'; }
-          }, '填入 viewer01'),
-          h('button', {
-            class: 'btn btn--sm btn--ghost',
-            type: 'button',
-            onClick: function () { username.value = 'editor01'; password.value = 'demo1234'; }
-          }, '测试 editor01 拦截')
-        ])
       ]),
       h('div', { class: 'm-login__notice' }, [icon('info', 13), '手机端不缓存数据，断网时显示错误，恢复网络后需重新刷新。'])
     ]);
@@ -395,6 +374,8 @@ window.Proto = window.Proto || {};
       data = await store.listMovements({
         keyword: movements.keyword,
         direction: movements.direction,
+        from: movements.from,
+        to: movements.to,
         page: movements.page,
         pageSize: movements.pageSize
       });
@@ -426,12 +407,24 @@ window.Proto = window.Proto || {};
 
     refs.pageEl.appendChild(C.searchBar({
       variant: 'mobile',
+      fields: ['keyword', 'direction', 'from', 'to'],
       keyword: movements.keyword,
       direction: movements.direction,
+      from: movements.from,
+      to: movements.to,
       placeholder: '搜索物料、工人或去向',
       onSubmit: function (values) {
         movements.keyword = values.keyword;
         movements.direction = values.direction;
+        movements.from = values.from || '';
+        movements.to = values.to || '';
+        loadMovements(false);
+      },
+      onReset: function () {
+        movements.keyword = '';
+        movements.direction = '';
+        movements.from = '';
+        movements.to = '';
         loadMovements(false);
       }
     }));
@@ -442,10 +435,10 @@ window.Proto = window.Proto || {};
     }
 
     if (!movements.items.length) {
-      const filtered = !!(movements.keyword || movements.direction);
+      const filtered = !!(movements.keyword || movements.direction || movements.from || movements.to);
       refs.pageEl.appendChild(C.emptyState({
         title: filtered ? '没有符合条件的流水' : '暂无流水记录',
-        description: filtered ? '试试更换关键字或选择「全部」。' : '电脑端录入入库或出库后，这里会显示最新记录。'
+        description: filtered ? '试试更换关键字、日期区间或选择「全部」。' : '电脑端录入入库或出库后，这里会显示最新记录。'
       }));
       return;
     }
@@ -482,6 +475,8 @@ window.Proto = window.Proto || {};
     try {
       data = await store.listStock({
         keyword: stocks.keyword,
+        from: stocks.from,
+        to: stocks.to,
         page: stocks.page,
         pageSize: stocks.pageSize
       });
@@ -513,11 +508,21 @@ window.Proto = window.Proto || {};
 
     refs.pageEl.appendChild(C.searchBar({
       variant: 'mobile',
-      fields: ['keyword'],
+      fields: ['keyword', 'from', 'to'],
       keyword: stocks.keyword,
+      from: stocks.from,
+      to: stocks.to,
       placeholder: '搜索物料名称',
       onSubmit: function (values) {
         stocks.keyword = values.keyword;
+        stocks.from = values.from || '';
+        stocks.to = values.to || '';
+        loadStock(false);
+      },
+      onReset: function () {
+        stocks.keyword = '';
+        stocks.from = '';
+        stocks.to = '';
         loadStock(false);
       }
     }));
@@ -528,9 +533,10 @@ window.Proto = window.Proto || {};
     }
 
     if (!stocks.items.length) {
+      const filtered = !!(stocks.keyword || stocks.from || stocks.to);
       refs.pageEl.appendChild(C.emptyState({
-        title: stocks.keyword ? '没有匹配的物料结存' : '暂无结存数据',
-        description: stocks.keyword ? '试试更换关键字。' : '电脑端录入入库流水后，这里按物料名称显示结存。'
+        title: filtered ? '没有匹配的物料结存' : '暂无结存数据',
+        description: filtered ? '试试更换关键字或调整日期区间。' : '电脑端录入入库流水后，这里按物料名称显示结存。'
       }));
       return;
     }
@@ -608,7 +614,7 @@ window.Proto = window.Proto || {};
       class: 'input',
       type: 'search',
       value: mWorkers.keyword,
-      placeholder: '搜索工人姓名或编号',
+      placeholder: '搜索工人姓名 / 编号 / 电话',
       onInput: function (ev) { mWorkers.keyword = ev.target.value; },
       onKeydown: function (ev) { if (ev.key === 'Enter') loadWorkers(); }
     });
@@ -651,6 +657,7 @@ window.Proto = window.Proto || {};
           ]),
           h('span', { class: 'tag ' + (w.active ? 'tag--in' : 'tag--muted') }, w.active ? '在厂' : '已离厂')
         ]),
+        h('div', { style: { fontSize: '12px', color: 'var(--ink-3)', marginTop: '4px' } }, '电话：' + (w.phone || '—')),
         h('div', { class: 'm-worker-card__actions' }, [
           h('button', {
             class: 'btn btn--primary',
@@ -661,7 +668,7 @@ window.Proto = window.Proto || {};
             class: 'btn btn--ghost',
             type: 'button',
             onClick: function () { openMobileRenameWorker(w); }
-          }, '改名'),
+          }, '编辑'),
           h('button', {
             class: 'btn btn--ghost',
             type: 'button',
@@ -755,6 +762,7 @@ window.Proto = window.Proto || {};
         d.worker.name + ' (#' + d.worker.id + ')',
         h('span', { class: 'tag ' + (d.worker.active ? 'tag--in' : 'tag--muted') }, d.worker.active ? '在厂' : '已离厂')
       ]),
+      h('div', { style: { fontSize: '12px', color: 'var(--ink-3)', marginBottom: '4px' } }, '电话号码：' + (d.worker.phone || '—')),
       h('div', { style: { fontSize: '12px', color: 'var(--ink-2)' } },
         '入库产量统计（不含出库）：共 ' + d.totals.recordCount + ' 笔 · ' + P.dec.formatInt(d.totals.inQuantity) + ' 件 · ' + d.totals.inWeightKg + ' 吨')
     ]));
@@ -793,13 +801,15 @@ window.Proto = window.Proto || {};
 
   function openMobileCreateWorker() {
     const nameInput = h('input', { class: 'input', type: 'text', placeholder: '输入工人姓名（允许重名）' });
+    const phoneInput = h('input', { class: 'input', type: 'tel', placeholder: '选填，例如：13800138001' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
       title: '新增工人',
       width: '320px',
       body: h('div', { class: 'form' }, [
         errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput])
       ]),
       actions: [
         { label: '取消', tone: 'ghost' },
@@ -809,7 +819,7 @@ window.Proto = window.Proto || {};
           onClick: async function (close) {
             dom.clear(errSlot);
             try {
-              const created = await store.createWorker({ name: nameInput.value });
+              const created = await store.createWorker({ name: nameInput.value, phone: phoneInput.value });
               close();
               toast('已新增工人「' + created.name + '」');
               loadWorkers();
@@ -824,13 +834,15 @@ window.Proto = window.Proto || {};
 
   function openMobileRenameWorker(worker) {
     const nameInput = h('input', { class: 'input', type: 'text', value: worker.name });
+    const phoneInput = h('input', { class: 'input', type: 'tel', value: worker.phone || '', placeholder: '选填，例如：13800138001' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
-      title: '修改工人姓名',
+      title: '编辑工人',
       width: '320px',
       body: h('div', { class: 'form' }, [
         errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '新姓名'), nameInput])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput])
       ]),
       actions: [
         { label: '取消', tone: 'ghost' },
@@ -840,9 +852,9 @@ window.Proto = window.Proto || {};
           onClick: async function (close) {
             dom.clear(errSlot);
             try {
-              await store.updateWorker(worker.id, { name: nameInput.value });
+              await store.updateWorker(worker.id, { name: nameInput.value, phone: phoneInput.value });
               close();
-              toast('已改名');
+              toast('工人信息已更新');
               loadWorkers();
             } catch (err) {
               errSlot.appendChild(C.banner({ tone: 'danger', title: '保存失败', message: err.message }));
@@ -890,14 +902,14 @@ window.Proto = window.Proto || {};
     const banner = errorBanner();
     if (banner) refs.pageEl.appendChild(banner);
 
-    const u = app.user || { displayName: '—', username: '—', role: 'viewer' };
+    const u = app.user || { displayName: '—', username: '—', role: 'admin' };
     refs.pageEl.appendChild(h('div', { class: 'm-section' }, [
       h('div', { class: 'm-section__title' }, '当前账号'),
       h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
         icon('user', 15),
         h('div', { style: { flex: '1', minWidth: '0' } }, [
           h('div', { style: { fontSize: '14.5px', fontWeight: '600', color: 'var(--ink)' } }, u.displayName),
-          h('div', { style: { fontSize: '11.5px', color: 'var(--ink-3)' } }, u.role === 'viewer' ? '老板 viewer' : '录入员 editor')
+          h('div', { style: { fontSize: '11.5px', color: 'var(--ink-3)' } }, u.role === 'admin' ? '老板 admin' : '录入员 logger')
         ]),
         h('button', {
           class: 'btn btn--sm',
@@ -913,14 +925,14 @@ window.Proto = window.Proto || {};
 
     /* 修改我的密码（与 ManageScreen.tsx 内联卡片 1:1 对齐） */
     const curPwd = h('input', { class: 'input', type: 'password', placeholder: '请输入原密码', 'aria-label': '原密码' });
-    const newPwd = h('input', { class: 'input', type: 'password', placeholder: '至少 8 位', 'aria-label': '新密码' });
+    const newPwd = h('input', { class: 'input', type: 'password', placeholder: '至少 6 位', 'aria-label': '新密码' });
     const cfmPwd = h('input', { class: 'input', type: 'password', placeholder: '再次输入新密码', 'aria-label': '确认新密码' });
     const pwdErr = h('div', null);
     refs.pageEl.appendChild(h('div', { class: 'm-section' }, [
       h('div', { class: 'm-section__title' }, '修改我的密码'),
       h('div', { class: 'm-section__hint' }, '修改成功后需要重新登录，手机端不保留旧密码。'),
       h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '原密码'), curPwd]),
-      h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '新密码（至少 8 位）'), newPwd]),
+      h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '新密码（至少 6 位）'), newPwd]),
       h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '确认新密码'), cfmPwd]),
       pwdErr,
       h('button', {
@@ -949,8 +961,8 @@ window.Proto = window.Proto || {};
 
     const usersBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, [
       h('div', { class: 'm-section__title', style: { padding: '2px 0' } }, [
-        '账号与角色',
-        h('button', { class: 'btn btn--sm btn--primary', type: 'button', onClick: openMobileCreateUser }, [icon('plus', 13), '新增账号'])
+        '账号管理',
+        h('button', { class: 'btn btn--sm btn--primary', type: 'button', onClick: openMobileCreateUser }, [icon('plus', 13), '新增录入员'])
       ])
     ]);
 
@@ -958,67 +970,51 @@ window.Proto = window.Proto || {};
       usersBox.appendChild(loadingBlock());
     } else {
       mUsers.list.forEach(function (acc) {
-        const nextRole = acc.role === 'viewer' ? 'editor' : 'viewer';
+        const isAdmin = acc.role === 'admin';
         const isSelf = acc.id === u.id;
+        const cardActions = [
+          h('button', {
+            class: 'btn btn--sm',
+            type: 'button',
+            onClick: function () { openMobileResetPassword(acc); }
+          }, '重置密码')
+        ];
+        if (!isAdmin) {
+          cardActions.push(h('button', {
+            class: 'btn btn--sm',
+            type: 'button',
+            onClick: async function () {
+              try {
+                const nextEnabled = !acc.enabled;
+                await store.updateUser(acc.id, { enabled: nextEnabled });
+                toast(acc.enabled ? '已停用' : '已启用');
+                loadManage();
+              } catch (err) {
+                toast(err.message, 'danger');
+              }
+            }
+          }, acc.enabled ? '停用' : '启用'));
+          cardActions.push(h('button', {
+            class: 'btn btn--sm btn--ghost',
+            type: 'button',
+            style: { color: 'var(--danger)' },
+            onClick: function () { openMobileDeleteUser(acc); }
+          }, '删除账号'));
+        }
         usersBox.appendChild(h('div', { class: 'm-worker-card' }, [
           h('div', { class: 'm-worker-card__top' }, [
             h('div', null, [
               h('strong', null, acc.displayName),
               h('span', { style: { fontSize: '12px', color: 'var(--ink-3)', marginLeft: '6px' } }, acc.username)
             ]),
-            h('span', { class: 'tag ' + (acc.role === 'viewer' ? 'tag--brand' : 'tag--muted') },
-              acc.role === 'viewer' ? '老板 viewer' : '录入员 editor')
+            h('span', { class: 'tag ' + (isAdmin ? 'tag--brand' : 'tag--muted') },
+              isAdmin ? '老板 admin' : '录入员 logger')
           ]),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px', marginTop: '6px' } }, [
             h('span', { class: 'tag ' + (acc.enabled ? 'tag--in' : 'tag--danger') }, acc.enabled ? '启用' : '已停用'),
             isSelf ? h('span', { style: { fontSize: '11px', color: 'var(--ink-3)' } }, '当前登录账号') : null
           ]),
-          h('div', { class: 'm-worker-card__actions' }, [
-            h('button', {
-              class: 'btn btn--sm',
-              type: 'button',
-              onClick: async function () {
-                try {
-                  await store.updateUser(acc.id, { role: nextRole });
-                  if (isSelf && nextRole !== u.role) {
-                    store.logout();
-                    app.user = null;
-                    renderLogin('账号角色已变更，请重新登录。');
-                    return;
-                  }
-                  toast('已切换角色');
-                  loadManage();
-                } catch (err) {
-                  toast(err.message, 'danger');
-                }
-              }
-            }, acc.role === 'viewer' ? '改为录入员' : '改为老板'),
-            h('button', {
-              class: 'btn btn--sm',
-              type: 'button',
-              onClick: async function () {
-                try {
-                  const nextEnabled = !acc.enabled;
-                  await store.updateUser(acc.id, { enabled: nextEnabled });
-                  if (isSelf && !nextEnabled) {
-                    store.logout();
-                    app.user = null;
-                    renderLogin('当前账号已停用，请重新登录。');
-                    return;
-                  }
-                  toast(acc.enabled ? '已停用' : '已启用');
-                  loadManage();
-                } catch (err) {
-                  toast(err.message, 'danger');
-                }
-              }
-            }, acc.enabled ? '停用' : '启用'),
-            h('button', {
-              class: 'btn btn--sm',
-              type: 'button',
-              onClick: function () { openMobileResetPassword(acc); }
-            }, '重置密码')
-          ])
+          h('div', { class: 'm-worker-card__actions' }, cardActions)
         ]));
       });
     }
@@ -1026,24 +1022,47 @@ window.Proto = window.Proto || {};
     refs.pageEl.appendChild(usersBox);
   }
 
+  function openMobileDeleteUser(acc) {
+    C.modal.open(overlay, {
+      title: '删除录入员「' + acc.username + '」？',
+      tone: 'danger',
+      width: '320px',
+      message: '删除后该账号无法再登录，用户名将被释放；历史流水创建人保留。',
+      actions: [
+        { label: '取消', tone: 'ghost' },
+        {
+          label: '确认删除',
+          tone: 'danger',
+          onClick: async function (close) {
+            try {
+              await store.deleteUser(acc.id);
+              close();
+              toast('已删除账号「' + acc.username + '」');
+              loadManage();
+            } catch (err) {
+              close();
+              toast(err.message, 'danger');
+            }
+          }
+        }
+      ]
+    });
+  }
+
   function openMobileCreateUser() {
-    const uname = h('input', { class: 'input', type: 'text', placeholder: '用户名' });
+    const uname = h('input', { class: 'input', type: 'text', placeholder: '用户名（如 logger03）' });
     const dname = h('input', { class: 'input', type: 'text', placeholder: '显示名' });
-    const role = h('select', { class: 'select' }, [
-      h('option', { value: 'editor', selected: true }, '录入员（editor）'),
-      h('option', { value: 'viewer' }, '老板（viewer）')
-    ]);
-    const pwd = h('input', { class: 'input', type: 'password', placeholder: '初始密码（≥8位）' });
+    const pwd = h('input', { class: 'input', type: 'password', placeholder: '初始密码（≥6位）' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
-      title: '新增账号',
+      title: '新增录入员',
       width: '320px',
       body: h('div', { class: 'form' }, [
         errSlot,
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '用户名'), uname]),
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '显示名'), dname]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '角色'), role]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '初始密码'), pwd])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '初始密码（≥6位）'), pwd]),
+        h('div', { style: { fontSize: '11.5px', color: 'var(--ink-3)' } }, '角色固定为：录入员（logger）')
       ]),
       actions: [
         { label: '取消', tone: 'ghost' },
@@ -1056,11 +1075,11 @@ window.Proto = window.Proto || {};
               await store.createUser({
                 username: uname.value,
                 displayName: dname.value,
-                role: role.value,
+                role: 'logger',
                 password: pwd.value
               });
               close();
-              toast('账号已创建');
+              toast('录入员账号已创建');
               loadManage();
             } catch (err) {
               errSlot.appendChild(C.banner({ tone: 'danger', title: '创建失败', message: err.message }));
@@ -1072,14 +1091,14 @@ window.Proto = window.Proto || {};
   }
 
   function openMobileResetPassword(acc) {
-    const pwd = h('input', { class: 'input', type: 'password', placeholder: '新密码（≥8位）' });
+    const pwd = h('input', { class: 'input', type: 'password', placeholder: '新密码（≥6位）' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
       title: '重置密码：' + acc.username,
       width: '320px',
       body: h('div', { class: 'form' }, [
         errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '新密码'), pwd])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '新密码（≥6位）'), pwd])
       ]),
       actions: [
         { label: '取消', tone: 'ghost' },

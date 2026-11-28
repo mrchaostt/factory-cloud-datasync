@@ -68,11 +68,46 @@ window.Proto = window.Proto || {};
         }, chip.label);
       });
 
+      const showDates = fields.indexOf('from') >= 0 || fields.indexOf('to') >= 0;
+      const mFromInput = showDates ? h('input', {
+        class: 'input m-search__date',
+        type: 'date',
+        value: values.from,
+        'aria-label': '开始日期',
+        onChange: function (ev) { values.from = ev.target.value; }
+      }) : null;
+      const mToInput = showDates ? h('input', {
+        class: 'input m-search__date',
+        type: 'date',
+        value: values.to,
+        'aria-label': '结束日期',
+        onChange: function (ev) { values.to = ev.target.value; }
+      }) : null;
+
       return h('div', { class: 'm-search' }, [
         h('div', { class: 'm-search__row' }, [
           h('div', { class: 'search-input', style: { flex: '1' } }, [icon('search'), keywordInput]),
-          h('button', { class: 'btn', type: 'button', onClick: emit }, '查询')
+          h('button', { class: 'btn btn--primary', type: 'button', onClick: emit }, '查询'),
+          typeof opts.onReset === 'function' ? h('button', {
+            class: 'btn',
+            type: 'button',
+            onClick: function () {
+              values.keyword = '';
+              values.direction = '';
+              values.from = '';
+              values.to = '';
+              keywordInput.value = '';
+              if (mFromInput) mFromInput.value = '';
+              if (mToInput) mToInput.value = '';
+              opts.onReset();
+            }
+          }, '重置') : null
         ]),
+        showDates ? h('div', { class: 'm-search__dates' }, [
+          fields.indexOf('from') >= 0 ? mFromInput : null,
+          fields.indexOf('from') >= 0 && fields.indexOf('to') >= 0 ? h('span', { class: 'm-search__sep' }, '至') : null,
+          fields.indexOf('to') >= 0 ? mToInput : null
+        ]) : null,
         fields.indexOf('direction') >= 0 ? h('div', { class: 'm-seg' }, chips) : null
       ]);
     }

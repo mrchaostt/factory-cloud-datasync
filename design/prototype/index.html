@@ -67,9 +67,9 @@
             </div>
           </div>
           <div class="entry-card__body">
-            <div class="entry-card__kind">Android · 老板端（viewer）</div>
+            <div class="entry-card__kind">Android · 老板端（admin）</div>
             <div class="entry-card__title">手机端：首页 / 流水 / 结存 / 工人 / 管理</div>
-            <div class="entry-card__text">仅限老板账号登录（拦截 editor）；流水只读；支持工人管理与入库产量、自助改密及账号管理。</div>
+            <div class="entry-card__text">仅限老板账号登录（拦截 logger）；流水只读；支持工人管理与入库产量、自助改密及账号管理。</div>
             <div class="entry-card__go">进入手机端 →</div>
           </div>
         </a>
@@ -185,9 +185,9 @@
             <tr>
               <td class="entry-table__no">14</td>
               <td class="entry-table__state">二期：老板账号管理 / 手机拦截 / 改密</td>
-              <td><a href="desktop.html?page=accounts" target="_blank">桌面账号页(需viewer)</a></td>
-              <td><a href="mobile.html?page=manage" target="_blank">手机管理页</a><a href="mobile.html?page=login" target="_blank">editor拦截测试</a></td>
-              <td>手机端用 <code>editor01</code> 登录触发拦截；老板登录后可管理账号（防停用/降级最后一个老板）并自助改密。</td>
+              <td><a href="desktop.html?page=accounts" target="_blank">桌面账号页(需admin)</a></td>
+              <td><a href="mobile.html?page=manage" target="_blank">手机管理页</a><a href="mobile.html?page=login" target="_blank">logger拦截测试</a></td>
+              <td>手机端用 <code>logger</code> 登录触发拦截；老板登录后可新增/启停/重置密码/删除录入员账号（老板唯一不可删/不可停用）并自助改密。</td>
             </tr>
           </tbody>
         </table>
@@ -196,7 +196,7 @@
       <section class="entry-section">
         <h2 class="entry-section__title">走查提示</h2>
         <div class="entry-foot">
-          <span><b>演示账号</b>：桌面 <code>editor01</code> / <code>editor02</code>，手机 <code>viewer01</code>，密码 <code>demo1234</code></span>
+          <span><b>演示账号</b>：桌面 <code>logger</code> / <code>logger02</code>，手机 <code>admin</code>，密码 <code>123456</code></span>
           <span><b>演示物料</b>：87 个名称取自工厂 Excel「商品名称」表；17 条流水按物料名称记录；常用 chips 按方向取 Top10（演示期静态）</span>
           <span><b>低结存样例</b>：<code>钢丝2.0</code> 仅剩 5.000 件 / 0.750 吨</span>
           <span><b>新物料样例</b>：<code>镀锌钢丝4.0</code> 不在主数据里，可用于走「新建物料」确认</span>
