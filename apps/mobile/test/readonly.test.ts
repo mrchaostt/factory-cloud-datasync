@@ -28,8 +28,9 @@ function sourceTogether(): string {
   return sources.map((source) => source.text).join('\n');
 }
 
-test('手机端源码不调用任何业务写接口', () => {
-  const forbidden = /\.(createMovement|updateMovement|deleteMovement|createMaterial)\s*\(/;
+test('手机端源码不调用流水与物料的业务写接口（工人/账号管理除外）', () => {
+  const forbidden =
+    /\.(createMovement|createMovementsBatch|updateMovement|deleteMovement|createMaterial)\s*\(/;
   const offenders = sources.filter((source) => forbidden.test(source.text)).map((source) => source.file);
   assert.deepEqual(offenders, []);
 });
@@ -47,9 +48,9 @@ test('手机端不注册长按菜单，也不做轮询', () => {
   assert.equal(/\bsetTimeout\s*\(/.test(together), false);
 });
 
-test('除登录页外不出现新增/编辑/删除按钮文案', () => {
+test('首页、流水与结存仍不提供新增/编辑/删除入口', () => {
   const offenders = sources
-    .filter((source) => !source.file.includes('LoginScreen'))
+    .filter((source) => /(HomeScreen|MovementsScreen|StockScreen)\.tsx$/.test(source.file))
     .filter((source) => /['"`](新增|编辑|删除)/.test(source.text))
     .map((source) => source.file);
   assert.deepEqual(offenders, []);

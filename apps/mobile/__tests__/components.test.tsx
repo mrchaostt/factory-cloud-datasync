@@ -1,10 +1,11 @@
 import { expect, jest, test } from '@jest/globals';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import type { Movement, StockRow } from '@factory-cloud-datasnyc/shared';
 import { MovementCard } from '../src/components/MovementCard';
 import { RefreshStamp } from '../src/components/RefreshStamp';
 import { StatCard } from '../src/components/StatCard';
 import { StockCard } from '../src/components/StockCard';
+import { TabBar } from '../src/components/TabBar';
 
 jest.mock('@expo/vector-icons/Feather', () => {
   const React = require('react');
@@ -14,12 +15,18 @@ jest.mock('@expo/vector-icons/Feather', () => {
   };
 });
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
 const MOVEMENT: Movement = {
   id: 'mv-1',
   direction: 'out',
   occurredOn: '2026-11-27',
   materialId: 'mat-1',
   materialName: '钢丝2.0',
+  workerId: 'wk-1',
+  workerName: '王师傅',
   quantity: '12.500',
   weightKg: '1440.000',
   createdBy: 'u-viewer',
@@ -48,9 +55,31 @@ test('流水卡片原样展示十进制数量与重量，且无编辑/删除入�
   expect(view.getByText('12.500 件')).toBeTruthy();
   expect(view.getByText('1440.000 千克')).toBeTruthy();
   expect(view.getByText('创建人 李海燕')).toBeTruthy();
+  expect(view.getByText('王师傅')).toBeTruthy();
   expect(view.getByText('11-27')).toBeTruthy();
   expect(view.queryByText('编辑')).toBeNull();
   expect(view.queryByText('删除')).toBeNull();
+});
+
+test('历史流水 workerName 为 null 时显示未关联工人', async () => {
+  const historical: Movement = { ...MOVEMENT, workerId: null, workerName: null };
+  const view = await render(<MovementCard item={historical} />);
+  expect(view.getByText('未关联工人')).toBeTruthy();
+  expect(view.getByTestId('movement-worker-name').props.children).toBe('未关联工人');
+});
+
+test('底部导航提供首页、流水、结存、工人、管理五个入口', async () => {
+  const onChange = jest.fn();
+  const view = await render(<TabBar active="home" onChange={onChange} />);
+  expect(view.getByLabelText('首页')).toBeTruthy();
+  expect(view.getByLabelText('流水')).toBeTruthy();
+  expect(view.getByLabelText('结存')).toBeTruthy();
+  expect(view.getByLabelText('工人')).toBeTruthy();
+  expect(view.getByLabelText('管理')).toBeTruthy();
+  await fireEvent.press(view.getByLabelText('工人'));
+  expect(onChange).toHaveBeenCalledWith('workers');
+  await fireEvent.press(view.getByLabelText('管理'));
+  expect(onChange).toHaveBeenCalledWith('manage');
 });
 
 test('结存卡片按物料名称展示累计入库/出库/当前结存的数量与重量', async () => {

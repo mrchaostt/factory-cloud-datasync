@@ -8,9 +8,18 @@ export interface ScreenHeaderProps {
   lastUpdatedAt: Date | null;
   refreshing: boolean;
   error: boolean;
+  /** 右上角徽标文案；首页/流水/结存为只读，工人/管理为可操作 */
+  badge?: string;
 }
 
-export function ScreenHeader({ title, subtitle, lastUpdatedAt, refreshing, error }: ScreenHeaderProps) {
+export function ScreenHeader({
+  title,
+  subtitle,
+  lastUpdatedAt,
+  refreshing,
+  error,
+  badge = '只读',
+}: ScreenHeaderProps) {
   return (
     <View style={styles.header}>
       <View style={styles.row}>
@@ -18,7 +27,7 @@ export function ScreenHeader({ title, subtitle, lastUpdatedAt, refreshing, error
           {title}
         </Text>
         <View style={styles.badge}>
-          <Text style={styles.badgeText}>只读</Text>
+          <Text style={styles.badgeText}>{badge}</Text>
         </View>
       </View>
       <Text style={styles.subtitle}>{subtitle}</Text>

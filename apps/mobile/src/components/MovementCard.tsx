@@ -24,6 +24,13 @@ export function MovementCard({ item }: MovementCardProps) {
         </Text>
         <Text style={styles.date}>{formatShortDate(item.occurredOn)}</Text>
       </View>
+      <View style={styles.workerRow}>
+        <Feather name="users" size={12} color={colors.ink3} />
+        <Text style={styles.workerLabel}>工人</Text>
+        <Text style={styles.workerName} numberOfLines={1} testID="movement-worker-name">
+          {item.workerName?.trim() || '未关联工人'}
+        </Text>
+      </View>
       <View style={styles.numbers}>
         <View style={styles.numberItem}>
           <Text style={styles.numberLabel}>{label}数量</Text>
@@ -82,6 +89,22 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: colors.ink3,
     ...numberText,
+  },
+  workerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 7,
+  },
+  workerLabel: {
+    fontSize: 11,
+    color: colors.ink3,
+  },
+  workerName: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.ink2,
   },
   numbers: {
     flexDirection: 'row',

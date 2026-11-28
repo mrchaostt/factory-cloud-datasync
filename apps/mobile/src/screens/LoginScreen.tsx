@@ -16,6 +16,7 @@ import { apiClient } from '../api/client';
 import { saveStoredSession } from '../auth/tokenStore';
 import { Banner } from '../components/Banner';
 import { describeError, toApiError } from '../lib/apiError';
+import { isViewerRole, MOBILE_ROLE_DENIED_MESSAGE, MOBILE_ROLE_DENIED_TITLE } from '../lib/roleAccess';
 import { colors } from '../theme';
 
 export interface LoginScreenProps {
@@ -48,12 +49,20 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
     setError(null);
     try {
       const result = await apiClient.login(name, password);
+      if (!isViewerRole(result.user.role)) {
+        // 后端已按 client 类型返回 403；这里再校验角色，绝不落盘 editor 会话
+        setError({ title: MOBILE_ROLE_DENIED_TITLE, message: MOBILE_ROLE_DENIED_MESSAGE });
+        setSubmitting(false);
+        return;
+      }
       const persistent = await saveStoredSession({ token: result.token, user: result.user });
       onLoggedIn(result, persistent);
     } catch (caught) {
       const apiError = toApiError(caught);
       if (apiError.code === 'UNAUTHORIZED') {
         setError({ title: '登录失败', message: '用户名或密码不正确。' });
+      } else if (apiError.code === 'FORBIDDEN') {
+        setError({ title: MOBILE_ROLE_DENIED_TITLE, message: MOBILE_ROLE_DENIED_MESSAGE });
       } else {
         const info = describeError(apiError);
         setError({ title: info.title, message: info.message });
@@ -78,9 +87,9 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
           </View>
         </View>
 
-        <Text style={styles.title}>查看员登录</Text>
+        <Text style={styles.title}>老板登录</Text>
         <Text style={styles.description}>
-          登录后查看今日统计、流水和物料结存。手机端只读，不提供新增、编辑、删除。
+          仅限老板账号登录。登录后可查看今日统计、流水和物料结存，并管理工人与后台账号。
         </Text>
 
         {!storageAvailable ? (
@@ -151,7 +160,7 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
 
         <View style={styles.hint}>
           <Text style={styles.hintText}>
-            查看员账号由管理员配发；录入员账号只配发到工厂电脑，手机端不提供任何写入口。
+            手机端仅限老板账号（viewer）登录；录入员账号只能登录工厂电脑，手机端不提供流水与物料的新增、编辑、删除。
           </Text>
         </View>
         <View style={styles.notice}>
