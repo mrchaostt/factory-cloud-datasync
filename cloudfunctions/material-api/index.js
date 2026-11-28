@@ -5,7 +5,7 @@
  * 契约与字段校验口径对齐 packages/shared（DTO、validation、ERROR_CODES）；
  * 云函数部署包必须独立可运行，因此校验逻辑在此按同一口径实现，不在运行时依赖 monorepo 包。
  */
-import { createHmac, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -30,6 +30,12 @@ const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
 const OCCURRED_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATERIAL_NAME_MAX_LENGTH = 100;
+const WORKER_NAME_MAX_LENGTH = 50;
+const USERNAME_MAX_LENGTH = 50;
+const DISPLAY_NAME_MAX_LENGTH = 50;
+const PASSWORD_MIN_LENGTH = 8;
+/** 按工人一次录入多条规格产量：与前端表单口径一致，超出上限整单拒绝 */
+const MAX_BATCH_ITEMS = 50;
 
 class RequestError extends Error {
   constructor(code, status, message, details = {}) {
@@ -83,6 +89,18 @@ function isUuid(value) {
   return typeof value === 'string' && UUID_PATTERN.test(value);
 }
 
+function isRole(value) {
+  return value === 'editor' || value === 'viewer';
+}
+
+/**
+ * 工人是否必填的单一来源。
+ * 当前二期「入库 + 出库」都要求选择工人；后续若客户口径只要求出库，改这一行即可。
+ */
+function isWorkerRequiredForDirection(direction) {
+  return direction === 'in' || direction === 'out';
+}
+
 function validateMaterialName(value) {
   if (typeof value !== 'string') {
     return '物料名称必须是字符串。';
@@ -93,6 +111,59 @@ function validateMaterialName(value) {
   }
   if (name.length > MATERIAL_NAME_MAX_LENGTH) {
     return `物料名称不能超过 ${MATERIAL_NAME_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+function validateWorkerName(value) {
+  if (typeof value !== 'string') {
+    return '工人姓名必须是字符串。';
+  }
+  const name = value.trim();
+  if (name.length === 0) {
+    return '工人姓名不能为空。';
+  }
+  if (name.length > WORKER_NAME_MAX_LENGTH) {
+    return `工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+function validateUsername(value) {
+  if (typeof value !== 'string') {
+    return '用户名必须是字符串。';
+  }
+  const username = value.trim();
+  if (username.length === 0) {
+    return '用户名不能为空。';
+  }
+  if (username.length > USERNAME_MAX_LENGTH) {
+    return `用户名不能超过 ${USERNAME_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+function validateDisplayName(value) {
+  if (typeof value !== 'string') {
+    return '显示名称必须是字符串。';
+  }
+  const displayName = value.trim();
+  if (displayName.length === 0) {
+    return '显示名称不能为空。';
+  }
+  if (displayName.length > DISPLAY_NAME_MAX_LENGTH) {
+    return `显示名称不能超过 ${DISPLAY_NAME_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+/** 与 packages/shared/src/validation.ts 的 validatePassword 完全一致：不 trim */
+function validatePassword(value) {
+  if (typeof value !== 'string') {
+    return '密码必须是字符串。';
+  }
+  if (value.length < PASSWORD_MIN_LENGTH) {
+    return `密码至少 ${PASSWORD_MIN_LENGTH} 位。`;
   }
   return null;
 }
@@ -111,7 +182,7 @@ function validateDecimalField(fields, field, label) {
   return null;
 }
 
-function validateMovementInput(input) {
+function validateMovementInput(input, { requireWorker = false } = {}) {
   const issues = [];
   if (!isDirection(input.direction)) {
     issues.push({ field: 'direction', message: '方向必须是 in 或 out。' });
@@ -130,17 +201,124 @@ function validateMovementInput(input) {
       issues.push(issue);
     }
   }
+  const workerId = input.workerId;
+  const workerAbsent = workerId === undefined || workerId === null || workerId === '';
+  if (workerAbsent) {
+    if (requireWorker) {
+      issues.push({ field: 'workerId', message: '请选择工人。' });
+    }
+  } else if (!isUuid(workerId)) {
+    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+  }
   return issues;
 }
 
 function validateMovementPatch(input) {
-  const present = ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg'].filter(
+  const present = ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg', 'workerId'].filter(
     (field) => input[field] !== undefined,
   );
   if (present.length === 0) {
     return [{ field: 'body', message: '至少需要提交一个业务字段。' }];
   }
   return validateMovementInput(input).filter((issue) => present.includes(issue.field));
+}
+
+function validateMovementBatchInput(input) {
+  const issues = [];
+  if (!isDirection(input.direction)) {
+    issues.push({ field: 'direction', message: '方向必须是 in 或 out。' });
+  }
+  if (!isOccurredOn(input.occurredOn)) {
+    issues.push({ field: 'occurredOn', message: '日期必须是 YYYY-MM-DD 的有效日期。' });
+  }
+  if (!isUuid(input.workerId)) {
+    issues.push({ field: 'workerId', message: '请选择工人。' });
+  }
+
+  const items = input.items;
+  if (!Array.isArray(items) || items.length === 0) {
+    issues.push({ field: 'items', message: '至少需要提交一条规格产量。' });
+    return issues;
+  }
+  if (items.length > MAX_BATCH_ITEMS) {
+    issues.push({ field: 'items', message: `一次最多提交 ${MAX_BATCH_ITEMS} 条规格产量。` });
+  }
+
+  items.forEach((raw, index) => {
+    const item = typeof raw === 'object' && raw !== null ? raw : {};
+    if (!isUuid(item.materialId)) {
+      issues.push({ field: `items[${index}].materialId`, message: '物料必须是主数据中的物料。' });
+    }
+    for (const issue of [
+      validateDecimalField(item, 'quantity', `第 ${index + 1} 条数量`),
+      validateDecimalField(item, 'weightKg', `第 ${index + 1} 条重量`),
+    ]) {
+      if (issue) {
+        issues.push({ field: `items[${index}].${issue.field}`, message: issue.message });
+      }
+    }
+  });
+  return issues;
+}
+
+function validateWorkerPatch(input) {
+  const present = ['name', 'active'].filter((field) => input[field] !== undefined);
+  if (present.length === 0) {
+    return [{ field: 'body', message: '至少需要提交一个字段。' }];
+  }
+  const issues = [];
+  if (input.name !== undefined) {
+    const message = validateWorkerName(input.name);
+    if (message) {
+      issues.push({ field: 'name', message });
+    }
+  }
+  if (input.active !== undefined && typeof input.active !== 'boolean') {
+    issues.push({ field: 'active', message: '启用状态必须是布尔值。' });
+  }
+  return issues;
+}
+
+function validateCreateUserInput(input) {
+  const issues = [];
+  for (const [field, validator] of [
+    ['username', validateUsername],
+    ['displayName', validateDisplayName],
+  ]) {
+    const message = validator(input[field]);
+    if (message) {
+      issues.push({ field, message });
+    }
+  }
+  if (!isRole(input.role)) {
+    issues.push({ field: 'role', message: '角色必须是 editor 或 viewer。' });
+  }
+  const passwordMessage = validatePassword(input.password);
+  if (passwordMessage) {
+    issues.push({ field: 'password', message: passwordMessage });
+  }
+  return issues;
+}
+
+function validateUserPatch(input) {
+  const present = ['displayName', 'role', 'enabled'].filter((field) => input[field] !== undefined);
+  if (present.length === 0) {
+    return [{ field: 'body', message: '至少需要提交一个字段。' }];
+  }
+  const issues = [];
+  if (input.displayName !== undefined) {
+    const message = validateDisplayName(input.displayName);
+    if (message) {
+      issues.push({ field: 'displayName', message });
+    }
+  }
+  if (input.role !== undefined && !isRole(input.role)) {
+    issues.push({ field: 'role', message: '角色必须是 editor 或 viewer。' });
+  }
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
+    issues.push({ field: 'enabled', message: '启用状态必须是布尔值。' });
+  }
+  return issues;
 }
 
 function validationError(message, details = {}) {
@@ -153,6 +331,14 @@ function unauthorized(message = '登录已失效，请重新登录。') {
 
 function notFound(message = '流水不存在或已删除。') {
   return new RequestError('NOT_FOUND', 404, message);
+}
+
+function forbidden(message) {
+  return new RequestError('FORBIDDEN', 403, message);
+}
+
+function throwValidationIssues(issues) {
+  throw validationError(issues[0].message, { field: issues[0].field, issues });
 }
 
 // ---------------------------------------------------------------------------
@@ -190,6 +376,73 @@ async function verifyPassword(password, storedHash) {
   return derived.length === expected.length && timingSafeEqual(derived, expected);
 }
 
+/**
+ * 生成与 scripts/lib/password.mjs 完全一致的哈希：
+ * scrypt$16384$8$1$<salt base64>$<derivedKey base64>
+ */
+async function hashPassword(password) {
+  const salt = randomBytes(16);
+  const derived = await scrypt(password, salt, 64, { N: 16384, r: 8, p: 1 });
+  return ['scrypt', 16384, 8, 1, salt.toString('base64'), derived.toString('base64')].join('$');
+}
+
+/**
+ * password_updated_at 统一转毫秒。平台可能回传字符串、Date 或秒级浮点，全部兜住。
+ * 无法解析时按「没有改密基线」，避免把正常账号误踢。
+ */
+function passwordUpdatedAtMs(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  let ms;
+  if (value instanceof Date) {
+    ms = value.getTime();
+  } else if (typeof value === 'number') {
+    ms = value >= 1e12 ? value : value * 1000;
+  } else {
+    ms = Date.parse(String(value));
+  }
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** 毫秒级 iat 优先，旧 Token 回退到秒级 iat；改密/改角色后旧会话立即失效。 */
+function assertTokenNotStale(payload, user) {
+  const updatedMs = passwordUpdatedAtMs(user.password_updated_at);
+  if (updatedMs === null) {
+    return;
+  }
+  if (typeof payload.iatMs === 'number') {
+    if (payload.iatMs < updatedMs) {
+      throw unauthorized();
+    }
+    return;
+  }
+  if (typeof payload.iat === 'number' && payload.iat < Math.floor(updatedMs / 1000)) {
+    throw unauthorized();
+  }
+}
+
+function normalizeClientType(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function requestClientType(req, body = {}) {
+  const fromBody = normalizeClientType(body.client);
+  const header = req.headers['x-client-type'];
+  const fromHeader = normalizeClientType(Array.isArray(header) ? header[0] : header);
+  // 任一口径声明 mobile 都按手机端收紧，避免两个来源不一致时绕过限制
+  if (fromBody === 'mobile' || fromHeader === 'mobile') {
+    return 'mobile';
+  }
+  return fromBody || fromHeader;
+}
+
+function assertMobileRole(clientType, user, message) {
+  if (clientType === 'mobile' && user.role !== 'viewer') {
+    throw forbidden(message);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // JWT（HS256，30 天；不做 refresh token）
 // ---------------------------------------------------------------------------
@@ -199,10 +452,12 @@ function base64UrlJson(value) {
 }
 
 function signToken(userId) {
-  const now = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const now = Math.floor(nowMs / 1000);
   const encoded = [
     base64UrlJson({ alg: 'HS256', typ: 'JWT' }),
-    base64UrlJson({ sub: userId, iat: now, exp: now + TOKEN_TTL_SECONDS }),
+    // iatMs 仅用于与 password_updated_at 做毫秒级比对，iat/exp 保持原有秒级语义
+    base64UrlJson({ sub: userId, iat: now, iatMs: nowMs, exp: now + TOKEN_TTL_SECONDS }),
   ].join('.');
   const signature = createHmac('sha256', JWT_SECRET).update(encoded).digest('base64url');
   return `${encoded}.${signature}`;
@@ -344,12 +599,21 @@ async function authenticate(req, store) {
   if (!user || user.enabled !== true) {
     throw unauthorized();
   }
+  const clientType = requestClientType(req);
+  assertMobileRole(clientType, user, '手机端仅限老板账号（viewer）访问。');
+  assertTokenNotStale(payload, user);
   return { id: user.id, displayName: user.display_name, role: user.role };
 }
 
 function requireEditor(user) {
   if (user.role !== 'editor') {
     throw new RequestError('FORBIDDEN', 403, '当前账号只能查看，不能修改数据。');
+  }
+}
+
+function requireViewer(user) {
+  if (user.role !== 'viewer') {
+    throw forbidden('仅老板账号（viewer）可以管理账号。');
   }
 }
 
@@ -398,6 +662,22 @@ function optionalDate(searchParams, field) {
   return raw;
 }
 
+function optionalWorkerId(searchParams) {
+  const raw = searchParams.get('workerId');
+  if (raw === null || raw === '') {
+    return undefined;
+  }
+  if (!isUuid(raw)) {
+    throw validationError('workerId 必须是有效的工人记录。', { field: 'workerId' });
+  }
+  return raw;
+}
+
+function parseIncludeInactive(searchParams) {
+  const raw = (searchParams.get('includeInactive') ?? '').trim().toLowerCase();
+  return raw === 'true' || raw === '1';
+}
+
 // ---------------------------------------------------------------------------
 // 行映射：numeric 全链路字符串，日期转固定格式
 // ---------------------------------------------------------------------------
@@ -413,6 +693,8 @@ function mapMovementRow(row) {
     occurredOn: row.occurred_on,
     materialId: row.material_id,
     materialName: row.material_name,
+    workerId: row.worker_id ?? null,
+    workerName: row.worker_name ?? null,
     quantity: row.quantity,
     weightKg: row.weight_kg,
     createdBy: row.created_by,
@@ -421,6 +703,28 @@ function mapMovementRow(row) {
     updatedByName: row.updated_by_name ?? '',
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
+  };
+}
+
+function mapWorkerRow(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    active: row.active,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+    deactivatedAt: row.deactivated_at == null ? null : toIsoString(row.deactivated_at),
+  };
+}
+
+function mapUserAccountRow(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    role: row.role,
+    enabled: row.enabled,
+    createdAt: toIsoString(row.created_at),
   };
 }
 
@@ -441,6 +745,9 @@ async function handleLogin(req, res, store) {
   if (!user || user.enabled !== true || !(await verifyPassword(password, user.password_hash))) {
     throw unauthorized('用户名或密码不正确。');
   }
+  // 手机端只允许老板（viewer）登录；body.client 与请求头任一命中 mobile 即生效
+  const clientType = requestClientType(req, body);
+  assertMobileRole(clientType, user, '手机端仅限老板账号（viewer）登录。');
   sendData(res, 200, {
     token: signToken(user.id),
     user: { id: user.id, displayName: user.display_name, role: user.role },
@@ -469,9 +776,18 @@ async function handleListMovements(req, res, searchParams, store) {
   const direction = optionalDirection(searchParams);
   const from = optionalDate(searchParams, 'from');
   const to = optionalDate(searchParams, 'to');
+  const workerId = optionalWorkerId(searchParams);
   const { page, pageSize } = normalizePageParams(searchParams);
 
-  const { items, total } = await store.listMovements({ keyword, direction, from, to, page, pageSize });
+  const { items, total } = await store.listMovements({
+    keyword,
+    direction,
+    from,
+    to,
+    workerId,
+    page,
+    pageSize,
+  });
   sendData(res, 200, {
     items: items.map(mapMovementRow),
     total,
@@ -484,9 +800,11 @@ async function handleCreateMovement(req, res, store) {
   const user = await authenticate(req, store);
   requireEditor(user);
   const body = await readJsonBody(req);
-  const issues = validateMovementInput(body);
+  const issues = validateMovementInput(body, {
+    requireWorker: isWorkerRequiredForDirection(body.direction),
+  });
   if (issues.length > 0) {
-    throw validationError(issues[0].message, { issues });
+    throwValidationIssues(issues);
   }
 
   const movement = await store.applyMovement({
@@ -495,10 +813,36 @@ async function handleCreateMovement(req, res, store) {
     direction: body.direction,
     occurredOn: body.occurredOn,
     materialId: body.materialId,
+    workerId: body.workerId,
     quantity: body.quantity,
     weightKg: body.weightKg,
   });
   sendData(res, 201, mapMovementRow(movement));
+}
+
+async function handleCreateMovementBatch(req, res, store) {
+  const user = await authenticate(req, store);
+  requireEditor(user);
+  const body = await readJsonBody(req);
+  const issues = validateMovementBatchInput(body);
+  if (issues.length > 0) {
+    throwValidationIssues(issues);
+  }
+
+  const items = body.items.map((item) => ({
+    materialId: item.materialId,
+    quantity: item.quantity,
+    weightKg: item.weightKg,
+  }));
+  const movements = await store.applyMovement({
+    op: 'create_batch',
+    actorId: user.id,
+    direction: body.direction,
+    occurredOn: body.occurredOn,
+    workerId: body.workerId,
+    items,
+  });
+  sendData(res, 201, (Array.isArray(movements) ? movements : []).map(mapMovementRow));
 }
 
 async function handleUpdateMovement(req, res, id, store) {
@@ -515,7 +859,7 @@ async function handleUpdateMovement(req, res, id, store) {
 
   // 只把提交了的字段带进服务端函数：未提交的字段保持原值（名称快照也不回写）
   const payload = { op: 'update', actorId: user.id, id };
-  for (const field of ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg']) {
+  for (const field of ['direction', 'occurredOn', 'materialId', 'workerId', 'quantity', 'weightKg']) {
     if (body[field] !== undefined) {
       payload[field] = body[field];
     }
@@ -531,6 +875,208 @@ async function handleDeleteMovement(req, res, id, store) {
     throw notFound();
   }
   await store.applyMovement({ op: 'delete', actorId: user.id, id });
+  sendData(res, 200, null);
+}
+
+// ---------------------------------------------------------------------------
+// 工人主数据与工人产量：editor / viewer 均可读写（权限只区分「能否登录/能否管账号」）
+// ---------------------------------------------------------------------------
+
+async function handleListWorkers(req, res, searchParams, store) {
+  await authenticate(req, store);
+  const keyword = optionalKeyword(searchParams);
+  const includeInactive = parseIncludeInactive(searchParams);
+  const items = await store.listWorkers({ keyword, includeInactive });
+  sendData(res, 200, { items: items.map(mapWorkerRow) });
+}
+
+async function handleCreateWorker(req, res, store) {
+  await authenticate(req, store);
+  const body = await readJsonBody(req);
+  const message = validateWorkerName(body.name);
+  if (message) {
+    throw validationError(message, { field: 'name' });
+  }
+  const created = await store.createWorker(body.name.trim());
+  sendData(res, 201, mapWorkerRow(created));
+}
+
+async function handleUpdateWorker(req, res, id, store) {
+  await authenticate(req, store);
+  if (!isUuid(id)) {
+    throw notFound('工人不存在。');
+  }
+  const body = await readJsonBody(req);
+  const issues = validateWorkerPatch(body);
+  if (issues.length > 0) {
+    throwValidationIssues(issues);
+  }
+  const patch = {};
+  if (body.name !== undefined) {
+    patch.name = body.name.trim();
+  }
+  if (body.active !== undefined) {
+    patch.active = body.active;
+  }
+  const updated = await store.updateWorker(id, patch);
+  if (!updated) {
+    throw notFound('工人不存在。');
+  }
+  sendData(res, 200, mapWorkerRow(updated));
+}
+
+async function handleDeleteWorker(req, res, id, store) {
+  await authenticate(req, store);
+  if (!isUuid(id)) {
+    throw notFound('工人不存在。');
+  }
+  const deleted = await store.deleteWorker(id);
+  if (!deleted) {
+    throw notFound('工人不存在。');
+  }
+  sendData(res, 200, null);
+}
+
+async function handleWorkerProduction(req, res, id, searchParams, store) {
+  await authenticate(req, store);
+  if (!isUuid(id)) {
+    throw notFound('工人不存在。');
+  }
+  const from = optionalDate(searchParams, 'from');
+  const to = optionalDate(searchParams, 'to');
+  const direction = optionalDirection(searchParams);
+
+  // 已离厂工人也允许查历史产量：这里只校验记录存在，不要求 active
+  const worker = await store.findWorker(id);
+  if (!worker) {
+    throw notFound('工人不存在。');
+  }
+  const { items, movements } = await store.workerProduction({ workerId: id, from, to, direction });
+  sendData(res, 200, {
+    worker: mapWorkerRow(worker),
+    from: from ?? null,
+    to: to ?? null,
+    direction: direction ?? null,
+    items: items.map((row) => ({
+      materialId: row.material_id,
+      materialName: row.material_name,
+      recordCount: row.record_count,
+      inQty: row.in_qty,
+      inWeight: row.in_weight,
+      outQty: row.out_qty,
+      outWeight: row.out_weight,
+    })),
+    movements: movements.map(mapMovementRow),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 账号与密码管理
+// ---------------------------------------------------------------------------
+
+async function handleChangePassword(req, res, store) {
+  const user = await authenticate(req, store);
+  const body = await readJsonBody(req);
+  const issues = [];
+  if (typeof body.currentPassword !== 'string' || body.currentPassword === '') {
+    issues.push({ field: 'currentPassword', message: '当前密码不能为空。' });
+  }
+  const passwordMessage = validatePassword(body.newPassword);
+  if (passwordMessage) {
+    issues.push({ field: 'newPassword', message: passwordMessage });
+  }
+  if (issues.length > 0) {
+    if (issues[0].field === 'newPassword') {
+      throw validationError(issues[0].message, { field: 'newPassword', issues });
+    }
+    throwValidationIssues(issues);
+  }
+
+  const credentials = await store.findUserCredentials(user.id);
+  if (!credentials || !(await verifyPassword(body.currentPassword, credentials.password_hash))) {
+    throw validationError('原密码不正确。', { field: 'currentPassword' });
+  }
+  await store.changePassword(user.id, await hashPassword(body.newPassword));
+  sendData(res, 200, null);
+}
+
+async function handleListUsers(req, res, store) {
+  const user = await authenticate(req, store);
+  requireViewer(user);
+  const items = await store.listUsers();
+  sendData(res, 200, { items: items.map(mapUserAccountRow) });
+}
+
+async function handleCreateUser(req, res, store) {
+  const user = await authenticate(req, store);
+  requireViewer(user);
+  const body = await readJsonBody(req);
+  const issues = validateCreateUserInput(body);
+  if (issues.length > 0) {
+    throwValidationIssues(issues);
+  }
+
+  const created = await store.createUser({
+    username: body.username.trim(),
+    displayName: body.displayName.trim(),
+    role: body.role,
+    passwordHash: await hashPassword(body.password),
+  });
+  if (!created) {
+    throw validationError('用户名已存在。', { field: 'username' });
+  }
+  sendData(res, 201, mapUserAccountRow(created));
+}
+
+async function handleUpdateUser(req, res, id, store) {
+  const user = await authenticate(req, store);
+  requireViewer(user);
+  if (!isUuid(id)) {
+    throw notFound('账号不存在。');
+  }
+  const body = await readJsonBody(req);
+  const issues = validateUserPatch(body);
+  if (issues.length > 0) {
+    throwValidationIssues(issues);
+  }
+
+  const patch = {};
+  if (body.displayName !== undefined) {
+    patch.displayName = body.displayName.trim();
+  }
+  if (body.role !== undefined) {
+    patch.role = body.role;
+  }
+  if (body.enabled !== undefined) {
+    patch.enabled = body.enabled;
+  }
+  const result = await store.updateUser(id, patch);
+  if (result.status === 'not_found') {
+    throw notFound('账号不存在。');
+  }
+  if (result.status === 'last_viewer') {
+    throw validationError('至少需要保留一个启用的老板账号。', {
+      field: body.enabled === false ? 'enabled' : 'role',
+    });
+  }
+  sendData(res, 200, mapUserAccountRow(result.row));
+}
+
+async function handleResetUserPassword(req, res, id, store) {
+  const user = await authenticate(req, store);
+  requireViewer(user);
+  if (!isUuid(id)) {
+    throw notFound('账号不存在。');
+  }
+  const body = await readJsonBody(req);
+  const message = validatePassword(body.newPassword);
+  if (message) {
+    throw validationError(message, { field: 'newPassword' });
+  }
+  const updated = await store.resetUserPassword(id, await hashPassword(body.newPassword));
+  if (!updated) {
+    throw notFound('账号不存在。');
+  }
   sendData(res, 200, null);
 }
 
@@ -603,6 +1149,15 @@ async function handleQuickMaterials(req, res, searchParams, store) {
   });
 }
 
+function decodePathId(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    // 非法百分号转义按不存在处理，不把 URIError 抛成 500
+    throw notFound();
+  }
+}
+
 async function handleRequest(req, res, store) {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -610,6 +1165,9 @@ async function handleRequest(req, res, store) {
 
   if (method === 'POST' && path === '/auth/login') {
     return handleLogin(req, res, store);
+  }
+  if (method === 'POST' && path === '/auth/change-password') {
+    return handleChangePassword(req, res, store);
   }
   if (method === 'GET' && path === '/health') {
     return handleHealth(res, store);
@@ -622,15 +1180,12 @@ async function handleRequest(req, res, store) {
       return handleCreateMovement(req, res, store);
     }
   }
+  if (method === 'POST' && path === '/movements/batch') {
+    return handleCreateMovementBatch(req, res, store);
+  }
   const movementMatch = /^\/movements\/([^/]+)$/.exec(path);
   if (movementMatch) {
-    let id;
-    try {
-      id = decodeURIComponent(movementMatch[1]);
-    } catch {
-      // 非法百分号转义按不存在处理，不把 URIError 抛成 500
-      throw notFound();
-    }
+    const id = decodePathId(movementMatch[1]);
     if (method === 'PATCH') {
       return handleUpdateMovement(req, res, id, store);
     }
@@ -638,6 +1193,53 @@ async function handleRequest(req, res, store) {
       return handleDeleteMovement(req, res, id, store);
     }
   }
+
+  if (path === '/workers') {
+    if (method === 'GET') {
+      return handleListWorkers(req, res, url.searchParams, store);
+    }
+    if (method === 'POST') {
+      return handleCreateWorker(req, res, store);
+    }
+  }
+  const workerProductionMatch = /^\/workers\/([^/]+)\/production$/.exec(path);
+  if (method === 'GET' && workerProductionMatch) {
+    return handleWorkerProduction(
+      req,
+      res,
+      decodePathId(workerProductionMatch[1]),
+      url.searchParams,
+      store,
+    );
+  }
+  const workerMatch = /^\/workers\/([^/]+)$/.exec(path);
+  if (workerMatch) {
+    const id = decodePathId(workerMatch[1]);
+    if (method === 'PATCH') {
+      return handleUpdateWorker(req, res, id, store);
+    }
+    if (method === 'DELETE') {
+      return handleDeleteWorker(req, res, id, store);
+    }
+  }
+
+  if (path === '/users') {
+    if (method === 'GET') {
+      return handleListUsers(req, res, store);
+    }
+    if (method === 'POST') {
+      return handleCreateUser(req, res, store);
+    }
+  }
+  const userResetMatch = /^\/users\/([^/]+)\/reset-password$/.exec(path);
+  if (method === 'POST' && userResetMatch) {
+    return handleResetUserPassword(req, res, decodePathId(userResetMatch[1]), store);
+  }
+  const userMatch = /^\/users\/([^/]+)$/.exec(path);
+  if (method === 'PATCH' && userMatch) {
+    return handleUpdateUser(req, res, decodePathId(userMatch[1]), store);
+  }
+
   if (method === 'GET' && path === '/stock') {
     return handleListStock(req, res, url.searchParams, store);
   }

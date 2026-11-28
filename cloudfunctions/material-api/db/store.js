@@ -16,6 +16,9 @@ export function literal(value) {
   if (value === null || value === undefined) {
     return 'null';
   }
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
   if (typeof value === 'number') {
     if (!Number.isInteger(value)) {
       throw new TypeError(`SQL 数字字面量只支持整数，收到 ${value}`);
@@ -59,6 +62,8 @@ const MOVEMENT_COLUMNS = `m.id,
        to_char(m.occurred_on, 'YYYY-MM-DD') as occurred_on,
        m.material_id,
        m.material_name,
+       m.worker_id,
+       m.worker_name,
        m.quantity::numeric(18,3)::text as quantity,
        m.weight_kg::numeric(18,3)::text as weight_kg,
        m.created_by,
@@ -70,6 +75,23 @@ const MOVEMENT_COLUMNS = `m.id,
 
 const MOVEMENT_JOINS = `left join users created_user on created_user.id = m.created_by
        left join users updated_user on updated_user.id = m.updated_by`;
+
+const WORKER_COLUMNS = `w.id,
+       w.name,
+       w.active,
+       to_char(w.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+       to_char(w.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as updated_at,
+       case
+         when w.deactivated_at is null then null
+         else to_char(w.deactivated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+       end as deactivated_at`;
+
+const USER_COLUMNS = `u.id,
+       u.username,
+       u.display_name,
+       u.role,
+       u.enabled,
+       to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at`;
 
 export function createStore(db) {
   if (!db || typeof db.query !== 'function') {
@@ -88,24 +110,38 @@ export function createStore(db) {
 
     async findActiveUser(userId) {
       const { rows } = await query(
-        `select id, display_name, role, enabled from users where id = ${uuidLiteral(userId)}`,
+        `select id, display_name, role, enabled, password_updated_at
+           from users
+          where id = ${uuidLiteral(userId)}`,
       );
       return rows[0] ?? null;
     },
 
     async findUserForLogin(username) {
       const { rows } = await query(
-        `select id, password_hash, display_name, role, enabled
+        `select id, password_hash, display_name, role, enabled, password_updated_at
            from users
           where username = ${literal(username)}`,
       );
       return rows[0] ?? null;
     },
 
-    async listMovements({ keyword, direction, from, to, page, pageSize }) {
+    async findUserCredentials(userId) {
+      const { rows } = await query(
+        `select id, password_hash, password_updated_at
+           from users
+          where id = ${uuidLiteral(userId)}`,
+      );
+      return rows[0] ?? null;
+    },
+
+    async listMovements({ keyword, direction, from, to, workerId, page, pageSize }) {
       const conditions = ['m.deleted_at is null'];
       if (keyword !== '') {
-        conditions.push(`position(lower(${literal(keyword)}) in lower(m.material_name)) > 0`);
+        conditions.push(
+          `(position(lower(${literal(keyword)}) in lower(m.material_name)) > 0
+           or position(lower(${literal(keyword)}) in lower(coalesce(m.worker_name, ''))) > 0)`,
+        );
       }
       if (direction !== undefined) {
         conditions.push(`m.direction = ${literal(direction)}`);
@@ -115,6 +151,9 @@ export function createStore(db) {
       }
       if (to !== undefined) {
         conditions.push(`m.occurred_on <= ${dateLiteral(to)}`);
+      }
+      if (workerId !== undefined) {
+        conditions.push(`m.worker_id = ${uuidLiteral(workerId)}`);
       }
       const whereSql = conditions.join(' and ');
 
@@ -242,6 +281,251 @@ export function createStore(db) {
           limit 10`,
       );
       return rows;
+    },
+
+    async listWorkers({ keyword, includeInactive }) {
+      const conditions = [];
+      if (!includeInactive) {
+        conditions.push('w.active = true');
+      }
+      if (keyword !== '') {
+        conditions.push(`position(lower(${literal(keyword)}) in lower(w.name)) > 0`);
+      }
+      const whereSql = conditions.length > 0 ? `where ${conditions.join(' and ')}` : '';
+      const { rows } = await query(
+        `select ${WORKER_COLUMNS}
+           from workers w
+           ${whereSql}
+          order by w.active desc, w.created_at asc, w.id asc`,
+      );
+      return rows;
+    },
+
+    async findWorker(workerId) {
+      const { rows } = await query(
+        `select ${WORKER_COLUMNS}
+           from workers w
+          where w.id = ${uuidLiteral(workerId)}`,
+      );
+      return rows[0] ?? null;
+    },
+
+    async createWorker(name) {
+      const { rows } = await query(
+        `with inserted as (
+           insert into workers (name)
+           values (${literal(name)})
+           returning *
+         )
+         select ${WORKER_COLUMNS} from inserted w`,
+      );
+      return rows[0] ?? null;
+    },
+
+    async updateWorker(workerId, { name, active }) {
+      const assignments = ['updated_at = now()'];
+      if (name !== undefined) {
+        assignments.push(`name = ${literal(name)}`);
+      }
+      if (active !== undefined) {
+        assignments.push(`active = ${literal(active)}`);
+        assignments.push(`deactivated_at = ${active ? 'null' : 'now()'}`);
+      }
+      const { rows } = await query(
+        `with updated as (
+           update workers
+              set ${assignments.join(', ')}
+            where id = ${uuidLiteral(workerId)}
+           returning *
+         )
+         select ${WORKER_COLUMNS} from updated w`,
+      );
+      return rows[0] ?? null;
+    },
+
+    async deleteWorker(workerId) {
+      const { rows } = await query(
+        `with updated as (
+           update workers
+              set active = false,
+                  deactivated_at = now(),
+                  updated_at = now()
+            where id = ${uuidLiteral(workerId)}
+           returning 1 as done
+         )
+         select count(*)::int as count from updated`,
+      );
+      return (rows[0]?.count ?? 0) > 0;
+    },
+
+    /** 工人产量：按未删除流水聚合（material 当前主数据名）并返回同条件的流水明细。 */
+    async workerProduction({ workerId, from, to, direction }) {
+      const conditions = ['m.deleted_at is null', `m.worker_id = ${uuidLiteral(workerId)}`];
+      if (direction !== undefined) {
+        conditions.push(`m.direction = ${literal(direction)}`);
+      }
+      if (from !== undefined) {
+        conditions.push(`m.occurred_on >= ${dateLiteral(from)}`);
+      }
+      if (to !== undefined) {
+        conditions.push(`m.occurred_on <= ${dateLiteral(to)}`);
+      }
+      const whereSql = conditions.join(' and ');
+
+      const aggregateResult = await query(
+        `select m.material_id,
+                mat.name as material_name,
+                count(*)::int as record_count,
+                sum(case when m.direction = 'in' then m.quantity else 0 end)::numeric(18,3)::text as in_qty,
+                sum(case when m.direction = 'in' then m.weight_kg else 0 end)::numeric(18,3)::text as in_weight,
+                sum(case when m.direction = 'out' then m.quantity else 0 end)::numeric(18,3)::text as out_qty,
+                sum(case when m.direction = 'out' then m.weight_kg else 0 end)::numeric(18,3)::text as out_weight
+           from movements m
+           join materials mat on mat.id = m.material_id
+          where ${whereSql}
+          group by m.material_id, mat.name
+          order by mat.name asc, m.material_id asc`,
+      );
+      const movementResult = await query(
+        `select ${MOVEMENT_COLUMNS}
+           from movements m
+           ${MOVEMENT_JOINS}
+          where ${whereSql}
+          order by m.occurred_on desc, m.created_at desc, m.id desc`,
+      );
+      return { items: aggregateResult.rows, movements: movementResult.rows };
+    },
+
+    async listUsers() {
+      const { rows } = await query(
+        `select ${USER_COLUMNS}
+           from users u
+          order by u.created_at asc, u.id asc`,
+      );
+      return rows;
+    },
+
+    async createUser({ username, displayName, role, passwordHash }) {
+      // 用户名冲突用 on conflict 收敛成空结果，上层统一报 400（details.field=username）
+      const { rows } = await query(
+        `with inserted as (
+           insert into users (username, password_hash, display_name, role)
+           values (
+             ${literal(username)},
+             ${literal(passwordHash)},
+             ${literal(displayName)},
+             ${literal(role)}
+           )
+           on conflict (username) do nothing
+           returning *
+         )
+         select ${USER_COLUMNS} from inserted u`,
+      );
+      return rows[0] ?? null;
+    },
+
+    /**
+     * 账号更新：单条 SQL 内完成「目标读取 → 最后老板保护 → 更新」。
+     * 保护条件与更新条件共用同一快照，避免并发降级把最后一个 viewer 也降掉。
+     */
+    async updateUser(userId, { displayName, role, enabled }) {
+      const nextDisplayName =
+        displayName === undefined ? 'null::text' : `${literal(displayName)}::text`;
+      const nextRole = role === undefined ? 'null::text' : `${literal(role)}::text`;
+      const nextEnabled = enabled === undefined ? 'null::boolean' : `${literal(enabled)}::boolean`;
+      const { rows } = await query(
+        `with target as (
+           select u.id,
+                  u.role,
+                  u.enabled,
+                  ${nextDisplayName} as next_display_name,
+                  ${nextRole} as next_role,
+                  ${nextEnabled} as next_enabled
+             from users u
+            where u.id = ${uuidLiteral(userId)}
+         ), decision as (
+           select case
+                    when not exists (select 1 from target) then 'not_found'
+                    when exists (
+                      select 1
+                        from target t
+                       where t.enabled
+                         and t.role = 'viewer'
+                         and (
+                           coalesce(t.next_role, t.role) <> 'viewer'
+                           or coalesce(t.next_enabled, t.enabled) = false
+                         )
+                         and not exists (
+                           select 1
+                             from users other
+                            where other.id <> t.id
+                              and other.enabled = true
+                              and other.role = 'viewer'
+                         )
+                    ) then 'last_viewer'
+                    else 'ok'
+                  end as status
+         ), updated as (
+           update users u
+              set display_name = coalesce(t.next_display_name, u.display_name),
+                  role = coalesce(t.next_role, u.role),
+                  enabled = coalesce(t.next_enabled, u.enabled),
+                  password_updated_at = case
+                    when t.next_role is not null and t.next_role is distinct from u.role then now()
+                    when t.next_enabled = false and u.enabled = true then now()
+                    else u.password_updated_at
+                  end
+             from target t
+            where u.id = t.id
+              and (select status from decision) = 'ok'
+           returning u.*
+         )
+         select d.status,
+                u.id,
+                u.username,
+                u.display_name,
+                u.role,
+                u.enabled,
+                to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at
+           from decision d
+           left join updated u on true`,
+      );
+      const row = rows[0];
+      if (!row || row.status === 'not_found') {
+        return { status: 'not_found', row: null };
+      }
+      if (row.status === 'last_viewer') {
+        return { status: 'last_viewer', row: null };
+      }
+      return { status: 'ok', row };
+    },
+
+    async changePassword(userId, passwordHash) {
+      const { rows } = await query(
+        `with updated as (
+           update users
+              set password_hash = ${literal(passwordHash)},
+                  password_updated_at = now()
+            where id = ${uuidLiteral(userId)}
+           returning 1 as done
+         )
+         select count(*)::int as count from updated`,
+      );
+      return (rows[0]?.count ?? 0) > 0;
+    },
+
+    async resetUserPassword(userId, passwordHash) {
+      const { rows } = await query(
+        `with updated as (
+           update users
+              set password_hash = ${literal(passwordHash)},
+                  password_updated_at = now()
+            where id = ${uuidLiteral(userId)}
+           returning 1 as done
+         )
+         select count(*)::int as count from updated`,
+      );
+      return (rows[0]?.count ?? 0) > 0;
     },
 
     /** §6 写事务：整条写路径＝一次 ExecutePGSql 调用内的 apply_movement()，单事务、可回滚。 */

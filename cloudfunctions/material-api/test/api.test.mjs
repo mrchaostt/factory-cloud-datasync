@@ -151,7 +151,9 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
   }
 
   async function createMovement(token, body) {
-    return request('POST', '/movements', { token, body });
+    // 二期要求工人必填：历史用例默认带主录入工人，需要验证缺省时用 request 直接发原始 body
+    const payload = 'workerId' in body ? body : { ...body, workerId: defaultWorkerId };
+    return request('POST', '/movements', { token, body: payload });
   }
 
   async function stockOf(materialId, token = editorToken) {
@@ -182,6 +184,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   let editorToken;
   let viewerToken;
+  let defaultWorkerId;
 
   await t.test('登录：复用 scrypt 格式，签发 30 天 JWT', async () => {
     const result = await request('POST', '/auth/login', {
@@ -286,6 +289,55 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(viewerStats.status, 200);
   });
 
+  await t.test('手机端限制：editor 登录与访问均 403，viewer 正常放行', async () => {
+    const editorMobileLogin = await request('POST', '/auth/login', {
+      body: { username: 'editor_t', password: 'editor-pass-1', client: 'MOBILE' },
+    });
+    assert.equal(editorMobileLogin.status, 403);
+    assert.equal(editorMobileLogin.body.error.code, 'FORBIDDEN');
+    assert.equal(editorMobileLogin.body.error.message, '手机端仅限老板账号（viewer）登录。');
+
+    // 只带请求头（值为任意大小写）同样拦截
+    const headerOnly = await request('POST', '/auth/login', {
+      headers: { 'X-Client-Type': 'Mobile' },
+      body: { username: 'editor_t', password: 'editor-pass-1' },
+    });
+    assert.equal(headerOnly.status, 403);
+    assert.equal(headerOnly.body.error.code, 'FORBIDDEN');
+
+    const editorMobileAccess = await request('GET', '/workers', {
+      token: editorToken,
+      headers: { 'x-client-type': 'mobile' },
+    });
+    assert.equal(editorMobileAccess.status, 403);
+    assert.equal(editorMobileAccess.body.error.code, 'FORBIDDEN');
+    assert.match(editorMobileAccess.body.error.message, /手机端/);
+
+    const editorDesktopAccess = await request('GET', '/workers', {
+      token: editorToken,
+      headers: { 'x-client-type': 'desktop' },
+    });
+    assert.equal(editorDesktopAccess.status, 200);
+
+    const viewerMobileLogin = await request('POST', '/auth/login', {
+      headers: { 'X-Client-Type': 'mobile' },
+      body: { username: 'viewer_t', password: 'viewer-pass-1' },
+    });
+    assert.equal(viewerMobileLogin.status, 200, viewerMobileLogin.text);
+    assert.equal(viewerMobileLogin.body.data.user.role, 'viewer');
+    const viewerMobileToken = viewerMobileLogin.body.data.token;
+    const viewerMobileAccess = await request('GET', '/workers', {
+      token: viewerMobileToken,
+      headers: { 'x-client-type': 'mobile' },
+    });
+    assert.equal(viewerMobileAccess.status, 200);
+    const viewerMobileUsers = await request('GET', '/users', {
+      token: viewerMobileToken,
+      headers: { 'x-client-type': 'mobile' },
+    });
+    assert.equal(viewerMobileUsers.status, 200);
+  });
+
   const materials = {};
 
   await t.test('物料主数据：trim、名称唯一、子串查询、仅 editor 可写', async () => {
@@ -327,6 +379,152 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(anonymous.status, 401);
   });
 
+  const workers = {};
+
+  await t.test('工人主数据：重名允许、名称 trim、软删离厂、viewer 可写', async () => {
+    const created = await request('POST', '/workers', {
+      token: editorToken,
+      body: { name: '  王师傅  ' },
+    });
+    assert.equal(created.status, 201, created.text);
+    workers.main = created.body.data;
+    assert.equal(workers.main.name, '王师傅');
+    assert.equal(workers.main.active, true);
+    assert.equal(workers.main.deactivatedAt, null);
+    assert.match(workers.main.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(workers.main.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    const viewerCreated = await request('POST', '/workers', {
+      token: viewerToken,
+      body: { name: ' 李师傅 ' },
+    });
+    assert.equal(viewerCreated.status, 201, viewerCreated.text);
+    workers.second = viewerCreated.body.data;
+    assert.equal(workers.second.name, '李师傅');
+
+    // 工人允许重名：同名再建一条也成功
+    const duplicated = await request('POST', '/workers', {
+      token: editorToken,
+      body: { name: '王师傅' },
+    });
+    assert.equal(duplicated.status, 201, duplicated.text);
+    workers.duplicate = duplicated.body.data;
+    assert.equal(workers.duplicate.name, '王师傅');
+    assert.notEqual(workers.duplicate.id, workers.main.id);
+
+    workers.temp = (
+      await request('POST', '/workers', { token: editorToken, body: { name: '临时工人' } })
+    ).body.data;
+
+    for (const badName of ['', '   ', 'x'.repeat(51), 42, null]) {
+      const bad = await request('POST', '/workers', { token: editorToken, body: { name: badName } });
+      assert.equal(bad.status, 400, `应拒绝工人姓名：${String(badName)}`);
+      assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
+      assert.equal(bad.body.error.details.field, 'name');
+    }
+
+    const defaultList = await request('GET', '/workers', { token: editorToken });
+    assert.equal(defaultList.status, 200);
+    assert.deepEqual(Object.keys(defaultList.body.data), ['items']);
+    assert.equal(defaultList.body.data.items.length, 4);
+    assert.ok(defaultList.body.data.items.every((row) => row.active === true));
+    assert.deepEqual(
+      defaultList.body.data.items.map((row) => row.id).sort(),
+      [workers.main.id, workers.second.id, workers.duplicate.id, workers.temp.id].sort(),
+    );
+
+    const keyword = await request('GET', `/workers?keyword=${encodeURIComponent('王师傅')}`, {
+      token: viewerToken,
+    });
+    assert.equal(keyword.status, 200);
+    assert.deepEqual(
+      keyword.body.data.items.map((row) => row.id).sort(),
+      [workers.main.id, workers.duplicate.id].sort(),
+    );
+
+    // 改名（viewer 也可以写）
+    const renamed = await request('PATCH', `/workers/${workers.duplicate.id}`, {
+      token: viewerToken,
+      body: { name: '  王师傅改  ' },
+    });
+    assert.equal(renamed.status, 200, renamed.text);
+    assert.equal(renamed.body.data.name, '王师傅改');
+    assert.equal(renamed.body.data.active, true);
+
+    // 停用离厂 + 复职
+    const deactivated = await request('PATCH', `/workers/${workers.second.id}`, {
+      token: editorToken,
+      body: { active: false },
+    });
+    assert.equal(deactivated.status, 200, deactivated.text);
+    assert.equal(deactivated.body.data.active, false);
+    assert.ok(deactivated.body.data.deactivatedAt);
+    const afterDeactivate = await request('GET', '/workers', { token: editorToken });
+    assert.equal(
+      afterDeactivate.body.data.items.some((row) => row.id === workers.second.id),
+      false,
+    );
+    const allAfterDeactivate = await request('GET', '/workers?includeInactive=true', {
+      token: editorToken,
+    });
+    const inactiveRow = allAfterDeactivate.body.data.items.find((row) => row.id === workers.second.id);
+    assert.equal(inactiveRow.active, false);
+    assert.ok(inactiveRow.deactivatedAt);
+
+    const reactivated = await request('PATCH', `/workers/${workers.second.id}`, {
+      token: editorToken,
+      body: { active: true },
+    });
+    assert.equal(reactivated.status, 200, reactivated.text);
+    assert.equal(reactivated.body.data.active, true);
+    assert.equal(reactivated.body.data.deactivatedAt, null);
+
+    // 软删除：保留记录但离厂，列表默认排除；历史流水不受影响
+    const deleted = await request('DELETE', `/workers/${workers.temp.id}`, { token: editorToken });
+    assert.equal(deleted.status, 200, deleted.text);
+    assert.equal(deleted.body.data, null);
+    const afterDelete = await request('GET', '/workers?includeInactive=true', { token: editorToken });
+    const deletedRow = afterDelete.body.data.items.find((row) => row.id === workers.temp.id);
+    assert.equal(deletedRow.active, false);
+    assert.ok(deletedRow.deactivatedAt);
+    const activeCount = afterDelete.body.data.items.filter((row) => row.active).length;
+    assert.ok(afterDelete.body.data.items.slice(0, activeCount).every((row) => row.active));
+    assert.ok(afterDelete.body.data.items.slice(activeCount).every((row) => row.active === false));
+
+    // 二次删除仍视为记录存在（幂等），未知 id 才是 404
+    const deleteAgain = await request('DELETE', `/workers/${workers.temp.id}`, {
+      token: editorToken,
+    });
+    assert.equal(deleteAgain.status, 200);
+    for (const method of ['PATCH', 'DELETE']) {
+      const missing = await request(method, '/workers/11111111-1111-4111-8111-111111111111', {
+        token: editorToken,
+        body: method === 'PATCH' ? { name: '未知' } : undefined,
+      });
+      assert.equal(missing.status, 404);
+      assert.equal(missing.body.error.code, 'NOT_FOUND');
+    }
+    const badId = await request('DELETE', '/workers/not-a-uuid', { token: editorToken });
+    assert.equal(badId.status, 404);
+    const badNamePatch = await request('PATCH', `/workers/${workers.main.id}`, {
+      token: editorToken,
+      body: { name: '   ' },
+    });
+    assert.equal(badNamePatch.status, 400);
+    const emptyPatch = await request('PATCH', `/workers/${workers.main.id}`, {
+      token: editorToken,
+      body: {},
+    });
+    assert.equal(emptyPatch.status, 400);
+    const badActive = await request('PATCH', `/workers/${workers.main.id}`, {
+      token: editorToken,
+      body: { active: 'false' },
+    });
+    assert.equal(badActive.status, 400);
+
+    defaultWorkerId = workers.main.id;
+  });
+
   await t.test('新增入库：服务端校验、名称快照与 numeric 字符串', async () => {
     const created = await createMovement(editorToken, {
       direction: 'in',
@@ -343,6 +541,8 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(movement.occurredOn, day.m10);
     assert.equal(movement.materialId, materials.steel2.id);
     assert.equal(movement.materialName, '钢丝2.0');
+    assert.equal(movement.workerId, defaultWorkerId);
+    assert.equal(movement.workerName, '王师傅');
     assert.equal(movement.quantity, '10.000');
     assert.equal(movement.weightKg, '20.500');
     assert.equal(typeof movement.quantity, 'string');
@@ -998,6 +1198,333 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const stock = await stockOf(material.id);
     assert.equal(stock.balanceQty, '123456789.001');
     assert.equal(stock.balanceWeight, '0.001');
+  });
+
+  await t.test('流水批量录入、按工人筛选与快照保留、工人产量统计', async () => {
+    const prodWorker = (
+      await request('POST', '/workers', { token: editorToken, body: { name: '赵产量' } })
+    ).body.data;
+    const otherWorker = (
+      await request('POST', '/workers', { token: editorToken, body: { name: '钱辅助' } })
+    ).body.data;
+    const matA = await createMaterial('产量规格A');
+    const matB = await createMaterial('产量规格B');
+
+    // 单条缺少 workerId 被拒绝
+    const missingWorker = await request('POST', '/movements', {
+      token: editorToken,
+      body: {
+        direction: 'in',
+        occurredOn: day.m5,
+        materialId: matA.id,
+        quantity: '1',
+        weightKg: '1',
+      },
+    });
+    assert.equal(missingWorker.status, 400);
+    assert.equal(missingWorker.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(missingWorker.body.error.details.field, 'workerId');
+
+    // 批量入库成功：一次提交 2 个规格
+    const batchIn = await request('POST', '/movements/batch', {
+      token: editorToken,
+      body: {
+        direction: 'in',
+        occurredOn: day.m5,
+        workerId: prodWorker.id,
+        items: [
+          { materialId: matA.id, quantity: '10', weightKg: '20.5' },
+          { materialId: matB.id, quantity: '5', weightKg: '12' },
+        ],
+      },
+    });
+    assert.equal(batchIn.status, 201, batchIn.text);
+    assert.equal(batchIn.body.data.length, 2);
+    assert.equal(batchIn.body.data[0].workerId, prodWorker.id);
+    assert.equal(batchIn.body.data[0].workerName, '赵产量');
+    assert.equal(batchIn.body.data[0].materialId, matA.id);
+    assert.equal(batchIn.body.data[1].materialId, matB.id);
+
+    // 同一工人再录入一条 matA 出库（不同日期）
+    const outOne = await createMovement(editorToken, {
+      direction: 'out',
+      occurredOn: day.m2,
+      materialId: matA.id,
+      workerId: prodWorker.id,
+      quantity: '3',
+      weightKg: '6.5',
+    });
+    assert.equal(outOne.status, 201, outOne.text);
+
+    // 另一位工人录入 matA 入库，确认按 workerId 不会串数据
+    const otherIn = await createMovement(editorToken, {
+      direction: 'in',
+      occurredOn: day.m5,
+      materialId: matA.id,
+      workerId: otherWorker.id,
+      quantity: '4',
+      weightKg: '8',
+    });
+    assert.equal(otherIn.status, 201, otherIn.text);
+
+    // 批量出库致负结存：整单回滚（matA 够、matB 不够 -> 两条都不落库）
+    const batchFail = await request('POST', '/movements/batch', {
+      token: editorToken,
+      body: {
+        direction: 'out',
+        occurredOn: day.m1,
+        workerId: prodWorker.id,
+        items: [
+          { materialId: matA.id, quantity: '1', weightKg: '1' },
+          { materialId: matB.id, quantity: '99', weightKg: '1' },
+        ],
+      },
+    });
+    assert.equal(batchFail.status, 409);
+    assert.equal(batchFail.body.error.code, 'INSUFFICIENT_STOCK');
+    assert.equal((await stockOf(matA.id)).balanceQty, '11.000');
+    assert.equal((await stockOf(matB.id)).balanceQty, '5.000');
+
+    // viewer 不能批量录入
+    const viewerBatch = await request('POST', '/movements/batch', {
+      token: viewerToken,
+      body: {
+        direction: 'in',
+        occurredOn: day.m1,
+        workerId: prodWorker.id,
+        items: [{ materialId: matA.id, quantity: '1', weightKg: '1' }],
+      },
+    });
+    assert.equal(viewerBatch.status, 403);
+
+    // GET /movements 按 workerId 与工人名 keyword 查询
+    const byWorkerId = await request('GET', `/movements?workerId=${prodWorker.id}`, { token: editorToken });
+    assert.equal(byWorkerId.status, 200);
+    assert.equal(byWorkerId.body.data.total, 3);
+    assert.ok(byWorkerId.body.data.items.every((row) => row.workerId === prodWorker.id));
+    assert.ok(byWorkerId.body.data.items.every((row) => row.workerName === '赵产量'));
+
+    const byWorkerKeyword = await request(
+      'GET',
+      `/movements?keyword=${encodeURIComponent('赵产量')}`,
+      { token: viewerToken },
+    );
+    assert.equal(byWorkerKeyword.status, 200);
+    assert.equal(byWorkerKeyword.body.data.total, 3);
+
+    const badWorkerIdQuery = await request('GET', '/movements?workerId=not-a-uuid', { token: editorToken });
+    assert.equal(badWorkerIdQuery.status, 400);
+
+    // 工人改名并离厂：历史流水快照不变，离厂后仍可查历史产量
+    const renamed = await request('PATCH', `/workers/${prodWorker.id}`, {
+      token: editorToken,
+      body: { name: '赵产量新名' },
+    });
+    assert.equal(renamed.status, 200);
+    const deactivated = await request('DELETE', `/workers/${prodWorker.id}`, { token: editorToken });
+    assert.equal(deactivated.status, 200);
+
+    const afterLeaveMovements = await request('GET', `/movements?workerId=${prodWorker.id}`, {
+      token: editorToken,
+    });
+    assert.equal(afterLeaveMovements.status, 200);
+    assert.ok(afterLeaveMovements.body.data.items.every((row) => row.workerName === '赵产量'));
+
+    // 离厂工人不能再用于新增流水
+    const inactiveCreate = await createMovement(editorToken, {
+      direction: 'in',
+      occurredOn: day.m1,
+      materialId: matA.id,
+      workerId: prodWorker.id,
+      quantity: '1',
+      weightKg: '1',
+    });
+    assert.equal(inactiveCreate.status, 400);
+    assert.equal(inactiveCreate.body.error.details.field, 'workerId');
+
+    // GET /workers/:id/production：全量 + 日期/方向过滤
+    const prodAll = await request('GET', `/workers/${prodWorker.id}/production`, { token: viewerToken });
+    assert.equal(prodAll.status, 200, prodAll.text);
+    assert.equal(prodAll.body.data.worker.id, prodWorker.id);
+    assert.equal(prodAll.body.data.worker.name, '赵产量新名');
+    assert.equal(prodAll.body.data.worker.active, false);
+    assert.equal(prodAll.body.data.from, null);
+    assert.equal(prodAll.body.data.to, null);
+    assert.equal(prodAll.body.data.direction, null);
+    assert.equal(prodAll.body.data.movements.length, 3);
+    assert.equal(prodAll.body.data.items.length, 2);
+    const itemA = prodAll.body.data.items.find((row) => row.materialId === matA.id);
+    assert.deepEqual(itemA, {
+      materialId: matA.id,
+      materialName: '产量规格A',
+      recordCount: 2,
+      inQty: '10.000',
+      inWeight: '20.500',
+      outQty: '3.000',
+      outWeight: '6.500',
+    });
+
+    const prodFiltered = await request(
+      'GET',
+      `/workers/${prodWorker.id}/production?from=${day.m3}&to=${day.m1}&direction=out`,
+      { token: editorToken },
+    );
+    assert.equal(prodFiltered.status, 200, prodFiltered.text);
+    assert.equal(prodFiltered.body.data.from, day.m3);
+    assert.equal(prodFiltered.body.data.to, day.m1);
+    assert.equal(prodFiltered.body.data.direction, 'out');
+    assert.equal(prodFiltered.body.data.items.length, 1);
+    assert.equal(prodFiltered.body.data.items[0].outQty, '3.000');
+    assert.equal(prodFiltered.body.data.movements.length, 1);
+
+    const prodMissing = await request(
+      'GET',
+      '/workers/11111111-1111-4111-8111-111111111111/production',
+      { token: editorToken },
+    );
+    assert.equal(prodMissing.status, 404);
+  });
+
+  await t.test('账号、角色与密码管理：改密旧Token失效、viewer专属、最后老板防呆', async () => {
+    // editor 访问 /users 全部 403
+    const editorListUsers = await request('GET', '/users', { token: editorToken });
+    assert.equal(editorListUsers.status, 403);
+    const editorCreateUser = await request('POST', '/users', {
+      token: editorToken,
+      body: { username: 'nope', displayName: '无权', role: 'editor', password: 'password123' },
+    });
+    assert.equal(editorCreateUser.status, 403);
+    const editorPatchUser = await request('PATCH', `/users/${editorId}`, {
+      token: editorToken,
+      body: { displayName: '篡改' },
+    });
+    assert.equal(editorPatchUser.status, 403);
+    const editorResetUser = await request('POST', `/users/${editorId}/reset-password`, {
+      token: editorToken,
+      body: { newPassword: 'password123' },
+    });
+    assert.equal(editorResetUser.status, 403);
+
+    // viewer 列出账号：严禁包含 password_hash
+    const usersList = await request('GET', '/users', { token: viewerToken });
+    assert.equal(usersList.status, 200, usersList.text);
+    assert.equal(usersList.text.includes('password_hash'), false);
+    assert.equal(usersList.text.includes('passwordHash'), false);
+    const viewerRow = usersList.body.data.items.find((u) => u.username === 'viewer_t');
+    assert.ok(viewerRow);
+
+    // 防呆保护：当前只有 viewer_t 一个启用的 viewer，禁止停用或降级
+    const disableLastViewer = await request('PATCH', `/users/${viewerRow.id}`, {
+      token: viewerToken,
+      body: { enabled: false },
+    });
+    assert.equal(disableLastViewer.status, 400);
+    assert.equal(disableLastViewer.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(disableLastViewer.body.error.message, '至少需要保留一个启用的老板账号。');
+
+    const demoteLastViewer = await request('PATCH', `/users/${viewerRow.id}`, {
+      token: viewerToken,
+      body: { role: 'editor' },
+    });
+    assert.equal(demoteLastViewer.status, 400);
+    assert.equal(demoteLastViewer.body.error.message, '至少需要保留一个启用的老板账号。');
+
+    // viewer 新增账号 + 用户名冲突 400
+    const createdUser = await request('POST', '/users', {
+      token: viewerToken,
+      body: {
+        username: '  clerk_new  ',
+        displayName: '  新仓管  ',
+        role: 'editor',
+        password: 'init-pass-1',
+      },
+    });
+    assert.equal(createdUser.status, 201, createdUser.text);
+    const clerk = createdUser.body.data;
+    assert.equal(clerk.username, 'clerk_new');
+    assert.equal(clerk.displayName, '新仓管');
+    assert.equal(clerk.role, 'editor');
+    assert.equal(clerk.enabled, true);
+
+    const dupUser = await request('POST', '/users', {
+      token: viewerToken,
+      body: {
+        username: 'clerk_new',
+        displayName: '重名',
+        role: 'editor',
+        password: 'init-pass-1',
+      },
+    });
+    assert.equal(dupUser.status, 400);
+    assert.equal(dupUser.body.error.details.field, 'username');
+
+    // 新账号登录并自己改密：原密码错 400，改密成功后旧 Token 立刻 401，新密码可立刻重登
+    const clerkOldToken = await login('clerk_new', 'init-pass-1');
+    const wrongCurrent = await request('POST', '/auth/change-password', {
+      token: clerkOldToken,
+      body: { currentPassword: 'wrong-password', newPassword: 'new-pass-2' },
+    });
+    assert.equal(wrongCurrent.status, 400);
+    assert.equal(wrongCurrent.body.error.message, '原密码不正确。');
+    assert.equal(wrongCurrent.body.error.details.field, 'currentPassword');
+
+    const shortNew = await request('POST', '/auth/change-password', {
+      token: clerkOldToken,
+      body: { currentPassword: 'init-pass-1', newPassword: 'short' },
+    });
+    assert.equal(shortNew.status, 400);
+    assert.equal(shortNew.body.error.details.field, 'newPassword');
+
+    // 确保改密时间严格晚于旧 token 签发毫秒
+    await new Promise((ok) => setTimeout(ok, 15));
+    const changed = await request('POST', '/auth/change-password', {
+      token: clerkOldToken,
+      body: { currentPassword: 'init-pass-1', newPassword: 'new-pass-2' },
+    });
+    assert.equal(changed.status, 200, changed.text);
+    assert.equal(changed.body.data, null);
+
+    const staleAfterChange = await request('GET', '/workers', { token: clerkOldToken });
+    assert.equal(staleAfterChange.status, 401);
+
+    const clerkToken2 = await login('clerk_new', 'new-pass-2');
+    const okAfterRelogin = await request('GET', '/workers', { token: clerkToken2 });
+    assert.equal(okAfterRelogin.status, 200);
+
+    // viewer 变更角色 -> 旧 Token 立刻 401
+    await new Promise((ok) => setTimeout(ok, 15));
+    const promoted = await request('PATCH', `/users/${clerk.id}`, {
+      token: viewerToken,
+      body: { role: 'viewer', displayName: '新老板' },
+    });
+    assert.equal(promoted.status, 200, promoted.text);
+    assert.equal(promoted.body.data.role, 'viewer');
+    assert.equal(promoted.body.data.displayName, '新老板');
+    const staleAfterRole = await request('GET', '/workers', { token: clerkToken2 });
+    assert.equal(staleAfterRole.status, 401);
+
+    // viewer 重置目标账号密码 -> 旧 Token 立刻 401，新密码可登录
+    const clerkToken3 = await login('clerk_new', 'new-pass-2');
+    await new Promise((ok) => setTimeout(ok, 15));
+    const resetRes = await request('POST', `/users/${clerk.id}/reset-password`, {
+      token: viewerToken,
+      body: { newPassword: 'reset-pass-3' },
+    });
+    assert.equal(resetRes.status, 200, resetRes.text);
+    assert.equal(resetRes.body.data, null);
+    const staleAfterReset = await request('GET', '/workers', { token: clerkToken3 });
+    assert.equal(staleAfterReset.status, 401);
+
+    const clerkToken4 = await login('clerk_new', 'reset-pass-3');
+    assert.equal((await request('GET', '/users', { token: clerkToken4 })).status, 200);
+
+    // 不存在的账号重置返回 404
+    const resetMissing = await request(
+      'POST',
+      '/users/11111111-1111-4111-8111-111111111111/reset-password',
+      { token: viewerToken, body: { newPassword: 'reset-pass-3' } },
+    );
+    assert.equal(resetMissing.status, 404);
   });
 
   await t.test('健康检查：数据库连通且不泄露环境信息', async () => {
