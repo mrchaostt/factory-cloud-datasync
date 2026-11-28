@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import type { StockRow } from '@factory-cloud-datasnyc/shared';
+import { formatQuantity } from '../lib/format';
 import { cardShadow, colors, numberText, radius } from '../theme';
 
 export interface StockCardProps {
@@ -19,14 +20,14 @@ function StockRowLine({ label, quantity, weight, tone, strong = false }: RowProp
     <View style={styles.row}>
       <Text style={[styles.label, strong ? styles.labelStrong : null]}>{label}</Text>
       <Text style={[styles.value, strong ? styles.valueStrong : null, tone ? { color: tone } : null]}>
-        {quantity} 件
+        {formatQuantity(quantity)} 件
       </Text>
       <Text style={[styles.value, strong ? styles.valueStrong : null]}>{weight} 吨</Text>
     </View>
   );
 }
 
-/** 结存按物料名称单键汇总（服务端已分组），数量与重量均为十进制字符串原样展示 */
+/** 结存按物料名称单键汇总（服务端已分组），数量按整数去尾零展示，重量保持 3 位小数 */
 export function StockCard({ item }: StockCardProps) {
   return (
     <View style={styles.card} testID="stock-card">

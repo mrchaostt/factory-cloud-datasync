@@ -20,6 +20,7 @@ import { ModalSheet } from '../components/ModalSheet';
 import { MovementCard } from '../components/MovementCard';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { describeError, toApiError } from '../lib/apiError';
+import { formatQuantity } from '../lib/format';
 import { colors, numberText, radius } from '../theme';
 
 type RangeKey = 'month' | 'last30' | 'all';
@@ -381,7 +382,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                 <View style={styles.productionGrid}>
                   <View style={styles.productionCell}>
                     <Text style={styles.productionLabel}>入库数量</Text>
-                    <Text style={styles.productionValue}>{item.inQty} 件</Text>
+                    <Text style={styles.productionValue}>{formatQuantity(item.inQty)} 件</Text>
                   </View>
                   <View style={styles.productionCell}>
                     <Text style={styles.productionLabel}>入库重量</Text>

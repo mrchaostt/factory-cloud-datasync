@@ -158,7 +158,7 @@ test('工人详情仅展示纯入库产量汇总与明细，无出库方向切�
   expect(within(itemCard).getByText('钢丝2.0')).toBeTruthy();
   expect(within(itemCard).getByText('3 笔')).toBeTruthy();
   expect(within(itemCard).getByText('入库数量')).toBeTruthy();
-  expect(within(itemCard).getByText('12.500 件')).toBeTruthy();
+  expect(within(itemCard).getByText('12.5 件')).toBeTruthy();
   expect(within(itemCard).getByText('入库重量')).toBeTruthy();
   expect(within(itemCard).getByText('1440.000 吨')).toBeTruthy();
   expect(within(itemCard).queryByText('出库数量')).toBeNull();
