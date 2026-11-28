@@ -45,6 +45,9 @@ window.Proto = window.Proto || {};
             h('div', { class: 'm-card__num-value' }, [item.weightKg, ' 千克'])
           ])
         ]),
+        h('div', { class: 'm-card__party' }, isIn
+          ? ('工人：' + (item.workerName || '—'))
+          : ('去向：' + (item.destination || '—'))),
         h('div', { class: 'm-card__foot' }, [
           icon('user', 12),
           '创建人 ' + item.createdByName,

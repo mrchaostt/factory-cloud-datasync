@@ -29,6 +29,7 @@ window.Proto = window.Proto || {};
     const values = {
       keyword: opts.keyword || '',
       direction: opts.direction || '',
+      workerId: opts.workerId || '',
       from: opts.from || '',
       to: opts.to || ''
     };
@@ -86,6 +87,15 @@ window.Proto = window.Proto || {};
       h('option', { value: 'out', selected: values.direction === 'out' }, '出库')
     ]);
 
+    const workersList = Array.isArray(opts.workers) ? opts.workers : [];
+    const workerSelect = h('select', {
+      class: 'select',
+      'aria-label': '工人筛选',
+      onChange: function (ev) { values.workerId = ev.target.value; }
+    }, [h('option', { value: '' }, '全部工人')].concat(workersList.map(function (w) {
+      return h('option', { value: w.id, selected: values.workerId === w.id }, w.name + ' (#' + w.id + ')');
+    })));
+
     const fromInput = h('input', {
       class: 'input',
       type: 'date',
@@ -111,6 +121,10 @@ window.Proto = window.Proto || {};
         h('label', { class: 'field__label' }, '方向'),
         dirSelect
       ]) : null,
+      fields.indexOf('worker') >= 0 ? h('div', { class: 'field searchbar__dir' }, [
+        h('label', { class: 'field__label' }, '工人'),
+        workerSelect
+      ]) : null,
       fields.indexOf('from') >= 0 ? h('div', { class: 'field searchbar__date' }, [
         h('label', { class: 'field__label' }, '开始日期'),
         fromInput
@@ -127,10 +141,12 @@ window.Proto = window.Proto || {};
             /* 先清内部值、再清控件 DOM（筛选条只在页面壳里搭一次，不重建） */
             values.keyword = '';
             values.direction = '';
+            values.workerId = '';
             values.from = '';
             values.to = '';
             keywordInput.value = '';
             dirSelect.value = '';
+            workerSelect.value = '';
             fromInput.value = '';
             toInput.value = '';
             if (typeof opts.onReset === 'function') opts.onReset();

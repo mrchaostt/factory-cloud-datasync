@@ -1,20 +1,19 @@
 /**
- * movement-form —— 入库/出库表单（新增与编辑共用）
- * 职责：单条录入，字段只有「物料（搜索选择器）+ 数量 + 重量」；方向联动文案、本地校验、
- *       出库时显示该物料当前结存、提交中禁用、409/断网/401/超时提示且保留已填内容、
- *       保存并继续（保留方向与日期，焦点回物料选择器）、新物料确认、编辑显示修改人。
+ * movement-form —— 入库/出库表单（新增与编辑共用，支持入库选工人、出库填去向、新增多规格动态增行）
  * 入参：{
  *   mode: 'create'|'edit',
  *   direction: 'in'|'out',
- *   draft?: { occurredOn, materialName, quantity, weightKg } | null,
- *   record?: Movement | null,                 // 编辑时的原记录（展示创建人/最后修改人）
- *   today?: string,                           // 默认今天的 YYYY-MM-DD
- *   quickMaterials: (direction) => string[],  // 当前方向的常用物料 Top10（chips 与下拉默认候选同源）
- *   searchMaterials: (keyword: string) => string[],   // 按匹配度排好的候选名称
+ *   draft?: { direction?, occurredOn?, worker?, destination?, materialName?, quantity?, weightKg?, items? } | null,
+ *   record?: Movement | null,
+ *   today?: string,
+ *   quickMaterials: (direction) => string[],
+ *   searchMaterials: (keyword: string) => string[],
  *   isKnownMaterial: (name: string) => boolean,
- *   ensureMaterial: (name: string) => Promise<string|null>,  // 确认并新建；返回采用的名称，取消返回 null
+ *   ensureMaterial: (name: string) => Promise<string|null>,
+ *   searchWorkers: (keyword: string) => Array<{ id, name, active }>,
+ *   onCreateWorker: (name: string) => Promise<{ id, name } | null>,
  *   resolveBalance: (name: string) => ({ exists, quantity, weightKg, name } | null),
- *   onSubmit: (payload) => Promise<void>,     // 抛 ApiError code: VALIDATION_ERROR/409/401/...
+ *   onSubmit: (payload) => Promise<void>,      // 单条：{ ... }；多条：{ batch: true, direction, occurredOn, workerId, destination, items }
  *   onError?: (err, payload) => ({ title?, message?, actions?: Array<{label,tone,onClick}> } | null),
  *   onSaved: ({ intent: 'save'|'continue', payload }) => void,
  *   onCancel: () => void
@@ -35,7 +34,7 @@ window.Proto = window.Proto || {};
     UNAUTHORIZED: '登录已过期',
     TIMEOUT: '请求超时，结果未知',
     VALIDATION_ERROR: '请检查填写内容',
-    FORBIDDEN: '没有新建物料的权限',
+    FORBIDDEN: '没有操作权限',
     NOT_FOUND: '记录不存在或已删除',
     INTERNAL_ERROR: '服务异常，记录未保存'
   };
@@ -61,6 +60,8 @@ window.Proto = window.Proto || {};
       searchMaterials: function () { return []; },
       isKnownMaterial: function () { return true; },
       ensureMaterial: function (name) { return Promise.resolve(name); },
+      searchWorkers: function () { return []; },
+      onCreateWorker: function () { return Promise.resolve(null); },
       resolveBalance: function () { return null; },
       onSubmit: function () { return Promise.resolve(); },
       onSaved: function () {},
@@ -70,18 +71,36 @@ window.Proto = window.Proto || {};
 
     const base = opts.record || {};
     const draft = opts.draft || {};
-    const value = {
+    const initialWorker = draft.worker
+      ? { id: draft.worker.id, name: draft.worker.name }
+      : (base.workerId ? { id: base.workerId, name: base.workerName || '' } : null);
+
+    const initialItems = Array.isArray(draft.items) && draft.items.length
+      ? draft.items.map(function (it) {
+        return {
+          materialName: it.materialName || '',
+          quantity: it.quantity || '',
+          weightKg: it.weightKg || ''
+        };
+      })
+      : [{
+        materialName: draft.materialName || base.materialName || '',
+        quantity: draft.quantity || base.quantity || '',
+        weightKg: draft.weightKg || base.weightKg || ''
+      }];
+
+    const state = {
       direction: draft.direction || opts.direction || base.direction || 'in',
       occurredOn: draft.occurredOn || base.occurredOn || opts.today,
-      materialName: draft.materialName || base.materialName || '',
-      quantity: draft.quantity || base.quantity || '',
-      weightKg: draft.weightKg || base.weightKg || ''
+      worker: initialWorker,
+      destination: draft.destination !== undefined ? draft.destination : (base.destination || '')
     };
 
     let submitting = false;
-    let dirty = !!value.materialName;
+    let dirty = !!(initialItems[0].materialName || state.worker || state.destination);
+    let activeRowIndex = 0;
+    let rowCtrls = [];
 
-    /* ---------- 顶部错误槽 ---------- */
     const errorSlot = h('div', { class: 'form__error', 'aria-live': 'assertive' });
 
     /* ---------- 方向 ---------- */
@@ -93,8 +112,8 @@ window.Proto = window.Proto || {};
     }, [icon('arrowOut', 13), '出库']);
 
     function setDirection(next) {
-      if (submitting || value.direction === next) return;
-      value.direction = next;
+      if (submitting || state.direction === next) return;
+      state.direction = next;
       dirty = true;
       sync();
     }
@@ -105,49 +124,312 @@ window.Proto = window.Proto || {};
     const dateInput = h('input', {
       class: 'input',
       type: 'date',
-      value: value.occurredOn,
+      value: state.occurredOn,
       'aria-label': '入出库日期',
-      onChange: function (ev) { value.occurredOn = ev.target.value; dirty = true; }
+      onChange: function (ev) { state.occurredOn = ev.target.value; dirty = true; }
     });
 
-    /* ---------- 数量 / 重量 ---------- */
-    const qtyLabel = h('label', { class: 'field__label' }, '入库数量');
-    const qtyInput = h('input', {
-      class: 'input num',
-      type: 'text',
-      inputmode: 'decimal',
-      value: value.quantity,
-      placeholder: '0.000',
-      'aria-label': '数量',
-      onInput: function (ev) { value.quantity = ev.target.value; dirty = true; syncBalance(); },
-      onBlur: function (ev) {
-        const normalized = dec.normalize(ev.target.value);
-        if (normalized) {
-          ev.target.value = normalized;
-          value.quantity = normalized;
+    /* ---------- 工人（仅入库） ---------- */
+    const workerSelector = P.components.workerSelector({
+      value: state.worker,
+      getWorkers: function (kw) { return opts.searchWorkers(kw); },
+      onPick: function (w) {
+        state.worker = w;
+        dirty = true;
+      },
+      onCreate: async function (name) {
+        try {
+          return await opts.onCreateWorker(name);
+        } catch (err) {
+          renderError(err, collect());
+          return null;
         }
       }
     });
 
-    const weightLabel = h('label', { class: 'field__label' }, '入库重量');
-    const weightInput = h('input', {
-      class: 'input num',
+    const workerField = h('div', { class: 'field form__row--full' }, [
+      h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '工人']),
+      workerSelector.el,
+      h('div', { class: 'field__hint' }, '入库必填；支持同名工人按编号区分，或输入新姓名直接新建')
+    ]);
+
+    /* ---------- 出库去向（仅出库） ---------- */
+    const destInput = h('input', {
+      class: 'input',
       type: 'text',
-      inputmode: 'decimal',
-      value: value.weightKg,
-      placeholder: '0.000',
-      'aria-label': '重量',
-      onInput: function (ev) { value.weightKg = ev.target.value; dirty = true; syncBalance(); },
-      onBlur: function (ev) {
-        const normalized = dec.normalize(ev.target.value);
-        if (normalized) {
-          ev.target.value = normalized;
-          value.weightKg = normalized;
-        }
-      }
+      value: state.destination,
+      maxlength: '100',
+      placeholder: '例如：XX公司 / 张三',
+      'aria-label': '出库去向',
+      onInput: function (ev) { state.destination = ev.target.value; dirty = true; }
     });
 
-    const balanceSlot = h('div', { class: 'form__row--full' });
+    const destField = h('div', { class: 'field form__row--full' }, [
+      h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '出库去向']),
+      destInput,
+      h('div', { class: 'field__hint' }, '出库必填（1~100 字），填写收货单位或领料人')
+    ]);
+
+    /* ---------- 常用物料 chips（点选填到当前聚焦行） ---------- */
+    const chipsSlot = h('div', { class: 'quick-picks' });
+
+    function chipNodes() {
+      return Array.prototype.slice.call(chipsSlot.querySelectorAll('.quick-pick'));
+    }
+
+    function markChips() {
+      const currentRow = rowCtrls[activeRowIndex] || rowCtrls[0];
+      const picked = currentRow ? currentRow.data.materialName.trim() : '';
+      chipNodes().forEach(function (node) {
+        const active = node.dataset.name === picked;
+        node.classList.toggle('is-active', active);
+        node.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    function renderChips() {
+      P.dom.clear(chipsSlot);
+      const list = opts.quickMaterials(state.direction) || [];
+      if (!list.length) return;
+      chipsSlot.appendChild(h('span', { class: 'quick-picks__label' },
+        state.direction === 'in' ? '入库常用' : '出库常用'));
+      list.forEach(function (name) {
+        chipsSlot.appendChild(h('button', {
+          class: 'quick-pick',
+          type: 'button',
+          'aria-pressed': 'false',
+          dataset: { name: name },
+          title: '选用 ' + name,
+          onClick: function () {
+            if (submitting) return;
+            const ctrl = rowCtrls[activeRowIndex] || rowCtrls[0];
+            if (ctrl) ctrl.applyMaterial(name);
+          }
+        }, name));
+      });
+      markChips();
+    }
+
+    /* ---------- 规格明细行 ---------- */
+    const rowsContainer = h('div', { class: 'mf-lines' });
+    const addLineBtn = h('button', {
+      class: 'btn btn--ghost mf-add-btn',
+      type: 'button',
+      onClick: function () {
+        if (submitting) return;
+        addRow({ materialName: '', quantity: '', weightKg: '' }, true);
+      }
+    }, [icon('plus', 13), '添加一条规格']);
+
+    async function requestMaterial(name) {
+      if (opts.isKnownMaterial(name)) return name;
+      try {
+        return await opts.ensureMaterial(name);
+      } catch (err) {
+        renderError(err, collect());
+        return null;
+      }
+    }
+
+    function buildRowCtrl(itemData, index) {
+      const data = {
+        materialName: itemData.materialName || '',
+        quantity: itemData.quantity || '',
+        weightKg: itemData.weightKg || ''
+      };
+
+      const qtyInput = h('input', {
+        class: 'input num',
+        type: 'text',
+        inputmode: 'decimal',
+        value: data.quantity,
+        placeholder: '0.000',
+        'aria-label': '数量',
+        onFocus: function () { activeRowIndex = rowCtrls.indexOf(ctrl); markChips(); },
+        onInput: function (ev) { data.quantity = ev.target.value; dirty = true; syncRowBalance(); },
+        onBlur: function (ev) {
+          const normalized = dec.normalize(ev.target.value);
+          if (normalized) {
+            ev.target.value = normalized;
+            data.quantity = normalized;
+          }
+        }
+      });
+
+      const weightInput = h('input', {
+        class: 'input num',
+        type: 'text',
+        inputmode: 'decimal',
+        value: data.weightKg,
+        placeholder: '0.000',
+        'aria-label': '重量',
+        onFocus: function () { activeRowIndex = rowCtrls.indexOf(ctrl); markChips(); },
+        onInput: function (ev) { data.weightKg = ev.target.value; dirty = true; syncRowBalance(); },
+        onBlur: function (ev) {
+          const normalized = dec.normalize(ev.target.value);
+          if (normalized) {
+            ev.target.value = normalized;
+            data.weightKg = normalized;
+          }
+        }
+      });
+
+      const selector = P.components.materialSelector({
+        value: data.materialName,
+        placeholder: '输入名称搜索，或从常用物料中选',
+        pinned: function () { return opts.quickMaterials(state.direction); },
+        getMatches: function (keyword) { return opts.searchMaterials(keyword); },
+        onPick: function (name) {
+          data.materialName = name;
+          dirty = true;
+          syncRowBalance();
+          markChips();
+          qtyInput.focus();
+        },
+        onInput: function (keyword) {
+          data.materialName = keyword;
+          dirty = true;
+          syncRowBalance();
+          markChips();
+        },
+        onCreate: async function (keyword) {
+          const name = await requestMaterial(keyword);
+          if (!name) return;
+          ctrl.applyMaterial(name);
+        }
+      });
+
+      selector.inputEl.addEventListener('focus', function () {
+        activeRowIndex = rowCtrls.indexOf(ctrl);
+        markChips();
+      });
+
+      const balanceSlot = h('div', { class: 'mf-line__balance' });
+      const idxLabel = h('span', { class: 'mf-line__idx' }, '规格 #' + (index + 1));
+      const qtyLabel = h('label', { class: 'field__label' }, '数量');
+      const weightLabel = h('label', { class: 'field__label' }, '重量');
+      const removeBtn = h('button', {
+        class: 'icon-btn icon-btn--danger mf-line__del',
+        type: 'button',
+        title: '删除这一行',
+        'aria-label': '删除这一行',
+        onClick: function () {
+          if (submitting || rowCtrls.length <= 1) return;
+          const pos = rowCtrls.indexOf(ctrl);
+          if (pos >= 0) {
+            rowCtrls.splice(pos, 1);
+            ctrl.el.remove();
+            if (activeRowIndex >= rowCtrls.length) activeRowIndex = rowCtrls.length - 1;
+            refreshRowHeaders();
+            markChips();
+          }
+        }
+      }, icon('trash', 14));
+
+      const lineHead = h('div', { class: 'mf-line__head' }, [idxLabel, removeBtn]);
+      const el = h('div', { class: 'mf-line' }, [
+        lineHead,
+        h('div', { class: 'mf-line__grid' }, [
+          h('div', { class: 'field mf-line__mat' }, [
+            h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '物料']),
+            selector.el
+          ]),
+          h('div', { class: 'field' }, [
+            qtyLabel,
+            h('div', { class: 'unit-field' }, [qtyInput, h('span', { class: 'unit-field__suffix' }, '件')])
+          ]),
+          h('div', { class: 'field' }, [
+            weightLabel,
+            h('div', { class: 'unit-field' }, [weightInput, h('span', { class: 'unit-field__suffix' }, '千克')])
+          ])
+        ]),
+        balanceSlot
+      ]);
+
+      function syncRowBalance() {
+        P.dom.clear(balanceSlot);
+        if (state.direction !== 'out') return;
+        const name = data.materialName.trim();
+        if (!name || !opts.isKnownMaterial(name)) {
+          balanceSlot.appendChild(h('div', { class: 'field__hint' }, '选择物料后，这里显示该物料当前结存。'));
+          return;
+        }
+        const balance = opts.resolveBalance(name);
+        if (!balance) return;
+        balanceSlot.appendChild(P.components.balanceHint({
+          name: name,
+          quantity: balance.quantity,
+          weightKg: balance.weightKg,
+          exists: balance.exists,
+          excludingSelf: opts.mode === 'edit',
+          compare: { quantity: data.quantity, weightKg: data.weightKg }
+        }));
+      }
+
+      const ctrl = {
+        el: el,
+        data: data,
+        selector: selector,
+        qtyInput: qtyInput,
+        weightInput: weightInput,
+        idxLabel: idxLabel,
+        qtyLabel: qtyLabel,
+        weightLabel: weightLabel,
+        removeBtn: removeBtn,
+        lineHead: lineHead,
+        syncBalance: syncRowBalance,
+        applyMaterial: function (name) {
+          data.materialName = name;
+          selector.setValue(name);
+          dirty = true;
+          syncRowBalance();
+          markChips();
+          qtyInput.focus();
+        },
+        setDisabled: function (dis) {
+          selector.inputEl.disabled = dis;
+          qtyInput.disabled = dis;
+          weightInput.disabled = dis;
+          removeBtn.disabled = dis;
+        },
+        clearInvalid: function () {
+          selector.inputEl.classList.remove('is-invalid');
+          qtyInput.classList.remove('is-invalid');
+          weightInput.classList.remove('is-invalid');
+        }
+      };
+      return ctrl;
+    }
+
+    function refreshRowHeaders() {
+      const label = state.direction === 'in' ? '入库' : '出库';
+      const showHeader = opts.mode === 'create' && rowCtrls.length > 1;
+      rowCtrls.forEach(function (ctrl, i) {
+        ctrl.idxLabel.textContent = '规格 #' + (i + 1);
+        ctrl.qtyLabel.textContent = label + '数量';
+        ctrl.weightLabel.textContent = label + '重量';
+        ctrl.qtyInput.setAttribute('aria-label', label + '数量');
+        ctrl.weightInput.setAttribute('aria-label', label + '重量');
+        ctrl.lineHead.style.display = showHeader ? '' : 'none';
+        ctrl.removeBtn.style.display = rowCtrls.length > 1 ? '' : 'none';
+      });
+    }
+
+    function addRow(itemData, shouldFocus) {
+      const ctrl = buildRowCtrl(itemData, rowCtrls.length);
+      rowCtrls.push(ctrl);
+      rowsContainer.appendChild(ctrl.el);
+      refreshRowHeaders();
+      ctrl.syncBalance();
+      if (shouldFocus) {
+        activeRowIndex = rowCtrls.length - 1;
+        ctrl.selector.focus();
+        markChips();
+      }
+    }
+
+    initialItems.forEach(function (it) { addRow(it, false); });
+
     const metaSlot = h('div', { class: 'form__row--full' });
 
     /* ---------- 底部 ---------- */
@@ -164,7 +446,7 @@ window.Proto = window.Proto || {};
     }, '保存');
 
     const footNote = h('div', { class: 'form__foot-note' },
-      opts.mode === 'edit' ? '修改后立即影响结存' : '每次只录一条；保存成功后自动刷新流水与结存');
+      opts.mode === 'edit' ? '修改后立即影响结存与工人产量' : '支持单条或多条规格一次提交；保存成功后自动刷新');
 
     const foot = h('div', { class: 'form__foot' }, [
       footNote,
@@ -173,90 +455,6 @@ window.Proto = window.Proto || {};
       saveBtn
     ]);
 
-    /* ---------- 当前方向常用物料 chips ---------- */
-    const chipsSlot = h('div', { class: 'quick-picks' });
-
-    function chipNodes() {
-      return Array.prototype.slice.call(chipsSlot.querySelectorAll('.quick-pick'));
-    }
-
-    function markChips() {
-      const picked = value.materialName.trim();
-      chipNodes().forEach(function (node) {
-        const active = node.dataset.name === picked;
-        node.classList.toggle('is-active', active);
-        node.setAttribute('aria-pressed', String(active));
-      });
-    }
-
-    function renderChips() {
-      P.dom.clear(chipsSlot);
-      const list = opts.quickMaterials(value.direction) || [];
-      if (!list.length) return;
-      chipsSlot.appendChild(h('span', { class: 'quick-picks__label' },
-        value.direction === 'in' ? '入库常用' : '出库常用'));
-      list.forEach(function (name) {
-        chipsSlot.appendChild(h('button', {
-          class: 'quick-pick',
-          type: 'button',
-          'aria-pressed': 'false',
-          dataset: { name: name },
-          title: '选用 ' + name,
-          onClick: function () { applyMaterial(name); }
-        }, name));
-      });
-      markChips();
-    }
-
-    /* ---------- 物料选择器 ---------- */
-    const selector = P.components.materialSelector({
-      value: value.materialName,
-      placeholder: '输入名称搜索，或从常用物料中选',
-      pinned: function () { return opts.quickMaterials(value.direction); },
-      getMatches: function (keyword) { return opts.searchMaterials(keyword); },
-      onPick: function (name) {
-        value.materialName = name;
-        dirty = true;
-        syncBalance();
-        markChips();
-        qtyInput.focus();
-      },
-      onInput: function (keyword) {
-        value.materialName = keyword;
-        dirty = true;
-        syncBalance();
-        markChips();
-      },
-      onCreate: async function (keyword) {
-        const name = await requestMaterial(keyword);
-        if (!name) return;
-        applyMaterial(name);
-      }
-    });
-
-    /* 新增与编辑同一条路径：不在主数据里的名称一律先走「新建物料」确认，确认后才允许提交。
-       确认被拒（如查看员账号）时把错误显示在表单内，返回 null 中止本次提交。 */
-    async function requestMaterial(name) {
-      if (opts.isKnownMaterial(name)) return name;
-      try {
-        return await opts.ensureMaterial(name);
-      } catch (err) {
-        renderError(err, collect());
-        return null;
-      }
-    }
-
-    function applyMaterial(name) {
-      if (submitting) return;
-      value.materialName = name;
-      selector.setValue(name);
-      dirty = true;
-      syncBalance();
-      markChips();
-      qtyInput.focus();
-    }
-
-    /* ---------- 结构 ---------- */
     const formEl = h('form', { class: 'form', novalidate: true }, [
       errorSlot,
       h('div', { class: 'form__grid' }, [
@@ -269,52 +467,19 @@ window.Proto = window.Proto || {};
           dateInput,
           h('div', { class: 'field__hint' }, '默认当天，可修改')
         ]),
+        workerField,
+        destField,
         h('div', { class: 'field form__row--full' }, [
-          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '物料']),
-          selector.el,
           chipsSlot,
-          h('div', { class: 'field__hint' }, '点常用物料直接选中；也可输入名称搜索，没有的名称可新建')
+          rowsContainer,
+          opts.mode === 'create' ? h('div', { class: 'mf-add-row' }, addLineBtn) : null
         ]),
-        h('div', { class: 'field' }, [
-          qtyLabel,
-          h('div', { class: 'unit-field' }, [qtyInput, h('span', { class: 'unit-field__suffix' }, '件')]),
-          h('div', { class: 'field__hint' }, '最多 3 位小数，必须大于 0')
-        ]),
-        h('div', { class: 'field' }, [
-          weightLabel,
-          h('div', { class: 'unit-field' }, [weightInput, h('span', { class: 'unit-field__suffix' }, '千克')]),
-          h('div', { class: 'field__hint' }, '最多 3 位小数，必须大于 0')
-        ]),
-        balanceSlot,
         metaSlot
       ]),
       foot
     ]);
 
     formEl.addEventListener('submit', function (ev) { ev.preventDefault(); });
-
-    /* ---------- 渲染 ---------- */
-    function syncBalance() {
-      P.dom.clear(balanceSlot);
-      if (value.direction !== 'out') return;
-
-      const name = value.materialName.trim();
-      /* 只有选中/输全了主数据里的物料才显示结存：打字过程中不报警 */
-      if (!name || !opts.isKnownMaterial(name)) {
-        balanceSlot.appendChild(h('div', { class: 'field__hint' }, '选择物料后，这里显示该物料当前结存。'));
-        return;
-      }
-      const balance = opts.resolveBalance(name);
-      if (!balance) return;
-      balanceSlot.appendChild(P.components.balanceHint({
-        name: name,
-        quantity: balance.quantity,
-        weightKg: balance.weightKg,
-        exists: balance.exists,
-        excludingSelf: opts.mode === 'edit',
-        compare: { quantity: value.quantity, weightKg: value.weightKg }
-      }));
-    }
 
     function syncMeta() {
       P.dom.clear(metaSlot);
@@ -326,69 +491,91 @@ window.Proto = window.Proto || {};
     }
 
     function sync() {
-      const isIn = value.direction === 'in';
+      const isIn = state.direction === 'in';
       segIn.classList.toggle('is-active', isIn);
       segOut.classList.toggle('is-active', !isIn);
       segIn.setAttribute('aria-pressed', String(isIn));
       segOut.setAttribute('aria-pressed', String(!isIn));
 
-      const label = isIn ? '入库' : '出库';
-      qtyLabel.textContent = label + '数量';
-      weightLabel.textContent = label + '重量';
-      qtyInput.setAttribute('aria-label', label + '数量');
-      weightInput.setAttribute('aria-label', label + '重量');
+      workerField.style.display = isIn ? '' : 'none';
+      destField.style.display = isIn ? 'none' : '';
 
+      const label = isIn ? '入库' : '出库';
       saveBtn.textContent = opts.mode === 'edit' ? '保存修改' : '保存' + label;
       continueBtn.textContent = '保存并继续';
 
+      refreshRowHeaders();
       renderChips();
-      syncBalance();
+      rowCtrls.forEach(function (ctrl) { ctrl.syncBalance(); });
       syncMeta();
     }
 
-    /* ---------- 校验 ---------- */
-    const inputRefs = {
-      occurredOn: dateInput,
-      materialName: selector.inputEl,
-      quantity: qtyInput,
-      weightKg: weightInput
-    };
-
     function clearInvalid() {
-      Object.keys(inputRefs).forEach(function (key) { inputRefs[key].classList.remove('is-invalid'); });
+      dateInput.classList.remove('is-invalid');
+      workerSelector.inputEl.classList.remove('is-invalid');
+      destInput.classList.remove('is-invalid');
+      rowCtrls.forEach(function (ctrl) { ctrl.clearInvalid(); });
+    }
+
+    function collect() {
+      const items = rowCtrls.map(function (ctrl) {
+        return {
+          materialName: ctrl.data.materialName.trim(),
+          quantity: String(ctrl.data.quantity).trim(),
+          weightKg: String(ctrl.data.weightKg).trim()
+        };
+      });
+      const first = items[0] || { materialName: '', quantity: '', weightKg: '' };
+      return {
+        batch: opts.mode === 'create' && items.length > 1,
+        direction: state.direction,
+        occurredOn: state.occurredOn,
+        worker: state.worker ? Object.assign({}, state.worker) : null,
+        workerId: state.direction === 'in' && state.worker ? state.worker.id : null,
+        destination: state.direction === 'out' ? state.destination.trim() : null,
+        materialName: first.materialName,
+        quantity: first.quantity,
+        weightKg: first.weightKg,
+        items: items
+      };
     }
 
     function validateLocal(payload) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) return { field: 'occurredOn', message: '请选择入出库日期。' };
-      if (!payload.materialName) return { field: 'materialName', message: '请选择或输入物料名称。' };
-      if (!dec.isValid(payload.quantity) || !dec.isPositive(payload.quantity)) {
-        return { field: 'quantity', message: '数量必须大于 0，且最多 3 位小数。' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) {
+        return { el: dateInput, message: '请选择入出库日期。' };
       }
-      if (!dec.isValid(payload.weightKg) || !dec.isPositive(payload.weightKg)) {
-        return { field: 'weightKg', message: '重量必须大于 0，且最多 3 位小数。' };
+      if (payload.direction === 'in' && !payload.workerId) {
+        return { el: workerSelector.inputEl, message: '入库必须选择工人。' };
+      }
+      if (payload.direction === 'out') {
+        const d = String(payload.destination || '').trim();
+        if (!d || d.length > 100) {
+          return { el: destInput, message: '出库必须填写出库去向（1~100 字）。' };
+        }
+      }
+      for (let i = 0; i < payload.items.length; i += 1) {
+        const it = payload.items[i];
+        const ctrl = rowCtrls[i];
+        const prefix = payload.items.length > 1 ? '第 ' + (i + 1) + ' 行：' : '';
+        if (!it.materialName) return { el: ctrl.selector.inputEl, message: prefix + '请选择或输入物料名称。' };
+        if (!dec.isValid(it.quantity) || !dec.isPositive(it.quantity)) {
+          return { el: ctrl.qtyInput, message: prefix + '数量必须大于 0，且最多 3 位小数。' };
+        }
+        if (!dec.isValid(it.weightKg) || !dec.isPositive(it.weightKg)) {
+          return { el: ctrl.weightInput, message: prefix + '重量必须大于 0，且最多 3 位小数。' };
+        }
       }
       return null;
     }
 
-    function collect() {
-      return {
-        direction: value.direction,
-        occurredOn: value.occurredOn,
-        materialName: value.materialName.trim(),
-        quantity: String(value.quantity).trim(),
-        weightKg: String(value.weightKg).trim()
-      };
-    }
-
-    /* ---------- 错误渲染 ---------- */
     function stockErrorNode(err) {
       const d = err.details || {};
       const insufficient = d.insufficient || [];
       const qtyBad = insufficient.indexOf('quantity') >= 0;
       const weightBad = insufficient.indexOf('weight') >= 0;
       const title = qtyBad && weightBad ? '数量与重量都不足' : qtyBad ? '数量不足' : '重量不足';
-      const ownLabel = value.direction === 'in' ? '本次入库' : '本次出库';
-      const name = d.materialName || value.materialName;
+      const ownLabel = state.direction === 'in' ? '本次入库' : '本次出库';
+      const name = d.materialName || '';
 
       const availQ = d.quantityBalance || '0.000';
       const availW = d.weightBalance || '0.000';
@@ -400,19 +587,20 @@ window.Proto = window.Proto || {};
         return dec.format(diff > 0n ? diff : 0n);
       }
 
-      const rows = [];
-      rows.push(h('li', { class: qtyBad ? 'is-bad' : 'is-ok' }, [
-        icon(qtyBad ? 'alert' : 'check', 13),
-        qtyBad
-          ? '数量不足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件，超出 ' + gap(changeQ, availQ) + ' 件'
-          : '数量充足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件'
-      ]));
-      rows.push(h('li', { class: weightBad ? 'is-bad' : 'is-ok' }, [
-        icon(weightBad ? 'alert' : 'check', 13),
-        weightBad
-          ? '重量不足：可用 ' + availW + ' 千克，' + ownLabel + ' ' + changeW + ' 千克，超出 ' + gap(changeW, availW) + ' 千克'
-          : '重量充足：可用 ' + availW + ' 千克，' + ownLabel + ' ' + changeW + ' 千克'
-      ]));
+      const rows = [
+        h('li', { class: qtyBad ? 'is-bad' : 'is-ok' }, [
+          icon(qtyBad ? 'alert' : 'check', 13),
+          qtyBad
+            ? '数量不足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件，超出 ' + gap(changeQ, availQ) + ' 件'
+            : '数量充足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件'
+        ]),
+        h('li', { class: weightBad ? 'is-bad' : 'is-ok' }, [
+          icon(weightBad ? 'alert' : 'check', 13),
+          weightBad
+            ? '重量不足：可用 ' + availW + ' 千克，' + ownLabel + ' ' + changeW + ' 千克，超出 ' + gap(changeW, availW) + ' 千克'
+            : '重量充足：可用 ' + availW + ' 千克，' + ownLabel + ' ' + changeW + ' 千克'
+        ])
+      ];
 
       return h('div', { class: 'banner banner--danger', role: 'alert' }, [
         h('span', { class: 'banner__icon' }, icon('alert')),
@@ -431,59 +619,60 @@ window.Proto = window.Proto || {};
     function renderError(err, payload) {
       P.dom.clear(errorSlot);
       const extra = (typeof opts.onError === 'function' ? opts.onError(err, payload) : null) || {};
-
       if (err.code === 'INSUFFICIENT_STOCK') {
         errorSlot.appendChild(stockErrorNode(err));
         return;
       }
-
       errorSlot.appendChild(P.components.banner({
-        tone: err.code === 'VALIDATION_ERROR' ? 'warn' : err.code === 'TIMEOUT' ? 'warn' : 'danger',
+        tone: err.code === 'VALIDATION_ERROR' || err.code === 'TIMEOUT' ? 'warn' : 'danger',
         title: extra.title || TITLES[err.code] || '保存失败',
         message: extra.message || err.message,
         actions: extra.actions || []
       }));
     }
 
-    /* ---------- 提交 ---------- */
     function setSubmitting(next) {
       submitting = next;
-      [saveBtn, continueBtn, cancelBtn, segIn, segOut].forEach(function (btn) {
+      [saveBtn, continueBtn, cancelBtn, segIn, segOut, addLineBtn].forEach(function (btn) {
         if (btn) btn.disabled = next;
       });
-      selector.inputEl.disabled = next;
+      workerSelector.inputEl.disabled = next;
+      destInput.disabled = next;
+      dateInput.disabled = next;
+      rowCtrls.forEach(function (ctrl) { ctrl.setDisabled(next); });
       chipNodes().forEach(function (chip) { chip.disabled = next; });
       formEl.classList.toggle('is-busy', next);
-      const label = value.direction === 'in' ? '入库' : '出库';
+      const label = state.direction === 'in' ? '入库' : '出库';
       saveBtn.textContent = next ? '保存中…' : (opts.mode === 'edit' ? '保存修改' : '保存' + label);
     }
 
     async function submit(intent) {
       if (submitting) return;
-      selector.close();
+      workerSelector.close();
+      rowCtrls.forEach(function (ctrl) { ctrl.selector.close(); });
       clearInvalid();
+
       const payload = collect();
       const problem = validateLocal(payload);
       if (problem) {
-        renderError({
-          code: 'VALIDATION_ERROR',
-          message: problem.message,
-          details: { field: problem.field }
-        }, payload);
-        const target = inputRefs[problem.field];
-        if (target) {
-          target.classList.add('is-invalid');
-          target.focus();
+        renderError({ code: 'VALIDATION_ERROR', message: problem.message }, payload);
+        if (problem.el) {
+          problem.el.classList.add('is-invalid');
+          problem.el.focus();
         }
         return;
       }
 
-      if (!opts.isKnownMaterial(payload.materialName)) {
-        const name = await requestMaterial(payload.materialName);
-        if (!name) return;
-        payload.materialName = name;
-        applyMaterial(name);
+      for (let i = 0; i < payload.items.length; i += 1) {
+        const mat = payload.items[i].materialName;
+        if (!opts.isKnownMaterial(mat)) {
+          const created = await requestMaterial(mat);
+          if (!created) return;
+          payload.items[i].materialName = created;
+          rowCtrls[i].applyMaterial(created);
+        }
       }
+      payload.materialName = payload.items[0].materialName;
 
       setSubmitting(true);
       P.dom.clear(errorSlot);
@@ -499,20 +688,17 @@ window.Proto = window.Proto || {};
     }
 
     function resetForContinue() {
-      ['materialName', 'quantity', 'weightKg'].forEach(function (key) {
-        value[key] = '';
-      });
-      selector.setValue('');
-      qtyInput.value = '';
-      weightInput.value = '';
+      P.dom.clear(rowsContainer);
+      rowCtrls = [];
+      activeRowIndex = 0;
+      addRow({ materialName: '', quantity: '', weightKg: '' }, false);
       P.dom.clear(errorSlot);
       sync();
       focusMaterial();
     }
 
-    /* 焦点回物料框（常用 chips 常驻，不自动摊开下拉，避免挡住数量/重量） */
     function focusMaterial() {
-      selector.focus();
+      if (rowCtrls[0]) rowCtrls[0].selector.focus();
     }
 
     sync();
