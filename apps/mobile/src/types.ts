@@ -1,6 +1,6 @@
 import type { Direction } from '@factory-cloud-datasnyc/shared';
 
-export type PageKey = 'home' | 'movements' | 'stock';
+export type PageKey = 'home' | 'movements' | 'stock' | 'workers' | 'manage';
 
 export type SearchDirection = Direction | '';
 

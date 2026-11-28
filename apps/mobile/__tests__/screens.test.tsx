@@ -2,6 +2,7 @@ import { beforeEach, expect, jest, test } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ApiError } from '@factory-cloud-datasnyc/shared';
 import type { Movement, Paginated, StatsToday, StockRow } from '@factory-cloud-datasnyc/shared';
+import { saveStoredSession } from '../src/auth/tokenStore';
 import { HomeScreen } from '../src/screens/HomeScreen';
 import { LoginScreen } from '../src/screens/LoginScreen';
 import { MovementsScreen } from '../src/screens/MovementsScreen';
@@ -45,6 +46,8 @@ const MOVEMENT: Movement = {
   occurredOn: '2026-11-27',
   materialId: 'mat-1',
   materialName: '钢丝2.0',
+  workerId: 'wk-1',
+  workerName: '王师傅',
   quantity: '12.500',
   weightKg: '1440.000',
   createdBy: 'u-viewer',
@@ -95,6 +98,7 @@ const STOCK_PAGE: Paginated<StockRow> = {
 };
 
 beforeEach(() => {
+  jest.mocked(saveStoredSession).mockClear();
   mockStatsToday.mockReset();
   mockListMovements.mockReset();
   mockListStock.mockReset();
@@ -139,7 +143,7 @@ test('流水页渲染只读列表与刷新时间，无写入口', async () => {
 test('流水页搜索把关键字与方向交给列表接口', async () => {
   const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
   await view.findByText('钢丝2.0');
-  await fireEvent.changeText(view.getByLabelText('搜索物料名称'), ' 钢丝2.0 ');
+  await fireEvent.changeText(view.getByLabelText('搜索物料或工人名称'), ' 钢丝2.0 ');
   await fireEvent.press(view.getByText('查询'));
   await waitFor(() =>
     expect(mockListMovements).toHaveBeenLastCalledWith(
@@ -178,10 +182,64 @@ test('结存页按物料名称展示数量与重量', async () => {
 
 test('登录页不预填账号，空表单不发请求', async () => {
   const view = await render(<LoginScreen onLoggedIn={jest.fn()} notice={null} storageAvailable />);
-  expect(view.getByText('查看员登录')).toBeTruthy();
+  expect(view.getByText('老板登录')).toBeTruthy();
   expect(view.getByLabelText('用户名').props.value).toBe('');
   expect(view.getByLabelText('密码').props.value).toBe('');
   await fireEvent.press(view.getByText('登录'));
   expect(await view.findByText('请填写完整')).toBeTruthy();
   expect(mockLogin).not.toHaveBeenCalled();
+});
+
+test('editor 角色登录被手机端拦截且不保存会话', async () => {
+  mockLogin.mockResolvedValueOnce({
+    token: 'editor-token',
+    user: { id: 'u-editor', displayName: '张录入', role: 'editor' },
+  });
+  const onLoggedIn = jest.fn();
+  const view = await render(
+    <LoginScreen onLoggedIn={onLoggedIn} notice={null} storageAvailable />,
+  );
+  await fireEvent.changeText(view.getByLabelText('用户名'), 'editor1');
+  await fireEvent.changeText(view.getByLabelText('密码'), 'password123');
+  await fireEvent.press(view.getByText('登录'));
+  expect(await view.findByText('手机端仅限老板账号（viewer）登录。')).toBeTruthy();
+  expect(onLoggedIn).not.toHaveBeenCalled();
+  expect(jest.mocked(saveStoredSession)).not.toHaveBeenCalled();
+});
+
+test('服务端 403 同样提示仅限老板账号登录', async () => {
+  mockLogin.mockRejectedValueOnce(new ApiError('FORBIDDEN', '手机端仅限老板账号登录。'));
+  const onLoggedIn = jest.fn();
+  const view = await render(
+    <LoginScreen onLoggedIn={onLoggedIn} notice={null} storageAvailable />,
+  );
+  await fireEvent.changeText(view.getByLabelText('用户名'), 'editor1');
+  await fireEvent.changeText(view.getByLabelText('密码'), 'password123');
+  await fireEvent.press(view.getByText('登录'));
+  expect(await view.findByText('手机端仅限老板账号（viewer）登录。')).toBeTruthy();
+  expect(onLoggedIn).not.toHaveBeenCalled();
+});
+
+test('viewer 角色登录保存会话并交给 App', async () => {
+  mockLogin.mockResolvedValueOnce({
+    token: 'viewer-token',
+    user: { id: 'u-viewer', displayName: '李海燕', role: 'viewer' },
+  });
+  const onLoggedIn = jest.fn();
+  const view = await render(
+    <LoginScreen onLoggedIn={onLoggedIn} notice={null} storageAvailable />,
+  );
+  await fireEvent.changeText(view.getByLabelText('用户名'), 'owner');
+  await fireEvent.changeText(view.getByLabelText('密码'), 'password123');
+  await fireEvent.press(view.getByText('登录'));
+  await waitFor(() =>
+    expect(onLoggedIn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        token: 'viewer-token',
+        user: expect.objectContaining({ role: 'viewer' }),
+      }),
+      true,
+    ),
+  );
+  expect(jest.mocked(saveStoredSession)).toHaveBeenCalledTimes(1);
 });

@@ -54,7 +54,7 @@ export function SearchBar({
             autoCapitalize="none"
             autoCorrect={false}
             style={styles.input}
-            accessibilityLabel="搜索物料名称"
+            accessibilityLabel={placeholder}
           />
         </View>
         <Pressable accessibilityRole="button" onPress={submit} style={styles.queryButton}>

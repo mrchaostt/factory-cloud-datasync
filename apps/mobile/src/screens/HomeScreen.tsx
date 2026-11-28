@@ -82,7 +82,7 @@ export function HomeScreen({ onSessionExpired, sessionInMemory }: HomeScreenProp
         <View style={styles.foot}>
           <Feather name="info" size={13} color={colors.ink4} style={styles.footIcon} />
           <Text style={styles.footText}>
-            数据来自云端，打开、回到前台或下拉刷新时重新请求；手机端只读，不提供写入口。
+            数据来自云端，打开、回到前台或下拉刷新时重新请求；流水与结存只读，工人与账号在「工人」「管理」中维护。
             {sessionInMemory ? ' 登录状态仅保存在内存中，关闭 App 后需重新登录。' : ''}
           </Text>
         </View>

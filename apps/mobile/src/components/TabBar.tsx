@@ -7,13 +7,15 @@ import { colors } from '../theme';
 interface TabDefinition {
   key: PageKey;
   label: string;
-  icon: 'home' | 'list' | 'box';
+  icon: 'home' | 'list' | 'box' | 'users' | 'settings';
 }
 
 const TABS: TabDefinition[] = [
   { key: 'home', label: '首页', icon: 'home' },
   { key: 'movements', label: '流水', icon: 'list' },
   { key: 'stock', label: '结存', icon: 'box' },
+  { key: 'workers', label: '工人', icon: 'users' },
+  { key: 'manage', label: '管理', icon: 'settings' },
 ];
 
 export interface TabBarProps {
