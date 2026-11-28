@@ -119,6 +119,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128140000_material_quick_seed.sql',
       '20261128160000_workers_and_accounts.sql',
       '20261128170000_worker_productions_and_destination.sql',
+      '20261128220000_worker_phone_and_roles.sql',
     ]);
 
     const tables = await client.query(
@@ -149,6 +150,8 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(usersTable.get('created_at')?.data_type, 'timestamp with time zone');
     assert.equal(usersTable.get('password_updated_at')?.data_type, 'timestamp with time zone');
     assert.equal(usersTable.get('password_updated_at')?.is_nullable, 'NO');
+    assert.equal(usersTable.get('deleted_at')?.data_type, 'timestamp with time zone');
+    assert.equal(usersTable.get('deleted_at')?.is_nullable, 'YES');
 
     const materials = await describeTable(client, 'materials');
     assert.equal(materials.get('id')?.data_type, 'uuid');
@@ -214,6 +217,9 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(workers.get('updated_at')?.data_type, 'timestamp with time zone');
     assert.equal(workers.get('deactivated_at')?.data_type, 'timestamp with time zone');
     assert.equal(workers.get('deactivated_at')?.is_nullable, 'YES');
+    assert.equal(workers.get('phone')?.data_type, 'character varying');
+    assert.equal(workers.get('phone')?.character_maximum_length, 30);
+    assert.equal(workers.get('phone')?.is_nullable, 'YES');
 
     const workerRls = await client.query(
       "select relrowsecurity from pg_class where oid = 'public.workers'::regclass",
@@ -232,6 +238,14 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
     assert.match(String(workerNameConstraint.rows[0]?.definition), /btrim/);
     assert.match(String(workerNameConstraint.rows[0]?.definition), /char_length/);
+
+    const workerPhoneConstraint = await client.query(
+      `select pg_get_constraintdef(oid) as definition
+         from pg_constraint
+        where conrelid = 'public.workers'::regclass and conname = 'workers_phone_check'`,
+    );
+    assert.match(String(workerPhoneConstraint.rows[0]?.definition), /btrim/);
+    assert.match(String(workerPhoneConstraint.rows[0]?.definition), /30/);
   });
 
   await t.test('外键、唯一约束与部分索引齐全', async () => {
@@ -241,8 +255,21 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
         where conrelid in ('public.users'::regclass, 'public.materials'::regclass, 'public.movements'::regclass, 'public.workers'::regclass)`,
     );
     const definitions = constraints.rows.map((row) => row.definition);
-    assert.ok(definitions.some((definition) => definition.includes('UNIQUE (username)')), 'users.username UNIQUE');
+    // username 不再用全表唯一约束：改为仅约束未删除账号的部分唯一索引
+    assert.equal(
+      constraints.rows.some((row) => row.conname === 'users_username_key'),
+      false,
+      'users_username_key 应已删除',
+    );
     assert.ok(definitions.some((definition) => definition.includes('UNIQUE (name)')), 'materials.name UNIQUE');
+    assert.ok(
+      constraints.rows.some(
+        (row) =>
+          row.conname === 'users_role_check' &&
+          row.definition.includes("role = ANY (ARRAY['admin'::text, 'logger'::text])"),
+      ),
+      'users.role 仅允许 admin/logger',
+    );
     assert.ok(
       definitions.some((definition) => definition.includes('FOREIGN KEY (material_id) REFERENCES materials(id)')),
       'movements.material_id FK',
@@ -281,6 +308,14 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     const workerIndex = byName.get('idx_movements_worker_id');
     assert.ok(workerIndex?.includes('(worker_id, occurred_on DESC, id DESC)'), String(workerIndex));
     assert.ok(workerIndex?.includes('WHERE ((deleted_at IS NULL) AND (worker_id IS NOT NULL))'), String(workerIndex));
+
+    const userIndexes = await client.query(
+      "select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename = 'users' order by indexname",
+    );
+    const userIndex = new Map(userIndexes.rows.map((row) => [row.indexname, row.indexdef]));
+    const activeUsernameIndex = userIndex.get('idx_users_username_active');
+    assert.ok(activeUsernameIndex?.includes('(username)'), String(activeUsernameIndex));
+    assert.ok(activeUsernameIndex?.includes('WHERE (deleted_at IS NULL)'), String(activeUsernameIndex));
   });
 
   await t.test('材料名称约束拒绝未去空格（CHECK 23514）', async () => {
@@ -323,60 +358,109 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     },
   );
 
-  await t.test('账号脚本预建 editor + viewer，密码为 scrypt 哈希且可校验', async () => {
+  await t.test('账号脚本预建 logger + admin，密码为 scrypt 哈希且可校验', async () => {
     const accountEnv = {
-      EDITOR_USERNAME: 'editor_t',
-      EDITOR_PASSWORD: 'editor-pass-1',
-      EDITOR_DISPLAY_NAME: '王建国',
-      VIEWER_USERNAME: 'viewer_t',
-      VIEWER_PASSWORD: 'viewer-pass-1',
-      VIEWER_DISPLAY_NAME: '李海燕',
+      LOGGER_USERNAME: 'logger_t',
+      LOGGER_PASSWORD: 'logger-pass-1',
+      LOGGER_DISPLAY_NAME: '王建国',
+      ADMIN_USERNAME: 'admin_t',
+      ADMIN_PASSWORD: 'admin-pass-1',
+      ADMIN_DISPLAY_NAME: '李海燕',
     };
     const first = await runScript('create-accounts.mjs', [], { ...dbEnv, ...accountEnv });
-    assert.match(first.stdout, /editor_t（editor）已创建/);
-    assert.match(first.stdout, /viewer_t（viewer）已创建/);
+    assert.match(first.stdout, /logger_t（logger）已创建/);
+    assert.match(first.stdout, /admin_t（admin）已创建/);
 
     const users = await client.query('select username, display_name, role, enabled, password_hash from users order by username');
     assert.equal(users.rowCount, 2);
-    const editor = users.rows.find((row) => row.username === 'editor_t');
-    const viewer = users.rows.find((row) => row.username === 'viewer_t');
-    assert.equal(editor.display_name, '王建国');
-    assert.equal(editor.role, 'editor');
-    assert.equal(editor.enabled, true);
-    assert.match(editor.password_hash, /^scrypt\$16384\$8\$1\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/);
-    assert.equal(viewer.role, 'viewer');
-    assert.equal(await verifyPassword('editor-pass-1', editor.password_hash), true);
-    assert.equal(await verifyPassword('editor-pass-2', editor.password_hash), false);
-    assert.equal(await verifyPassword('viewer-pass-1', viewer.password_hash), true);
+    const logger = users.rows.find((row) => row.username === 'logger_t');
+    const admin = users.rows.find((row) => row.username === 'admin_t');
+    assert.equal(logger.display_name, '王建国');
+    assert.equal(logger.role, 'logger');
+    assert.equal(logger.enabled, true);
+    assert.match(logger.password_hash, /^scrypt\$16384\$8\$1\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/);
+    assert.equal(admin.role, 'admin');
+    assert.equal(await verifyPassword('logger-pass-1', logger.password_hash), true);
+    assert.equal(await verifyPassword('logger-pass-2', logger.password_hash), false);
+    assert.equal(await verifyPassword('admin-pass-1', admin.password_hash), true);
 
     const second = await runScript('create-accounts.mjs', [], { ...dbEnv, ...accountEnv });
-    assert.match(second.stdout, /editor_t（editor）已存在，跳过/);
+    assert.match(second.stdout, /logger_t（logger）已存在，跳过/);
     const count = await client.query('select count(*)::int as count from users');
     assert.equal(count.rows[0].count, 2);
+
+    // 旧变量名 VIEWER_* / EDITOR_* 仍兼容；默认角色映射为 admin / logger
+    await client.query('delete from users');
+    const legacy = await runScript('create-accounts.mjs', [], {
+      ...dbEnv,
+      EDITOR_USERNAME: 'legacy_logger',
+      EDITOR_PASSWORD: 'legacy-pass-1',
+      VIEWER_USERNAME: 'legacy_admin',
+      VIEWER_PASSWORD: 'legacy-pass-1',
+    });
+    assert.match(legacy.stdout, /legacy_logger（logger）已创建/);
+    assert.match(legacy.stdout, /legacy_admin（admin）已创建/);
+
+    // 软删后同名可重建：部分唯一索引只约束未删除账号
+    const deleted = await client.query('select id from users where username = $1', ['legacy_logger']);
+    await client.query(
+      'update users set username = $2, deleted_at = now(), enabled = false where id = $1',
+      [deleted.rows[0].id, 'legacy_old'],
+    );
+    await client.query(
+      "insert into users (username, password_hash, display_name, role) values ('legacy_logger', 'x', '重建', 'logger')",
+    );
+    const rebuilt = await client.query('select count(*)::int as count from users where username = $1', [
+      'legacy_logger',
+    ]);
+    assert.equal(rebuilt.rows[0].count, 1);
+    await assert.rejects(
+      client.query(
+        "insert into users (username, password_hash, display_name, role) values ('legacy_admin', 'x', '重名', 'admin')",
+      ),
+      (error) => error.code === '23505',
+    );
+
+    // 恢复主账号，供后续流水/事务测试使用
+    await client.query('delete from users');
+    await runScript('create-accounts.mjs', [], { ...dbEnv, ...accountEnv });
+    const restored = await client.query('select count(*)::int as count from users');
+    assert.equal(restored.rows[0].count, 2);
   });
 
-  await t.test('重置密码脚本按用户名更新哈希', async () => {
+  await t.test('重置密码脚本按用户名更新哈希，已删除账号不重置', async () => {
     const reset = await runScript('reset-password.mjs', [], {
       ...dbEnv,
-      RESET_USERNAME: 'viewer_t',
-      RESET_PASSWORD: 'viewer-pass-2',
+      RESET_USERNAME: 'admin_t',
+      RESET_PASSWORD: 'admin-pass-2',
     });
-    assert.match(reset.stdout, /已重置 viewer_t 的密码/);
+    assert.match(reset.stdout, /已重置 admin_t 的密码/);
 
-    const row = await client.query('select password_hash from users where username = $1', ['viewer_t']);
-    assert.equal(await verifyPassword('viewer-pass-2', row.rows[0].password_hash), true);
-    assert.equal(await verifyPassword('viewer-pass-1', row.rows[0].password_hash), false);
+    const row = await client.query('select password_hash from users where username = $1', ['admin_t']);
+    assert.equal(await verifyPassword('admin-pass-2', row.rows[0].password_hash), true);
+    assert.equal(await verifyPassword('admin-pass-1', row.rows[0].password_hash), false);
+
+    await client.query('update users set deleted_at = now(), enabled = false where username = $1', ['admin_t']);
+    await assert.rejects(
+      runScript('reset-password.mjs', [], {
+        ...dbEnv,
+        RESET_USERNAME: 'admin_t',
+        RESET_PASSWORD: 'admin-pass-3',
+      }),
+      (error) => error.code === 1 && /用户名不存在：admin_t/.test(String(error.stderr)),
+    );
+    await client.query('update users set deleted_at = null, enabled = true where username = $1', ['admin_t']);
   });
 
   await t.test('账号脚本缺环境变量或用户名不存在时失败退出', async () => {
     await assert.rejects(
       runScript('create-accounts.mjs', [], {
         ...dbEnv,
-        EDITOR_USERNAME: 'editor_t',
-        EDITOR_PASSWORD: 'editor-pass-1',
-        VIEWER_USERNAME: 'viewer_t',
+        LOGGER_USERNAME: 'logger_t',
+        LOGGER_PASSWORD: 'logger-pass-1',
+        ADMIN_USERNAME: 'admin_t',
       }),
-      (error) => error.code === 1 && /VIEWER_PASSWORD 至少 8 位/.test(String(error.stderr)),
+      (error) => error.code === 1 && /ADMIN_PASSWORD 至少 6 位/.test(String(error.stderr)),
     );
 
     await assert.rejects(
@@ -391,10 +475,10 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     await assert.rejects(
       runScript('create-accounts.mjs', [], {
         ...dbEnv,
-        EDITOR_USERNAME: 'same_t',
-        EDITOR_PASSWORD: 'editor-pass-1',
-        VIEWER_USERNAME: 'same_t',
-        VIEWER_PASSWORD: 'viewer-pass-1',
+        LOGGER_USERNAME: 'same_t',
+        LOGGER_PASSWORD: 'logger-pass-1',
+        ADMIN_USERNAME: 'same_t',
+        ADMIN_PASSWORD: 'admin-pass-1',
       }),
       (error) => error.code === 1 && /用户名不能重复：same_t/.test(String(error.stderr)),
     );
@@ -402,7 +486,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
 
   await t.test('流水约束：方向非法 / 数量为 0 / 物料不存在均被拒绝', async () => {
     const material = await client.query('select id from materials limit 1');
-    const user = await client.query("select id from users where username = 'editor_t'");
+    const user = await client.query("select id from users where username = 'logger_t'");
     const materialId = material.rows[0].id;
     const userId = user.rows[0].id;
 
@@ -452,11 +536,25 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       (error) => error.code === '22001',
     );
 
+    // 电话选填：NULL / 去空格后的 1~30 字符合法；未去空格或超长被拒绝
+    const phones = await client.query(
+      "insert into workers (name, phone) values ('电话空', null), ('电话有效', '13800138000') returning phone",
+    );
+    assert.deepEqual(phones.rows.map((row) => row.phone), [null, '13800138000']);
+    await assert.rejects(
+      client.query("insert into workers (name, phone) values ('电话未去空格', ' 13800138000')"),
+      (error) => error.code === '23514',
+    );
+    await assert.rejects(
+      client.query(`insert into workers (name, phone) values ('电话超长', '${'1'.repeat(31)}')`),
+      (error) => error.code === '22001',
+    );
+
     await client.query('delete from workers');
   });
 
   await t.test('apply_movement 支持工人快照与 create_batch，多物料负结存整批回滚', async () => {
-    const user = await client.query("select id from users where username = 'editor_t'");
+    const user = await client.query("select id from users where username = 'logger_t'");
     const userId = user.rows[0].id;
     const materials = await client.query('select id, name from materials order by name asc, id asc limit 2');
     assert.equal(materials.rowCount, 2);

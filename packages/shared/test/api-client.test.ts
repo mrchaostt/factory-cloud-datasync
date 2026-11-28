@@ -36,20 +36,20 @@ test('login 不带 token，成功后返回 token 与 user', async () => {
   const client = new ApiClient({
     baseUrl: 'https://api.example.com/material-api/',
     fetchImpl: recordingFetch(
-      () => jsonResponse({ data: { token: 'jwt-1', user: { id: 'u1', displayName: '王建国', role: 'editor' } } }),
+      () => jsonResponse({ data: { token: 'jwt-1', user: { id: 'u1', displayName: '王建国', role: 'logger' } } }),
       calls,
     ),
   });
 
-  const result = await client.login('editor01', 'secret');
+  const result = await client.login('logger01', 'secret');
   assert.equal(result.token, 'jwt-1');
-  assert.equal(result.user.role, 'editor');
+  assert.equal(result.user.role, 'logger');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.url, 'https://api.example.com/material-api/auth/login');
   assert.equal(calls[0]?.init.method, 'POST');
   assert.equal(calls[0]?.init.headers.Authorization, undefined);
   assert.equal(calls[0]?.init.headers['Content-Type'], 'application/json');
-  assert.equal(calls[0]?.init.body, JSON.stringify({ username: 'editor01', password: 'secret' }));
+  assert.equal(calls[0]?.init.body, JSON.stringify({ username: 'logger01', password: 'secret' }));
 });
 
 test('受保护请求带 Bearer token，缺 token 直接抛 UNAUTHORIZED 且不发请求', async () => {
@@ -87,9 +87,18 @@ test('分页默认值与上限按契约写入查询串', async () => {
   assert.equal(url.searchParams.get('page'), '2');
   assert.equal(url.searchParams.get('pageSize'), '100');
 
-  await client.listStock({ keyword: '围甲', page: 0, pageSize: 0 });
+  await client.listStock({
+    keyword: '围甲',
+    from: '2026-11-01',
+    to: '2026-11-28',
+    page: 0,
+    pageSize: 0,
+  });
   const stockUrl = new URL(calls[2]?.url ?? '');
   assert.equal(stockUrl.pathname, '/stock');
+  assert.equal(stockUrl.searchParams.get('keyword'), '围甲');
+  assert.equal(stockUrl.searchParams.get('from'), '2026-11-01');
+  assert.equal(stockUrl.searchParams.get('to'), '2026-11-28');
   assert.equal(stockUrl.searchParams.get('page'), '1');
   assert.equal(stockUrl.searchParams.get('pageSize'), '1');
 });
@@ -275,7 +284,7 @@ test('clientType 为所有请求附加 X-Client-Type，并在登录体带 client
     clientType: 'mobile',
     fetchImpl: recordingFetch((url) => {
       if (url.includes('/auth/login')) {
-        return jsonResponse({ data: { token: 'jwt-m', user: { id: 'u1', displayName: '老板', role: 'viewer' } } });
+        return jsonResponse({ data: { token: 'jwt-m', user: { id: 'u1', displayName: '老板', role: 'admin' } } });
       }
       return jsonResponse({ data: { status: 'ok', database: 'up' } });
     }, calls),
@@ -314,6 +323,7 @@ test('批量录入与工人接口：路径、方法、查询参数与返回值',
   const worker = {
     id: 'w-1',
     name: '张三',
+    phone: '13800138000',
     active: true,
     createdAt: '2026-11-28T00:00:00.000Z',
     updatedAt: '2026-11-28T00:00:00.000Z',
@@ -398,8 +408,15 @@ test('批量录入与工人接口：路径、方法、查询参数与返回值',
   assert.equal(workersUrl.searchParams.get('keyword'), '张');
   assert.equal(workersUrl.searchParams.get('includeInactive'), 'true');
 
-  assert.deepEqual(await client.createWorker({ name: '张三' }), worker);
-  assert.deepEqual(await client.updateWorker('w-1', { name: '张三', active: false }), worker);
+  assert.deepEqual(await client.createWorker({ name: '张三', phone: '13800138000' }), worker);
+  assert.deepEqual(
+    await client.updateWorker('w-1', { name: '张三', phone: null, active: false }),
+    worker,
+  );
+  assert.equal(
+    calls[3]?.init.body,
+    JSON.stringify({ name: '张三', phone: null, active: false }),
+  );
   assert.equal(await client.deleteWorker('w-1'), undefined);
 
   const production = await client.getWorkerProduction('w-1', {
@@ -420,9 +437,9 @@ test('账号管理接口：改密、列表、新建、更新与重置密码', as
   const calls: RecordedCall[] = [];
   const account = {
     id: 'u-1',
-    username: 'editor01',
+    username: 'logger01',
     displayName: '王建国',
-    role: 'editor',
+    role: 'logger',
     enabled: true,
     createdAt: '2026-11-28T00:00:00.000Z',
   };
@@ -446,6 +463,9 @@ test('账号管理接口：改密、列表、新建、更新与重置密码', as
       if (init.method === 'POST' && path === '/users/u-1/reset-password') {
         return jsonResponse({ data: null });
       }
+      if (init.method === 'DELETE' && path === '/users/u-1') {
+        return jsonResponse({ data: null });
+      }
       throw new Error(`未预期的请求：${init.method} ${url}`);
     }, calls),
   });
@@ -457,23 +477,27 @@ test('账号管理接口：改密、列表、新建、更新与重置密码', as
   assert.deepEqual(await client.listUsers(), [account]);
   assert.deepEqual(
     await client.createUser({
-      username: 'editor01',
+      username: 'logger01',
       displayName: '王建国',
-      role: 'editor',
+      role: 'logger',
       password: 'secret-123',
     }),
     account,
   );
   assert.deepEqual(await client.updateUser('u-1', { displayName: '王建国', enabled: false }), account);
   assert.equal(await client.resetUserPassword('u-1', { newPassword: 'reset-pass-1' }), undefined);
+  assert.equal(await client.deleteUser('u-1'), undefined);
 
   assert.equal(calls[0]?.init.body, JSON.stringify({ currentPassword: 'old-pass-1', newPassword: 'new-pass-1' }));
   assert.equal(calls[2]?.init.body, JSON.stringify({
-    username: 'editor01',
+    username: 'logger01',
     displayName: '王建国',
-    role: 'editor',
+    role: 'logger',
     password: 'secret-123',
   }));
+  assert.equal(calls[3]?.init.body, JSON.stringify({ displayName: '王建国', enabled: false }));
   assert.equal(calls[4]?.url, 'https://api.example.com/users/u-1/reset-password');
   assert.equal(calls[4]?.init.body, JSON.stringify({ newPassword: 'reset-pass-1' }));
+  assert.equal(calls[5]?.url, 'https://api.example.com/users/u-1');
+  assert.equal(calls[5]?.init.method, 'DELETE');
 });

@@ -15,7 +15,7 @@ const PARALLELIZATION = 1;
 const KEY_LENGTH = 64;
 const SALT_BYTES = 16;
 
-export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MIN_LENGTH = 6;
 
 export async function hashPassword(password) {
   const salt = randomBytes(SALT_BYTES);

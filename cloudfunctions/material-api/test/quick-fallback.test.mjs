@@ -96,14 +96,14 @@ test('常用物料：冷启动按原型种子补齐，有历史后频次优先',
   await client.query('create role authenticated nologin');
   await applyMigrations(client, MIGRATIONS_DIR);
 
-  const editorHash = await hashPassword('editor-pass-1');
-  const editor = await client.query(
+  const loggerHash = await hashPassword('logger-pass-1');
+  const logger = await client.query(
     `insert into users (username, password_hash, display_name, role, enabled)
-     values ('quick_editor', $1, '王建国', 'editor', true)
+     values ('quick_logger', $1, '王建国', 'logger', true)
      returning id`,
-    [editorHash],
+    [loggerHash],
   );
-  const editorId = editor.rows[0].id;
+  const loggerId = logger.rows[0].id;
 
   // 种子清单里的物料必须真实存在于主数据，chips 才能带出可用 material_id
   const materialNames = [...new Set([...IN_SEED, ...OUT_SEED, '兜底外物料A', '兜底外物料B'])];
@@ -139,7 +139,7 @@ test('常用物料：冷启动按原型种子补齐，有历史后频次优先',
     const response = await fetch(`${base}/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'quick_editor', password: 'editor-pass-1' }),
+      body: JSON.stringify({ username: 'quick_logger', password: 'logger-pass-1' }),
     });
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
@@ -158,7 +158,7 @@ test('常用物料：冷启动按原型种子补齐，有历史后频次优先',
       `insert into movements (direction, occurred_on, material_id, material_name, quantity, weight_kg, created_by, updated_by)
        select $1, '2026-11-20'::date, $2::uuid, $3, 1, 1, $4::uuid, $4::uuid
          from generate_series(1, $5)`,
-      [direction, idByName.get(materialName), materialName, editorId, times],
+      [direction, idByName.get(materialName), materialName, loggerId, times],
     );
   }
 

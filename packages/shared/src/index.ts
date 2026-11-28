@@ -53,6 +53,7 @@ export {
   USERNAME_MAX_LENGTH,
   UUID_PATTERN,
   WORKER_NAME_MAX_LENGTH,
+  WORKER_PHONE_MAX_LENGTH,
   isDecimal,
   isDirection,
   isOccurredOn,
@@ -63,6 +64,7 @@ export {
   normalizeMaterialName,
   normalizePageParams,
   normalizeWorkerName,
+  normalizeWorkerPhone,
   validateDestination,
   validateMaterialName,
   validateMovementBatchInput,
@@ -70,6 +72,7 @@ export {
   validateMovementPatch,
   validatePassword,
   validateWorkerName,
+  validateWorkerPhone,
 } from './validation.js';
 export type { ApiClientOptions, ApiRequestInitLike, ApiResponseLike, FetchLike } from './api-client.js';
 export { ApiClient, DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS } from './api-client.js';

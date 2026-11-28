@@ -79,6 +79,7 @@ const MOVEMENT_JOINS = `left join users created_user on created_user.id = m.crea
 
 const WORKER_COLUMNS = `w.id,
        w.name,
+       w.phone,
        w.active,
        to_char(w.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
        to_char(w.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as updated_at,
@@ -117,7 +118,8 @@ export function createStore(db) {
                 enabled,
                 to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
-          where id = ${uuidLiteral(userId)}`,
+          where id = ${uuidLiteral(userId)}
+            and deleted_at is null`,
       );
       return rows[0] ?? null;
     },
@@ -131,7 +133,8 @@ export function createStore(db) {
                 enabled,
                 to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
-          where username = ${literal(username)}`,
+          where username = ${literal(username)}
+            and deleted_at is null`,
       );
       return rows[0] ?? null;
     },
@@ -194,11 +197,18 @@ export function createStore(db) {
       return { total: countResult.rows[0]?.total ?? 0, items: listResult.rows };
     },
 
-    async listStock({ keyword, page, pageSize }) {
-      let keywordClause = '';
+    async listStock({ keyword, from, to, page, pageSize }) {
+      const conditions = ['m.deleted_at is null'];
       if (keyword !== '') {
-        keywordClause = `and position(lower(${literal(keyword)}) in lower(mat.name)) > 0`;
+        conditions.push(`position(lower(${literal(keyword)}) in lower(mat.name)) > 0`);
       }
+      if (from !== undefined) {
+        conditions.push(`m.occurred_on >= ${dateLiteral(from)}`);
+      }
+      if (to !== undefined) {
+        conditions.push(`m.occurred_on <= ${dateLiteral(to)}`);
+      }
+      const whereSql = conditions.join(' and ');
 
       const countResult = await query(
         `select count(*)::int as total
@@ -206,7 +216,7 @@ export function createStore(db) {
              select m.material_id
                from movements m
                join materials mat on mat.id = m.material_id
-              where m.deleted_at is null ${keywordClause}
+              where ${whereSql}
               group by m.material_id
            ) grouped`,
       );
@@ -222,7 +232,7 @@ export function createStore(db) {
                 sum(case when m.direction = 'in' then m.weight_kg else -m.weight_kg end)::numeric(18,3)::text as balance_weight
            from movements m
            join materials mat on mat.id = m.material_id
-          where m.deleted_at is null ${keywordClause}
+          where ${whereSql}
           group by m.material_id, mat.name
           order by mat.name asc, m.material_id asc
           limit ${literal(pageSize)} offset ${literal(offset)}`,
@@ -313,7 +323,10 @@ export function createStore(db) {
         conditions.push('w.active = true');
       }
       if (keyword !== '') {
-        conditions.push(`position(lower(${literal(keyword)}) in lower(w.name)) > 0`);
+        conditions.push(
+          `(position(lower(${literal(keyword)}) in lower(w.name)) > 0
+           or position(lower(${literal(keyword)}) in lower(coalesce(w.phone, ''))) > 0)`,
+        );
       }
       const whereSql = conditions.length > 0 ? `where ${conditions.join(' and ')}` : '';
       const { rows } = await query(
@@ -334,11 +347,11 @@ export function createStore(db) {
       return rows[0] ?? null;
     },
 
-    async createWorker(name) {
+    async createWorker(name, phone) {
       const { rows } = await query(
         `with inserted as (
-           insert into workers (name)
-           values (${literal(name)})
+           insert into workers (name, phone)
+           values (${literal(name)}, ${literal(phone)})
            returning *
          )
          select ${WORKER_COLUMNS} from inserted w`,
@@ -346,10 +359,13 @@ export function createStore(db) {
       return rows[0] ?? null;
     },
 
-    async updateWorker(workerId, { name, active }) {
+    async updateWorker(workerId, { name, phone, active }) {
       const assignments = ['updated_at = now()'];
       if (name !== undefined) {
         assignments.push(`name = ${literal(name)}`);
+      }
+      if (phone !== undefined) {
+        assignments.push(`phone = ${literal(phone)}`);
       }
       if (active !== undefined) {
         assignments.push(`active = ${literal(active)}`);
@@ -440,13 +456,15 @@ export function createStore(db) {
       const { rows } = await query(
         `select ${USER_COLUMNS}
            from users u
+          where u.deleted_at is null
           order by u.created_at asc, u.id asc`,
       );
       return rows;
     },
 
     async createUser({ username, displayName, role, passwordHash }) {
-      // 用户名冲突用 on conflict 收敛成空结果，上层统一报 400（details.field=username）
+      // 用户名冲突只针对未删除账号（部分唯一索引要求带上 WHERE 谓词）；
+      // 收敛成空结果，上层统一报 400（details.field=username）。
       const { rows } = await query(
         `with inserted as (
            insert into users (username, password_hash, display_name, role)
@@ -456,7 +474,7 @@ export function createStore(db) {
              ${literal(displayName)},
              ${literal(role)}
            )
-           on conflict (username) do nothing
+           on conflict (username) where deleted_at is null do nothing
            returning *
          )
          select ${USER_COLUMNS} from inserted u`,
@@ -465,13 +483,12 @@ export function createStore(db) {
     },
 
     /**
-     * 账号更新：单条 SQL 内完成「目标读取 → 最后老板保护 → 更新」。
-     * 保护条件与更新条件共用同一快照，避免并发降级把最后一个 viewer 也降掉。
+     * 账号更新：单条 SQL 内完成「目标读取 → 老板账号保护 → 更新」。
+     * 已删除账号按不存在处理；老板账号禁止停用。
      */
-    async updateUser(userId, { displayName, role, enabled }) {
+    async updateUser(userId, { displayName, enabled }) {
       const nextDisplayName =
         displayName === undefined ? 'null::text' : `${literal(displayName)}::text`;
-      const nextRole = role === undefined ? 'null::text' : `${literal(role)}::text`;
       const nextEnabled = enabled === undefined ? 'null::boolean' : `${literal(enabled)}::boolean`;
       const { rows } = await query(
         `with locked as materialized (
@@ -480,47 +497,31 @@ export function createStore(db) {
                   u.enabled
              from users u
             where u.id = ${uuidLiteral(userId)}
-               or (u.role = 'viewer' and u.enabled = true)
-            order by u.id
+              and u.deleted_at is null
               for update
          ), target as (
            select l.id,
                   l.role,
                   l.enabled,
                   ${nextDisplayName} as next_display_name,
-                  ${nextRole} as next_role,
                   ${nextEnabled} as next_enabled
              from locked l
-            where l.id = ${uuidLiteral(userId)}
          ), decision as (
            select case
                     when not exists (select 1 from target) then 'not_found'
                     when exists (
                       select 1
                         from target t
-                       where t.enabled
-                         and t.role = 'viewer'
-                         and (
-                           coalesce(t.next_role, t.role) <> 'viewer'
-                           or coalesce(t.next_enabled, t.enabled) = false
-                         )
-                         and not exists (
-                           select 1
-                             from locked other
-                            where other.id <> t.id
-                              and other.enabled = true
-                              and other.role = 'viewer'
-                         )
-                    ) then 'last_viewer'
+                       where t.role = 'admin'
+                         and coalesce(t.next_enabled, t.enabled) = false
+                    ) then 'admin_protected'
                     else 'ok'
                   end as status
          ), updated as (
            update users u
               set display_name = coalesce(t.next_display_name, u.display_name),
-                  role = coalesce(t.next_role, u.role),
                   enabled = coalesce(t.next_enabled, u.enabled),
                   password_updated_at = case
-                    when t.next_role is not null and t.next_role is distinct from u.role then now()
                     when t.next_enabled = false and u.enabled = true then now()
                     else u.password_updated_at
                   end
@@ -543,10 +544,42 @@ export function createStore(db) {
       if (!row || row.status === 'not_found') {
         return { status: 'not_found', row: null };
       }
-      if (row.status === 'last_viewer') {
-        return { status: 'last_viewer', row: null };
+      if (row.status === 'admin_protected') {
+        return { status: 'admin_protected', row: null };
       }
       return { status: 'ok', row };
+    },
+
+    /**
+     * 账号删除：仅未删除的 logger 可软删除；老板账号不可删除。
+     * 保留记录以维持历史流水的 created_by / updated_by 关联。
+     */
+    async deleteUser(userId) {
+      const { rows } = await query(
+        `with locked as materialized (
+           select u.id, u.role
+             from users u
+            where u.id = ${uuidLiteral(userId)}
+              and u.deleted_at is null
+              for update
+         ), decision as (
+           select case
+                    when not exists (select 1 from locked) then 'not_found'
+                    when exists (select 1 from locked l where l.role = 'admin') then 'admin_protected'
+                    else 'ok'
+                  end as status
+         ), updated as (
+           update users u
+              set deleted_at = now(),
+                  enabled = false,
+                  password_updated_at = now()
+            where u.id = ${uuidLiteral(userId)}
+              and (select status from decision) = 'ok'
+           returning 1 as done
+         )
+         select status from decision`,
+      );
+      return { status: rows[0]?.status ?? 'not_found' };
     },
 
     async changePassword(userId, passwordHash) {
@@ -556,6 +589,7 @@ export function createStore(db) {
               set password_hash = ${literal(passwordHash)},
                   password_updated_at = now()
             where id = ${uuidLiteral(userId)}
+              and deleted_at is null
            returning 1 as done
          )
          select count(*)::int as count from updated`,
@@ -570,6 +604,7 @@ export function createStore(db) {
               set password_hash = ${literal(passwordHash)},
                   password_updated_at = now()
             where id = ${uuidLiteral(userId)}
+              and deleted_at is null
            returning 1 as done
          )
          select count(*)::int as count from updated`,

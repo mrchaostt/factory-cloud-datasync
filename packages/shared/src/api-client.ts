@@ -49,7 +49,7 @@ export interface ApiClientOptions {
   /** 例如 https://xxx.service.tcloudbase.com/material-api，可带网关前缀 */
   baseUrl: string;
   token?: string | null;
-  /** 客户端类型：手机端仅允许 viewer 登录，服务端按 X-Client-Type 请求头区分 */
+  /** 客户端类型：手机端仅允许 admin 登录，服务端按 X-Client-Type 请求头区分 */
   clientType?: ClientType;
   /** 默认 15s；小于 10s 会被抬到 10s，避免慢网络下过早失败 */
   timeoutMs?: number;
@@ -153,7 +153,7 @@ export class ApiClient {
   async listStock(query: StockQuery = {}): Promise<Paginated<StockRow>> {
     const { page, pageSize } = normalizePageParams(query);
     return this.#request<Paginated<StockRow>>('GET', '/stock', {
-      query: { keyword: query.keyword, page, pageSize },
+      query: { keyword: query.keyword, from: query.from, to: query.to, page, pageSize },
     });
   }
 
@@ -228,6 +228,10 @@ export class ApiClient {
 
   async updateUser(id: string, input: UpdateUserInput): Promise<UserAccount> {
     return this.#request<UserAccount>('PATCH', `/users/${encodeURIComponent(id)}`, { body: input });
+  }
+
+  async deleteUser(id: string): Promise<void> {
+    await this.#request<null>('DELETE', `/users/${encodeURIComponent(id)}`);
   }
 
   async resetUserPassword(id: string, input: ResetPasswordInput): Promise<void> {

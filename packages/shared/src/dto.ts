@@ -7,9 +7,9 @@
 
 export type Direction = 'in' | 'out';
 
-export type Role = 'editor' | 'viewer';
+export type Role = 'admin' | 'logger';
 
-/** 调用方类型：手机端仅允许 viewer（老板）登录，服务端按该请求头区分 */
+/** 调用方类型：手机端仅允许 admin（老板）登录，服务端按该请求头区分 */
 export type ClientType = 'desktop' | 'mobile';
 
 export interface User {
@@ -31,13 +31,13 @@ export interface UserAccount {
 export interface CreateUserInput {
   username: string;
   displayName: string;
-  role: Role;
+  /** 老板账号只有一位，新建账号仅支持 logger；省略时服务端默认 logger */
+  role?: 'logger';
   password: string;
 }
 
 export interface UpdateUserInput {
   displayName?: string;
-  role?: Role;
   enabled?: boolean;
 }
 
@@ -88,6 +88,8 @@ export interface Movement {
 export interface Worker {
   id: string;
   name: string;
+  /** 联系电话；选填，未填写为 null */
+  phone: string | null;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -96,10 +98,12 @@ export interface Worker {
 
 export interface WorkerInput {
   name: string;
+  phone?: string | null;
 }
 
 export interface WorkerPatch {
   name?: string;
+  phone?: string | null;
   active?: boolean;
 }
 
@@ -214,6 +218,10 @@ export interface MovementQuery {
 
 export interface StockQuery {
   keyword?: string;
+  /** YYYY-MM-DD；仅聚合 occurred_on >= from 的未删除流水 */
+  from?: string;
+  /** YYYY-MM-DD；仅聚合 occurred_on <= to 的未删除流水 */
+  to?: string;
   page?: number;
   pageSize?: number;
 }
