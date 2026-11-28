@@ -32,7 +32,7 @@ window.Proto = window.Proto || {};
       h('th', null, '物料名称'),
       h('th', null, '工人 / 去向'),
       h('th', { class: 'num' }, '数量（件）'),
-      h('th', { class: 'num' }, '重量（千克）'),
+      h('th', { class: 'num' }, '重量（吨）'),
       h('th', null, '创建人'),
       showActions ? h('th', { class: 'num' }, '操作') : null
     ]));

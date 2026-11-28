@@ -60,7 +60,7 @@ window.Proto = window.Proto || {};
         ]),
         h('div', null, [
           h('div', { class: 'balance__label' }, '重量结存'),
-          h('div', { class: 'balance__value' }, [weightKg, ' 千克'])
+          h('div', { class: 'balance__value' }, [weightKg, ' 吨'])
         ])
       ]),
       h('div', { class: 'balance__note' }, note)

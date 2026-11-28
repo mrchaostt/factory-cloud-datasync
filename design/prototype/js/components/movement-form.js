@@ -75,19 +75,27 @@ window.Proto = window.Proto || {};
       ? { id: draft.worker.id, name: draft.worker.name }
       : (base.workerId ? { id: base.workerId, name: base.workerName || '' } : null);
 
-    const initialItems = Array.isArray(draft.items) && draft.items.length
-      ? draft.items.map(function (it) {
+    let initialItems;
+    if (Array.isArray(draft.items) && draft.items.length) {
+      initialItems = draft.items.map(function (it) {
         return {
           materialName: it.materialName || '',
           quantity: it.quantity || '',
           weightKg: it.weightKg || ''
         };
-      })
-      : [{
+      });
+    } else {
+      initialItems = [{
         materialName: draft.materialName || base.materialName || '',
         quantity: draft.quantity || base.quantity || '',
         weightKg: draft.weightKg || base.weightKg || ''
       }];
+    }
+    if (opts.mode === 'create' && initialItems.length < 2) {
+      while (initialItems.length < 2) {
+        initialItems.push({ materialName: '', quantity: '', weightKg: '' });
+      }
+    }
 
     const state = {
       direction: draft.direction || opts.direction || base.direction || 'in',
@@ -103,31 +111,13 @@ window.Proto = window.Proto || {};
 
     const errorSlot = h('div', { class: 'form__error', 'aria-live': 'assertive' });
 
-    /* ---------- 方向 ---------- */
-    const segIn = h('button', {
-      class: 'seg__btn', type: 'button', dataset: { dir: 'in' }
-    }, [icon('arrowIn', 13), '入库']);
-    const segOut = h('button', {
-      class: 'seg__btn', type: 'button', dataset: { dir: 'out' }
-    }, [icon('arrowOut', 13), '出库']);
-
-    function setDirection(next) {
-      if (submitting || state.direction === next) return;
-      state.direction = next;
-      dirty = true;
-      P.dom.clear(errorSlot);
-      clearInvalid();
-      sync();
-    }
-    segIn.addEventListener('click', function () { setDirection('in'); });
-    segOut.addEventListener('click', function () { setDirection('out'); });
-
     /* ---------- 日期 ---------- */
+    const dateLabelText = state.direction === 'in' ? '入库日期' : '出库日期';
     const dateInput = h('input', {
       class: 'input',
       type: 'date',
       value: state.occurredOn,
-      'aria-label': '入出库日期',
+      'aria-label': dateLabelText,
       onChange: function (ev) { state.occurredOn = ev.target.value; dirty = true; }
     });
 
@@ -143,7 +133,7 @@ window.Proto = window.Proto || {};
         try {
           return await opts.onCreateWorker(name);
         } catch (err) {
-          renderError(err, collect());
+          renderError(err, collect().payload);
           return null;
         }
       }
@@ -151,8 +141,7 @@ window.Proto = window.Proto || {};
 
     const workerField = h('div', { class: 'field form__row--full' }, [
       h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '工人']),
-      workerSelector.el,
-      h('div', { class: 'field__hint' }, '入库必填；支持同名工人按编号区分，或输入新姓名直接新建')
+      workerSelector.el
     ]);
 
     /* ---------- 出库去向（仅出库） ---------- */
@@ -228,7 +217,7 @@ window.Proto = window.Proto || {};
       try {
         return await opts.ensureMaterial(name);
       } catch (err) {
-        renderError(err, collect());
+        renderError(err, collect().payload);
         return null;
       }
     }
@@ -342,7 +331,7 @@ window.Proto = window.Proto || {};
           ]),
           h('div', { class: 'field' }, [
             weightLabel,
-            h('div', { class: 'unit-field' }, [weightInput, h('span', { class: 'unit-field__suffix' }, '千克')])
+            h('div', { class: 'unit-field' }, [weightInput, h('span', { class: 'unit-field__suffix' }, '吨')])
           ])
         ]),
         balanceSlot
@@ -435,37 +424,23 @@ window.Proto = window.Proto || {};
     const metaSlot = h('div', { class: 'form__row--full' });
 
     /* ---------- 底部 ---------- */
-    const cancelBtn = h('button', {
-      class: 'btn btn--ghost', type: 'button', onClick: function () { opts.onCancel(); }
-    }, '取消');
-
-    const continueBtn = h('button', {
-      class: 'btn', type: 'button', onClick: function () { submit('continue'); }
-    }, '保存并继续');
-
     const saveBtn = h('button', {
-      class: 'btn btn--primary', type: 'button', onClick: function () { submit('save'); }
+      class: 'btn btn--primary', type: 'button', onClick: function () { submit(); }
     }, '保存');
 
     const footNote = h('div', { class: 'form__foot-note' },
-      opts.mode === 'edit' ? '修改后立即影响结存与工人产量' : '支持单条或多条规格一次提交；保存成功后自动刷新');
+      opts.mode === 'edit' ? '修改后立即影响结存与工人产量' : '支持单条或多条规格一次提交；空白规格卡自动忽略');
 
     const foot = h('div', { class: 'form__foot' }, [
       footNote,
-      cancelBtn,
-      opts.mode === 'create' ? continueBtn : null,
       saveBtn
     ]);
 
     const formEl = h('form', { class: 'form', novalidate: true }, [
       errorSlot,
       h('div', { class: 'form__grid' }, [
-        h('div', { class: 'field' }, [
-          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '方向']),
-          h('div', { class: 'seg' }, [segIn, segOut])
-        ]),
-        h('div', { class: 'field' }, [
-          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '入出库日期']),
+        h('div', { class: 'field form__row--full' }, [
+          h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), dateLabelText]),
           dateInput,
           h('div', { class: 'field__hint' }, '默认当天，可修改')
         ]),
@@ -494,17 +469,9 @@ window.Proto = window.Proto || {};
 
     function sync() {
       const isIn = state.direction === 'in';
-      segIn.classList.toggle('is-active', isIn);
-      segOut.classList.toggle('is-active', !isIn);
-      segIn.setAttribute('aria-pressed', String(isIn));
-      segOut.setAttribute('aria-pressed', String(!isIn));
-
       workerField.style.display = isIn ? '' : 'none';
       destField.style.display = isIn ? 'none' : '';
-
-      const label = isIn ? '入库' : '出库';
-      saveBtn.textContent = opts.mode === 'edit' ? '保存修改' : '保存' + label;
-      continueBtn.textContent = '保存并继续';
+      saveBtn.textContent = '保存';
 
       refreshRowHeaders();
       renderChips();
@@ -519,16 +486,28 @@ window.Proto = window.Proto || {};
       rowCtrls.forEach(function (ctrl) { ctrl.clearInvalid(); });
     }
 
+    function isBlankItem(it) {
+      return !it.materialName && !it.quantity && !it.weightKg;
+    }
+
     function collect() {
-      const items = rowCtrls.map(function (ctrl) {
+      const allEntries = rowCtrls.map(function (ctrl, rowIndex) {
         return {
-          materialName: ctrl.data.materialName.trim(),
-          quantity: String(ctrl.data.quantity).trim(),
-          weightKg: String(ctrl.data.weightKg).trim()
+          ctrl: ctrl,
+          rowIndex: rowIndex,
+          item: {
+            materialName: ctrl.data.materialName.trim(),
+            quantity: String(ctrl.data.quantity).trim(),
+            weightKg: String(ctrl.data.weightKg).trim()
+          }
         };
       });
+      const activeEntries = opts.mode === 'create'
+        ? allEntries.filter(function (entry) { return !isBlankItem(entry.item); })
+        : allEntries;
+      const items = activeEntries.map(function (entry) { return entry.item; });
       const first = items[0] || { materialName: '', quantity: '', weightKg: '' };
-      return {
+      const payload = {
         batch: opts.mode === 'create' && items.length > 1,
         direction: state.direction,
         occurredOn: state.occurredOn,
@@ -540,11 +519,12 @@ window.Proto = window.Proto || {};
         weightKg: first.weightKg,
         items: items
       };
+      return { payload: payload, activeEntries: activeEntries };
     }
 
-    function validateLocal(payload) {
+    function validateLocal(payload, activeEntries) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) {
-        return { el: dateInput, message: '请选择入出库日期。' };
+        return { el: dateInput, message: '请选择' + dateLabelText + '。' };
       }
       if (payload.direction === 'in' && !payload.workerId) {
         return { el: workerSelector.inputEl, message: '入库必须选择工人。' };
@@ -555,10 +535,14 @@ window.Proto = window.Proto || {};
           return { el: destInput, message: '出库必须填写出库去向（1~100 字）。' };
         }
       }
-      for (let i = 0; i < payload.items.length; i += 1) {
-        const it = payload.items[i];
-        const ctrl = rowCtrls[i];
-        const prefix = payload.items.length > 1 ? '第 ' + (i + 1) + ' 行：' : '';
+      if (!activeEntries.length) {
+        return { el: rowCtrls[0] ? rowCtrls[0].selector.inputEl : null, message: '请至少填写一条规格明细。' };
+      }
+      for (let i = 0; i < activeEntries.length; i += 1) {
+        const entry = activeEntries[i];
+        const it = entry.item;
+        const ctrl = entry.ctrl;
+        const prefix = rowCtrls.length > 1 ? '规格 #' + (entry.rowIndex + 1) + '：' : '';
         if (!it.materialName) return { el: ctrl.selector.inputEl, message: prefix + '请选择或输入物料名称。' };
         if (!dec.isValid(it.quantity) || !dec.isPositive(it.quantity)) {
           return { el: ctrl.qtyInput, message: prefix + '数量必须大于 0，且最多 3 位小数。' };
@@ -599,8 +583,8 @@ window.Proto = window.Proto || {};
         h('li', { class: weightBad ? 'is-bad' : 'is-ok' }, [
           icon(weightBad ? 'alert' : 'check', 13),
           weightBad
-            ? '重量不足：可用 ' + availW + ' 千克，' + ownLabel + ' ' + changeW + ' 千克，超出 ' + gap(changeW, availW) + ' 千克'
-            : '重量充足：可用 ' + availW + ' 千克，' + ownLabel + ' ' + changeW + ' 千克'
+            ? '重量不足：可用 ' + availW + ' 吨，' + ownLabel + ' ' + changeW + ' 吨，超出 ' + gap(changeW, availW) + ' 吨'
+            : '重量充足：可用 ' + availW + ' 吨，' + ownLabel + ' ' + changeW + ' 吨'
         ])
       ];
 
@@ -609,8 +593,8 @@ window.Proto = window.Proto || {};
         h('div', { class: 'banner__body' }, [
           h('div', { class: 'banner__title' }, '「' + name + '」' + title + '，保存已取消'),
           h('div', { class: 'stock-error__balance' }, [
-            h('span', null, ['可用结存 ', h('b', null, availQ + ' 件'), ' / ', h('b', null, availW + ' 千克')]),
-            h('span', null, [ownLabel + ' ', h('b', null, changeQ + ' 件'), ' / ', h('b', null, changeW + ' 千克')])
+            h('span', null, ['可用结存 ', h('b', null, availQ + ' 件'), ' / ', h('b', null, availW + ' 吨')]),
+            h('span', null, [ownLabel + ' ', h('b', null, changeQ + ' 件'), ' / ', h('b', null, changeW + ' 吨')])
           ]),
           h('ul', { class: 'stock-error__list' }, rows),
           h('div', { class: 'banner__msg', style: { marginTop: '8px' } }, '已保留填写内容，调整后可直接重试。')
@@ -635,7 +619,7 @@ window.Proto = window.Proto || {};
 
     function setSubmitting(next) {
       submitting = next;
-      [saveBtn, continueBtn, cancelBtn, segIn, segOut, addLineBtn].forEach(function (btn) {
+      [saveBtn, addLineBtn].forEach(function (btn) {
         if (btn) btn.disabled = next;
       });
       workerSelector.inputEl.disabled = next;
@@ -644,18 +628,19 @@ window.Proto = window.Proto || {};
       rowCtrls.forEach(function (ctrl) { ctrl.setDisabled(next); });
       chipNodes().forEach(function (chip) { chip.disabled = next; });
       formEl.classList.toggle('is-busy', next);
-      const label = state.direction === 'in' ? '入库' : '出库';
-      saveBtn.textContent = next ? '保存中…' : (opts.mode === 'edit' ? '保存修改' : '保存' + label);
+      saveBtn.textContent = next ? '保存中…' : '保存';
     }
 
-    async function submit(intent) {
+    async function submit() {
       if (submitting) return;
       workerSelector.close();
       rowCtrls.forEach(function (ctrl) { ctrl.selector.close(); });
       clearInvalid();
 
-      const payload = collect();
-      const problem = validateLocal(payload);
+      const collected = collect();
+      const payload = collected.payload;
+      const activeEntries = collected.activeEntries;
+      const problem = validateLocal(payload, activeEntries);
       if (problem) {
         renderError({ code: 'VALIDATION_ERROR', message: problem.message }, payload);
         if (problem.el) {
@@ -665,13 +650,13 @@ window.Proto = window.Proto || {};
         return;
       }
 
-      for (let i = 0; i < payload.items.length; i += 1) {
+      for (let i = 0; i < activeEntries.length; i += 1) {
         const mat = payload.items[i].materialName;
         if (!opts.isKnownMaterial(mat)) {
           const created = await requestMaterial(mat);
           if (!created) return;
           payload.items[i].materialName = created;
-          rowCtrls[i].applyMaterial(created);
+          activeEntries[i].ctrl.applyMaterial(created);
         }
       }
       payload.materialName = payload.items[0].materialName;
@@ -681,22 +666,11 @@ window.Proto = window.Proto || {};
       try {
         await opts.onSubmit(payload);
         setSubmitting(false);
-        opts.onSaved({ intent: intent, payload: payload });
-        if (intent === 'continue') resetForContinue();
+        opts.onSaved({ intent: 'save', payload: payload });
       } catch (err) {
         setSubmitting(false);
         renderError(err, payload);
       }
-    }
-
-    function resetForContinue() {
-      P.dom.clear(rowsContainer);
-      rowCtrls = [];
-      activeRowIndex = 0;
-      addRow({ materialName: '', quantity: '', weightKg: '' }, false);
-      P.dom.clear(errorSlot);
-      sync();
-      focusMaterial();
     }
 
     function focusMaterial() {
@@ -708,7 +682,7 @@ window.Proto = window.Proto || {};
     return {
       el: formEl,
       focusMaterial: focusMaterial,
-      getValue: function () { return collect(); },
+      getValue: function () { return collect().payload; },
       isDirty: function () { return dirty; }
     };
   };

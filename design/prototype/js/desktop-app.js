@@ -125,11 +125,11 @@ window.Proto = window.Proto || {};
       });
       details.push({
         label: '可用结存',
-        value: err.details.quantityBalance + ' 件 / ' + err.details.weightBalance + ' 千克'
+        value: err.details.quantityBalance + ' 件 / ' + err.details.weightBalance + ' 吨'
       });
       details.push({
         label: '预计结存',
-        value: err.details.attemptedQuantityBalance + ' 件 / ' + err.details.attemptedWeightBalance + ' 千克'
+        value: err.details.attemptedQuantityBalance + ' 件 / ' + err.details.attemptedWeightBalance + ' 吨'
       });
     }
 
@@ -479,7 +479,7 @@ window.Proto = window.Proto || {};
       h('div', { class: 'home-head' }, [
         h('div', null, [
           h('div', { class: 'home-date' }, dom.dateFullCN(new Date())),
-          h('p', { class: 'home-note' }, '数量单位固定为件，重量单位固定为千克；合计由服务端按 numeric 汇总，客户端不做浮点计算。')
+          h('p', { class: 'home-note' }, '数量单位固定为件，重量单位固定为吨；合计由服务端按 numeric 汇总，客户端不做浮点计算。')
         ]),
         h('div', { class: 'home-actions' }, [
           h('button', {
@@ -903,9 +903,9 @@ window.Proto = window.Proto || {};
         { label: '物料', value: record.materialName },
         { label: '日期', value: record.occurredOn },
         { label: isIn ? '入库数量' : '出库数量', value: record.quantity + ' 件' },
-        { label: isIn ? '入库重量' : '出库重量', value: record.weightKg + ' 千克' },
+        { label: isIn ? '入库重量' : '出库重量', value: record.weightKg + ' 吨' },
         { label: '创建人', value: record.createdByName },
-        { label: '删除后结存', value: after.quantity + ' 件 / ' + after.weightKg + ' 千克' }
+        { label: '删除后结存', value: after.quantity + ' 件 / ' + after.weightKg + ' 吨' }
       ],
       note: '若删除会导致任一结存为负，服务端会整体回滚并提示。',
       actions: [
@@ -1015,11 +1015,8 @@ window.Proto = window.Proto || {};
         ])),
         h('tbody', null, workers.map(function (w) {
           return h('tr', {
-            class: 'worker-row' + (w.id === workerState.selectedId ? ' is-selected' : ''),
-            onClick: function () {
-              workerState.selectedId = w.id;
-              renderWorkers();
-            }
+            class: 'worker-row',
+            onClick: function () { openWorkerProductionModal(w); }
           }, [
             h('td', null, h('div', { class: 'table__person' }, [
               h('span', { class: 'avatar-xs' }, String(w.name).slice(0, 1)),
@@ -1029,6 +1026,11 @@ window.Proto = window.Proto || {};
             h('td', null, h('span', { class: 'tag ' + (w.active ? 'tag--in' : 'tag--muted') }, w.active ? '在厂' : '已离厂')),
             h('td', { class: 'col-muted' }, shortDateTime(w.createdAt)),
             h('td', null, h('div', { class: 'table__actions' }, [
+              h('button', {
+                class: 'btn btn--sm btn--primary',
+                type: 'button',
+                onClick: function (ev) { ev.stopPropagation(); openWorkerProductionModal(w); }
+              }, '查看产量'),
               h('button', {
                 class: 'btn btn--sm',
                 type: 'button',
@@ -1051,33 +1053,43 @@ window.Proto = window.Proto || {};
       });
 
     const listCard = h('div', { class: 'card' }, [search, listBody]);
-    const detailHost = h('div', { class: workerState.selectedId ? 'card worker-detail' : 'card worker-detail__placeholder' });
 
     dom.clear(refs.viewEl);
     refs.viewEl.appendChild(pageActions);
     refs.viewEl.appendChild(listCard);
-    refs.viewEl.appendChild(detailHost);
     updateStamp();
-
-    if (workerState.selectedId) {
-      loadWorkerDetail(detailHost, workerState.selectedId, ticket);
-    } else {
-      detailHost.appendChild(icon('user', 18));
-      detailHost.appendChild(document.createTextNode('点击上方任意工人，查看其名下的成品规格产量汇总与流水明细。'));
-    }
   }
 
-  async function loadWorkerDetail(host, workerId, ticket) {
+  function openWorkerProductionModal(worker) {
+    let modalClosed = false;
+    let modalTicket = 0;
+
+    C.modal.open(overlay, {
+      title: worker.name + ' · #' + worker.id + ' · ' + (worker.active ? '在厂' : '已离厂') + ' — 入库产量',
+      width: '820px',
+      formMode: true,
+      headIcon: 'users',
+      onClose: function () { modalClosed = true; },
+      body: function (host) {
+        const bodyWrap = h('div', { class: 'worker-detail' });
+        host.appendChild(bodyWrap);
+        loadWorkerDetail(bodyWrap, worker.id, function () { return !modalClosed; }, function () { return ++modalTicket; }, function () { return modalTicket; });
+      }
+    });
+  }
+
+  async function loadWorkerDetail(host, workerId, isAlive, nextTicket, currentTicket) {
+    const reqTicket = nextTicket();
     dom.clear(host).appendChild(loadingNode('正在按规格汇总产量…'));
     let data;
     try {
       data = await store.getWorkerProduction(workerId, { from: workerState.from, to: workerState.to });
     } catch (err) {
-      if (ticket !== renderTicket) return;
+      if (!isAlive() || reqTicket !== currentTicket()) return;
       dom.clear(host).appendChild(C.banner({ tone: 'danger', title: '加载产量失败', message: err.message }));
       return;
     }
-    if (ticket !== renderTicket || app.page !== 'workers') return;
+    if (!isAlive() || reqTicket !== currentTicket()) return;
 
     const fromInput = h('input', {
       class: 'input', type: 'date', value: workerState.from, 'aria-label': '产量开始日期',
@@ -1102,7 +1114,7 @@ window.Proto = window.Proto || {};
           h('th', null, '成品规格（物料）'),
           h('th', { class: 'num' }, '笔数'),
           h('th', { class: 'num' }, '入库数量（件）'),
-          h('th', { class: 'num' }, '入库重量（千克）')
+          h('th', { class: 'num' }, '入库重量（吨）')
         ])),
         h('tbody', null, data.summary.map(function (row) {
           return h('tr', null, [
@@ -1123,20 +1135,7 @@ window.Proto = window.Proto || {};
       : C.emptyState({ title: '没有对应的流水明细' });
 
     dom.clear(host);
-    host.appendChild(h('div', { class: 'card__head' }, [
-      h('div', { class: 'card__title' }, '入库产量统计（仅记录入库产量，不含出库）'),
-      h('span', { class: 'card__hint' }, data.worker.name + ' · #' + data.worker.id + ' · ' + (data.worker.active ? '在厂' : '已离厂')),
-      h('span', { class: 'page-actions__spacer' }),
-      h('button', {
-        class: 'icon-btn',
-        type: 'button',
-        'aria-label': '关闭工人统计',
-        onClick: function () {
-          workerState.selectedId = null;
-          renderWorkers();
-        }
-      }, icon('close', 15))
-    ]));
+    host.appendChild(h('div', { class: 'card__hint', style: { marginBottom: '12px' } }, '入库产量统计（仅记录入库产量，不含出库）'));
 
     host.appendChild(h('div', { class: 'worker-filters' }, [
       h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '开始日期'), fromInput]),
@@ -1147,12 +1146,12 @@ window.Proto = window.Proto || {};
           onClick: function () {
             workerState.from = '';
             workerState.to = '';
-            loadWorkerDetail(host, workerId, ticket);
+            loadWorkerDetail(host, workerId, isAlive, nextTicket, currentTicket);
           }
         }, '清空筛选'),
         h('button', {
           class: 'btn btn--primary', type: 'button',
-          onClick: function () { loadWorkerDetail(host, workerId, ticket); }
+          onClick: function () { loadWorkerDetail(host, workerId, isAlive, nextTicket, currentTicket); }
         }, '查询')
       ])
     ]));

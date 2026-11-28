@@ -1,6 +1,6 @@
 /**
  * stat-card —— 统计卡（今日入库 / 今日出库）
- * 职责：展示 recordCount、总数量（件）、总重量（千克），不参与任何计算。
+ * 职责：展示 recordCount、总数量（件）、总重量（吨），不参与任何计算。
  * 入参：{
  *   direction: 'in'|'out',
  *   variant?: 'desktop'|'mobile',
@@ -42,7 +42,7 @@ window.Proto = window.Proto || {};
           ]),
           h('div', null, [
             h('div', { class: 'm-stat__label' }, '总重量'),
-            h('div', { class: 'm-stat__value num' }, [(opts.weightKg || '0.000'), h('span', { class: 'm-stat__unit' }, '千克')])
+            h('div', { class: 'm-stat__value num' }, [(opts.weightKg || '0.000'), h('span', { class: 'm-stat__unit' }, '吨')])
           ])
         ]),
         empty ? h('div', { class: 'm-home__foot', style: { marginTop: '10px', background: 'transparent', border: '0', padding: '0' } },
@@ -67,10 +67,10 @@ window.Proto = window.Proto || {};
         ]),
         h('div', { class: 'stat-card__item' }, [
           h('div', { class: 'stat-card__label' }, '总重量'),
-          h('div', { class: 'stat-card__value num' }, [opts.weightKg || '0.000', h('span', { class: 'stat-card__unit' }, '千克')])
+          h('div', { class: 'stat-card__value num' }, [opts.weightKg || '0.000', h('span', { class: 'stat-card__unit' }, '吨')])
         ])
       ]),
-      h('div', { class: 'stat-card__foot' }, empty ? emptyHint : (opts.foot || '数量单位：件 · 重量单位：千克'))
+      h('div', { class: 'stat-card__foot' }, empty ? emptyHint : (opts.foot || '数量单位：件 · 重量单位：吨'))
     ]);
   };
 })(window.Proto);
