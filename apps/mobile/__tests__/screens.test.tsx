@@ -143,7 +143,7 @@ test('流水页渲染只读列表与刷新时间，无写入口', async () => {
 test('流水页搜索把关键字与方向交给列表接口', async () => {
   const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
   await view.findByText('钢丝2.0');
-  await fireEvent.changeText(view.getByLabelText('搜索物料或工人名称'), ' 钢丝2.0 ');
+  await fireEvent.changeText(view.getByLabelText('搜索物料、工人或去向'), ' 钢丝2.0 ');
   await fireEvent.press(view.getByText('查询'));
   await waitFor(() =>
     expect(mockListMovements).toHaveBeenLastCalledWith(

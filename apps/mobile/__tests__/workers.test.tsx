@@ -143,38 +143,35 @@ test('离厂需二次确认并提示历史流水不受影响，恢复调用 upda
   );
 });
 
-test('工人详情按规格展示产量汇总与明细，并支持方向筛选', async () => {
+test('工人详情仅展示纯入库产量汇总与明细，无出库方向切换', async () => {
   const view = await render(<WorkersScreen onSessionExpired={jest.fn()} />);
   await view.findByText('王师傅');
   await fireEvent.press(view.getByTestId('worker-production-wk-1'));
 
   expect(await view.findByTestId('production-worker-name')).toBeTruthy();
-  expect(view.getByText('名字下按成品规格汇总产量，可直接用于计算工资。')).toBeTruthy();
+  expect(view.getByText('入库产量统计')).toBeTruthy();
+  expect(view.getByText('入库产量统计（不含出库），按成品规格汇总，可直接用于计算工资。')).toBeTruthy();
+  expect(view.queryByTestId('production-direction-out')).toBeNull();
+  expect(view.queryByTestId('production-direction-all')).toBeNull();
+
   const itemCard = view.getByTestId('production-item');
   expect(within(itemCard).getByText('钢丝2.0')).toBeTruthy();
   expect(within(itemCard).getByText('3 笔')).toBeTruthy();
+  expect(within(itemCard).getByText('入库数量')).toBeTruthy();
   expect(within(itemCard).getByText('12.500 件')).toBeTruthy();
+  expect(within(itemCard).getByText('入库重量')).toBeTruthy();
   expect(within(itemCard).getByText('1440.000 千克')).toBeTruthy();
-  expect(within(itemCard).getByText('0.000 件')).toBeTruthy();
-  expect(within(itemCard).getByText('0.000 千克')).toBeTruthy();
-  expect(view.getByText('明细记录')).toBeTruthy();
-  expect(view.getAllByText('王师傅').length).toBeGreaterThan(0);
+  expect(within(itemCard).queryByText('出库数量')).toBeNull();
+  expect(within(itemCard).queryByText('出库重量')).toBeNull();
+  expect(view.getByText('入库明细')).toBeTruthy();
+  expect(view.getByText('工人：王师傅')).toBeTruthy();
 
   expect(mockGetWorkerProduction).toHaveBeenCalledWith(
     'wk-1',
     expect.objectContaining({
       from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       to: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      direction: undefined,
     }),
-  );
-
-  await fireEvent.press(view.getByTestId('production-direction-out'));
-  await waitFor(() =>
-    expect(mockGetWorkerProduction).toHaveBeenLastCalledWith(
-      'wk-1',
-      expect.objectContaining({ direction: 'out' }),
-    ),
   );
 
   await fireEvent.press(view.getByTestId('production-range-all'));
@@ -182,7 +179,6 @@ test('工人详情按规格展示产量汇总与明细，并支持方向筛选',
     expect(mockGetWorkerProduction).toHaveBeenLastCalledWith('wk-1', {
       from: undefined,
       to: undefined,
-      direction: 'out',
     }),
   );
 

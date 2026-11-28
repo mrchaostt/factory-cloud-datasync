@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { ApiError, Direction, Worker, WorkerProductionResult } from '@factory-cloud-datasnyc/shared';
+import type { ApiError, Worker, WorkerProductionResult } from '@factory-cloud-datasnyc/shared';
 import { validateWorkerName } from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction } from '../components/Banner';
@@ -28,12 +28,6 @@ const RANGE_OPTIONS: Array<{ key: RangeKey; label: string }> = [
   { key: 'month', label: '本月' },
   { key: 'last30', label: '近30天' },
   { key: 'all', label: '全部' },
-];
-
-const DIRECTION_OPTIONS: Array<{ value: Direction | ''; label: string }> = [
-  { value: '', label: '全部' },
-  { value: 'in', label: '入库' },
-  { value: 'out', label: '出库' },
 ];
 
 function formatDay(date: Date): string {
@@ -96,7 +90,6 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
   const [selectedWorker, setSelectedWorker] = useState<Worker | null>(null);
   const [range, setRange] = useState<RangeKey>('month');
-  const [direction, setDirection] = useState<Direction | ''>('');
   const [production, setProduction] = useState<WorkerProductionResult | null>(null);
   const [productionLoading, setProductionLoading] = useState(false);
   const [productionError, setProductionError] = useState<ApiError | null>(null);
@@ -155,7 +148,6 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
       const result = await apiClient.getWorkerProduction(selectedWorker.id, {
         from: dates.from,
         to: dates.to,
-        direction: direction === '' ? undefined : direction,
       });
       if (ticket !== productionTicketRef.current) {
         return;
@@ -171,7 +163,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
         setProductionLoading(false);
       }
     }
-  }, [selectedWorker, range, direction]);
+  }, [selectedWorker, range]);
 
   useEffect(() => {
     if (!selectedWorker) {
@@ -306,7 +298,6 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
   const openProduction = (worker: Worker) => {
     setSelectedWorker(worker);
     setRange('month');
-    setDirection('');
   };
 
   if (selectedWorker) {
@@ -324,7 +315,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
             <Feather name="arrow-left" size={15} color={colors.ink2} />
             <Text style={styles.backText}>返回</Text>
           </Pressable>
-          <Text style={styles.detailTitle}>工人产量</Text>
+          <Text style={styles.detailTitle}>入库产量统计</Text>
           <View style={styles.badge}>
             <Text style={styles.badgeText}>算工资</Text>
           </View>
@@ -337,7 +328,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                 {workerName}
               </Text>
             </View>
-            <Text style={styles.heroHint}>名字下按成品规格汇总产量，可直接用于计算工资。</Text>
+            <Text style={styles.heroHint}>入库产量统计（不含出库），按成品规格汇总，可直接用于计算工资。</Text>
           </View>
 
           <View style={styles.filterGroup}>
@@ -352,28 +343,6 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                     accessibilityState={{ selected: active }}
                     testID={`production-range-${option.key}`}
                     onPress={() => setRange(option.key)}
-                    style={[styles.segmentButton, active ? styles.segmentButtonActive : null]}
-                  >
-                    <Text style={[styles.segmentText, active ? styles.segmentTextActive : null]}>
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-          <View style={styles.filterGroup}>
-            <Text style={styles.filterLabel}>方向</Text>
-            <View style={styles.segment}>
-              {DIRECTION_OPTIONS.map((option) => {
-                const active = option.value === direction;
-                return (
-                  <Pressable
-                    key={option.label}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    testID={`production-direction-${option.value === '' ? 'all' : option.value}`}
-                    onPress={() => setDirection(option.value)}
                     style={[styles.segmentButton, active ? styles.segmentButtonActive : null]}
                   >
                     <Text style={[styles.segmentText, active ? styles.segmentTextActive : null]}>
@@ -418,25 +387,17 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                     <Text style={styles.productionLabel}>入库重量</Text>
                     <Text style={styles.productionValue}>{item.inWeight} 千克</Text>
                   </View>
-                  <View style={styles.productionCell}>
-                    <Text style={styles.productionLabel}>出库数量</Text>
-                    <Text style={styles.productionValue}>{item.outQty} 件</Text>
-                  </View>
-                  <View style={styles.productionCell}>
-                    <Text style={styles.productionLabel}>出库重量</Text>
-                    <Text style={styles.productionValue}>{item.outWeight} 千克</Text>
-                  </View>
                 </View>
               </View>
             ))
           ) : production ? (
-            <EmptyState title="该范围内暂无产量记录" description="试试切换日期范围或方向。" />
+            <EmptyState title="该范围内暂无产量记录" description="试试切换日期范围。" />
           ) : null}
 
           {production && !productionLoading ? (
             <>
               <View style={styles.sectionHead}>
-                <Text style={styles.sectionTitle}>明细记录</Text>
+                <Text style={styles.sectionTitle}>入库明细</Text>
                 <Text style={styles.sectionMeta}>共 {production.movements.length} 条</Text>
               </View>
               {production.movements.length > 0 ? (
@@ -446,7 +407,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                   ))}
                 </View>
               ) : (
-                <Text style={styles.emptyHint}>该范围内没有明细流水。</Text>
+                <Text style={styles.emptyHint}>该范围内没有入库明细。</Text>
               )}
             </>
           ) : null}
