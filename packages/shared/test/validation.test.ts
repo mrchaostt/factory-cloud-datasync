@@ -3,16 +3,26 @@ import test from 'node:test';
 
 import {
   DECIMAL_PATTERN,
+  DISPLAY_NAME_MAX_LENGTH,
+  MATERIAL_NAME_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  USERNAME_MAX_LENGTH,
+  WORKER_NAME_MAX_LENGTH,
   isDecimal,
   isDirection,
   isOccurredOn,
   isPositiveDecimal,
+  isRole,
   isUuid,
   normalizeMaterialName,
   normalizePageParams,
+  normalizeWorkerName,
   validateMaterialName,
+  validateMovementBatchInput,
   validateMovementInput,
   validateMovementPatch,
+  validatePassword,
+  validateWorkerName,
 } from '../src/index.js';
 
 test('DECIMAL_PATTERN 接受 1~15 位整数与最多 3 位小数', () => {
@@ -120,4 +130,113 @@ test('validateMovementPatch 要求至少一个业务字段', () => {
     validateMovementPatch({ quantity: '0' }).map((issue) => issue.field),
     ['quantity'],
   );
+});
+
+test('工人姓名去首尾空格并限制非空、≤50', () => {
+  assert.equal(normalizeWorkerName('  张三  '), '张三');
+  assert.equal(validateWorkerName('  张三 '), null);
+  assert.equal(validateWorkerName('   '), '工人姓名不能为空。');
+  assert.equal(validateWorkerName('x'.repeat(51)), '工人姓名不能超过 50 个字符。');
+  assert.equal(validateWorkerName(123), '工人姓名必须是字符串。');
+});
+
+test('isRole 只接受 editor / viewer', () => {
+  assert.equal(isRole('editor'), true);
+  assert.equal(isRole('viewer'), true);
+  assert.equal(isRole('admin'), false);
+  assert.equal(isRole(''), false);
+  assert.equal(isRole(null), false);
+});
+
+test('validateMovementInput 可选校验 workerId，requireWorker 时必填', () => {
+  const base = {
+    direction: 'out' as const,
+    occurredOn: '2026-11-28',
+    materialId: '8f1b6c2e-2d6a-4f0e-9d6c-2f7a1b3c4d5e',
+    quantity: '10.000',
+    weightKg: '20.500',
+  };
+  const workerId = '1f6a2c3d-4b5e-4a7b-8c9d-0e1f2a3b4c5d';
+
+  // 默认不要求工人，兼容一期历史流水
+  assert.deepEqual(validateMovementInput(base), []);
+  assert.deepEqual(validateMovementInput({ ...base, workerId: null }), []);
+  assert.deepEqual(validateMovementInput({ ...base, workerId: '' }), []);
+  assert.deepEqual(validateMovementInput({ ...base, workerId }), []);
+  assert.deepEqual(
+    validateMovementInput({ ...base, workerId: 'not-a-uuid' }).map((issue) => issue.field),
+    ['workerId'],
+  );
+
+  // 第二期新增录入要求必填
+  assert.deepEqual(
+    validateMovementInput(base, { requireWorker: true }).map((issue) => issue.field),
+    ['workerId'],
+  );
+  assert.deepEqual(validateMovementInput({ ...base, workerId }, { requireWorker: true }), []);
+});
+
+test('validateMovementPatch 允许仅提交 workerId，null 表示清空', () => {
+  const workerId = '1f6a2c3d-4b5e-4a7b-8c9d-0e1f2a3b4c5d';
+  assert.deepEqual(validateMovementPatch({ workerId }), []);
+  assert.deepEqual(validateMovementPatch({ workerId: null }), []);
+  assert.deepEqual(
+    validateMovementPatch({ workerId: 'bad' }).map((issue) => issue.field),
+    ['workerId'],
+  );
+});
+
+test('validateMovementBatchInput 校验整批方向、日期、工人与逐条规格', () => {
+  const workerId = '1f6a2c3d-4b5e-4a7b-8c9d-0e1f2a3b4c5d';
+  const materialId = '8f1b6c2e-2d6a-4f0e-9d6c-2f7a1b3c4d5e';
+  const valid = {
+    direction: 'in',
+    occurredOn: '2026-11-28',
+    workerId,
+    items: [
+      { materialId, quantity: '10.000', weightKg: '20.500' },
+      { materialId: '2a7b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d', quantity: '1.000', weightKg: '2.000' },
+    ],
+  };
+  assert.deepEqual(validateMovementBatchInput(valid), []);
+
+  assert.deepEqual(
+    validateMovementBatchInput({}).map((issue) => issue.field),
+    ['direction', 'occurredOn', 'workerId', 'items'],
+  );
+  assert.deepEqual(
+    validateMovementBatchInput({ ...valid, items: [] }).map((issue) => issue.field),
+    ['items'],
+  );
+  assert.deepEqual(
+    validateMovementBatchInput({ ...valid, workerId: 'bad' }).map((issue) => issue.field),
+    ['workerId'],
+  );
+
+  const badItems = validateMovementBatchInput({
+    ...valid,
+    items: [{ materialId: 'bad', quantity: '0.000', weightKg: '1.2345' }],
+  });
+  assert.deepEqual(
+    badItems.map((issue) => issue.field),
+    ['items[0].materialId', 'items[0].quantity', 'items[0].weightKg'],
+  );
+  assert.equal(badItems[1]?.message, '第 1 条数量必须大于 0。');
+  assert.equal(badItems[2]?.message, '第 1 条重量必须是十进制字符串，最多 3 位小数。');
+});
+
+test('validatePassword 与脚本口径一致：至少 8 位、不 trim', () => {
+  assert.equal(validatePassword('1234567'), '密码至少 8 位。');
+  assert.equal(validatePassword('12345678'), null);
+  assert.equal(validatePassword('         '), null);
+  assert.equal(validatePassword(''), '密码至少 8 位。');
+  assert.equal(validatePassword(12345678), '密码必须是字符串。');
+});
+
+test('第二期契约常量与数据库/脚本口径一致', () => {
+  assert.equal(WORKER_NAME_MAX_LENGTH, 50);
+  assert.equal(USERNAME_MAX_LENGTH, 50);
+  assert.equal(DISPLAY_NAME_MAX_LENGTH, 50);
+  assert.equal(PASSWORD_MIN_LENGTH, 8);
+  assert.equal(MATERIAL_NAME_MAX_LENGTH, 100);
 });

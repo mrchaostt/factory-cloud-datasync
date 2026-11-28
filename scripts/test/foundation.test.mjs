@@ -109,7 +109,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     await rm(databaseDir, { recursive: true, force: true });
   });
 
-  await t.test('迁移建立 users / materials / movements 三表且列类型符合 D1', async () => {
+  await t.test('迁移建立 users / materials / movements / workers 四表且列类型符合 D1', async () => {
     const applied = await applyMigrations(client, MIGRATIONS_DIR);
     assert.deepEqual(applied, [
       '20261127121753_init.sql',
@@ -117,6 +117,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128120000_apply_movement.sql',
       '20261128121500_revoke_apply_movement_execute.sql',
       '20261128140000_material_quick_seed.sql',
+      '20261128160000_phase2_workers_and_accounts.sql',
     ]);
 
     const tables = await client.query(
@@ -124,7 +125,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
     assert.deepEqual(
       tables.rows.map((row) => row.table_name),
-      ['material_quick_seed', 'materials', 'movements', 'users'],
+      ['material_quick_seed', 'materials', 'movements', 'users', 'workers'],
     );
 
     const seedRows = await client.query(
@@ -135,16 +136,18 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       { direction: 'out', count: 10 },
     ]);
 
-    const users = await describeTable(client, 'users');
-    assert.equal(users.get('id')?.data_type, 'uuid');
-    assert.equal(users.get('id')?.is_nullable, 'NO');
-    assert.equal(users.get('username')?.data_type, 'character varying');
-    assert.equal(users.get('username')?.character_maximum_length, 50);
-    assert.equal(users.get('password_hash')?.data_type, 'text');
-    assert.equal(users.get('display_name')?.character_maximum_length, 50);
-    assert.equal(users.get('role')?.data_type, 'text');
-    assert.equal(users.get('enabled')?.is_nullable, 'NO');
-    assert.equal(users.get('created_at')?.data_type, 'timestamp with time zone');
+    const usersTable = await describeTable(client, 'users');
+    assert.equal(usersTable.get('id')?.data_type, 'uuid');
+    assert.equal(usersTable.get('id')?.is_nullable, 'NO');
+    assert.equal(usersTable.get('username')?.data_type, 'character varying');
+    assert.equal(usersTable.get('username')?.character_maximum_length, 50);
+    assert.equal(usersTable.get('password_hash')?.data_type, 'text');
+    assert.equal(usersTable.get('display_name')?.character_maximum_length, 50);
+    assert.equal(usersTable.get('role')?.data_type, 'text');
+    assert.equal(usersTable.get('enabled')?.is_nullable, 'NO');
+    assert.equal(usersTable.get('created_at')?.data_type, 'timestamp with time zone');
+    assert.equal(usersTable.get('password_updated_at')?.data_type, 'timestamp with time zone');
+    assert.equal(usersTable.get('password_updated_at')?.is_nullable, 'NO');
 
     const materials = await describeTable(client, 'materials');
     assert.equal(materials.get('id')?.data_type, 'uuid');
@@ -167,13 +170,49 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(movements.get('updated_by')?.is_nullable, 'NO');
     assert.equal(movements.get('deleted_at')?.is_nullable, 'YES');
     assert.equal(movements.get('deleted_by')?.is_nullable, 'YES');
+    assert.equal(movements.get('worker_id')?.data_type, 'uuid');
+    assert.equal(movements.get('worker_id')?.is_nullable, 'YES');
+    assert.equal(movements.get('worker_name')?.data_type, 'character varying');
+    assert.equal(movements.get('worker_name')?.character_maximum_length, 50);
+    assert.equal(movements.get('worker_name')?.is_nullable, 'YES');
+
+    const workers = await describeTable(client, 'workers');
+    assert.equal(workers.get('id')?.data_type, 'uuid');
+    assert.equal(workers.get('id')?.is_nullable, 'NO');
+    assert.equal(workers.get('name')?.data_type, 'character varying');
+    assert.equal(workers.get('name')?.character_maximum_length, 50);
+    assert.equal(workers.get('name')?.is_nullable, 'NO');
+    assert.equal(workers.get('active')?.data_type, 'boolean');
+    assert.equal(workers.get('active')?.is_nullable, 'NO');
+    assert.equal(workers.get('created_at')?.data_type, 'timestamp with time zone');
+    assert.equal(workers.get('updated_at')?.data_type, 'timestamp with time zone');
+    assert.equal(workers.get('deactivated_at')?.data_type, 'timestamp with time zone');
+    assert.equal(workers.get('deactivated_at')?.is_nullable, 'YES');
+
+    const workerRls = await client.query(
+      "select relrowsecurity from pg_class where oid = 'public.workers'::regclass",
+    );
+    assert.equal(workerRls.rows[0]?.relrowsecurity, true);
+    const workerGrants = await client.query(
+      "select has_table_privilege('anon', 'public.workers', 'SELECT') as anon_select, has_table_privilege('authenticated', 'public.workers', 'INSERT') as authenticated_insert",
+    );
+    assert.equal(workerGrants.rows[0]?.anon_select, false);
+    assert.equal(workerGrants.rows[0]?.authenticated_insert, false);
+
+    const workerNameConstraint = await client.query(
+      `select pg_get_constraintdef(oid) as definition
+         from pg_constraint
+        where conrelid = 'public.workers'::regclass and conname = 'workers_name_check'`,
+    );
+    assert.match(String(workerNameConstraint.rows[0]?.definition), /btrim/);
+    assert.match(String(workerNameConstraint.rows[0]?.definition), /char_length/);
   });
 
   await t.test('外键、唯一约束与部分索引齐全', async () => {
     const constraints = await client.query(
       `select conname, contype, pg_get_constraintdef(oid) as definition
          from pg_constraint
-        where conrelid in ('public.users'::regclass, 'public.materials'::regclass, 'public.movements'::regclass)`,
+        where conrelid in ('public.users'::regclass, 'public.materials'::regclass, 'public.movements'::regclass, 'public.workers'::regclass)`,
     );
     const definitions = constraints.rows.map((row) => row.definition);
     assert.ok(definitions.some((definition) => definition.includes('UNIQUE (username)')), 'users.username UNIQUE');
@@ -194,6 +233,10 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       definitions.some((definition) => definition.includes('FOREIGN KEY (deleted_by) REFERENCES users(id)')),
       'movements.deleted_by FK',
     );
+    assert.ok(
+      definitions.some((definition) => definition.includes('FOREIGN KEY (worker_id) REFERENCES workers(id)')),
+      'movements.worker_id FK',
+    );
     assert.ok(definitions.some((definition) => definition.includes('quantity > (0)::numeric')));
     assert.ok(definitions.some((definition) => definition.includes('weight_kg > (0)::numeric')));
     assert.ok(definitions.some((definition) => definition.includes("direction = ANY (ARRAY['in'::text, 'out'::text])")));
@@ -209,6 +252,9 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.ok(materialIndex?.includes('(material_id)'), String(materialIndex));
     assert.ok(materialIndex?.includes('INCLUDE (direction, quantity, weight_kg)'), String(materialIndex));
     assert.ok(materialIndex?.includes('WHERE (deleted_at IS NULL)'), String(materialIndex));
+    const workerIndex = byName.get('idx_movements_worker_id');
+    assert.ok(workerIndex?.includes('(worker_id, occurred_on DESC, id DESC)'), String(workerIndex));
+    assert.ok(workerIndex?.includes('WHERE ((deleted_at IS NULL) AND (worker_id IS NOT NULL))'), String(workerIndex));
   });
 
   await t.test('材料名称约束拒绝未去空格（CHECK 23514）', async () => {
@@ -356,5 +402,254 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
 
     await client.query('delete from movements');
+  });
+
+  await t.test('工人表允许重名，姓名未去空格或超长被拒绝', async () => {
+    const same = await client.query(
+      "insert into workers (name) values ('李师傅'), ('李师傅') returning id, name, active, deactivated_at",
+    );
+    assert.equal(same.rowCount, 2);
+    assert.deepEqual(same.rows.map((row) => row.name), ['李师傅', '李师傅']);
+    assert.equal(same.rows[0].active, true);
+    assert.equal(same.rows[0].deactivated_at, null);
+
+    await assert.rejects(
+      client.query("insert into workers (name) values (' 李师傅 ')"),
+      (error) => error.code === '23514',
+    );
+    await assert.rejects(
+      client.query("insert into workers (name) values ('')"),
+      (error) => error.code === '23514',
+    );
+    await assert.rejects(
+      client.query(`insert into workers (name) values ('${'x'.repeat(51)}')`),
+      (error) => error.code === '22001',
+    );
+
+    await client.query('delete from workers');
+  });
+
+  await t.test('apply_movement 支持工人快照与 create_batch，多物料负结存整批回滚', async () => {
+    const user = await client.query("select id from users where username = 'editor_t'");
+    const userId = user.rows[0].id;
+    const materials = await client.query('select id, name from materials order by name asc, id asc limit 2');
+    assert.equal(materials.rowCount, 2);
+    const first = materials.rows[0];
+    const second = materials.rows[1];
+
+    const worker = await client.query("insert into workers (name) values ('王师傅') returning id, name");
+    const workerId = worker.rows[0].id;
+    const workerName = worker.rows[0].name;
+
+    const apply = async (payload) => {
+      const { rows } = await client.query('select apply_movement($1::jsonb) as result', [JSON.stringify(payload)]);
+      return rows[0].result;
+    };
+    const parseError = (error) => {
+      try {
+        return JSON.parse(error.message);
+      } catch {
+        return null;
+      }
+    };
+
+    // create：写入 worker_id + worker_name 快照
+    const created = await apply({
+      op: 'create',
+      actorId: userId,
+      direction: 'in',
+      occurredOn: '2026-11-28',
+      materialId: first.id,
+      workerId,
+      quantity: '10.000',
+      weightKg: '20.000',
+    });
+    assert.equal(created.worker_id, workerId);
+    assert.equal(created.worker_name, workerName);
+    assert.equal(created.material_id, first.id);
+    assert.equal(created.quantity, '10.000');
+
+    // create 未传 workerId 时仍为 NULL，兼容一期历史写入
+    const legacy = await apply({
+      op: 'create',
+      actorId: userId,
+      direction: 'in',
+      occurredOn: '2026-11-28',
+      materialId: first.id,
+      quantity: '1.000',
+      weightKg: '2.000',
+    });
+    assert.equal(legacy.worker_id, null);
+    assert.equal(legacy.worker_name, null);
+
+    // 离厂工人不可用于新录入
+    await client.query('update workers set active = false, deactivated_at = now() where id = $1', [workerId]);
+    await assert.rejects(
+      apply({
+        op: 'create',
+        actorId: userId,
+        direction: 'in',
+        occurredOn: '2026-11-28',
+        materialId: first.id,
+        workerId,
+        quantity: '1.000',
+        weightKg: '1.000',
+      }),
+      (error) => {
+        assert.equal(error.code, '22023');
+        assert.equal(parseError(error)?.code, 'VALIDATION_ERROR');
+        return true;
+      },
+    );
+
+    // 不存在的工人同样拒绝
+    await assert.rejects(
+      apply({
+        op: 'create',
+        actorId: userId,
+        direction: 'in',
+        occurredOn: '2026-11-28',
+        materialId: first.id,
+        workerId: '00000000-0000-0000-0000-000000000000',
+        quantity: '1.000',
+        weightKg: '1.000',
+      }),
+      (error) => error.code === '22023' && parseError(error)?.code === 'VALIDATION_ERROR',
+    );
+
+    // create_batch：同一工人多条规格，按插入顺序返回
+    await client.query('update workers set active = true, deactivated_at = null where id = $1', [workerId]);
+    const batchItems = [
+      { materialId: first.id, quantity: '3.000', weightKg: '6.000' },
+      { materialId: second.id, quantity: '2.000', weightKg: '4.000' },
+      { materialId: first.id, quantity: '1.500', weightKg: '3.000' },
+    ];
+    const batch = await apply({
+      op: 'create_batch',
+      actorId: userId,
+      direction: 'in',
+      occurredOn: '2026-11-28',
+      workerId,
+      items: batchItems,
+    });
+    assert.ok(Array.isArray(batch));
+    assert.equal(batch.length, 3);
+    assert.deepEqual(
+      batch.map((row) => row.material_id),
+      [first.id, second.id, first.id],
+    );
+    assert.deepEqual(
+      batch.map((row) => row.worker_id),
+      [workerId, workerId, workerId],
+    );
+    assert.deepEqual(
+      batch.map((row) => row.worker_name),
+      [workerName, workerName, workerName],
+    );
+
+    // 空 items 拒绝
+    await assert.rejects(
+      apply({
+        op: 'create_batch',
+        actorId: userId,
+        direction: 'in',
+        occurredOn: '2026-11-28',
+        workerId,
+        items: [],
+      }),
+      (error) => error.code === '22023' && parseError(error)?.code === 'VALIDATION_ERROR',
+    );
+
+    // 批次内任一条目物料不存在即整批 22023，不留下半截数据
+    const beforeBadBatch = await client.query('select count(*)::int as count from movements');
+    await assert.rejects(
+      apply({
+        op: 'create_batch',
+        actorId: userId,
+        direction: 'in',
+        occurredOn: '2026-11-28',
+        workerId,
+        items: [batchItems[0], { materialId: '00000000-0000-0000-0000-000000000000', quantity: '1.000', weightKg: '1.000' }],
+      }),
+      (error) => error.code === '22023' && parseError(error)?.code === 'VALIDATION_ERROR',
+    );
+    const afterBadBatch = await client.query('select count(*)::int as count from movements');
+    assert.equal(afterBadBatch.rows[0].count, beforeBadBatch.rows[0].count);
+
+    // 整批出库超过结存：在最后统一校验时抛 INSUFFICIENT_STOCK 并整批回滚
+    const beforeNegative = await client.query('select count(*)::int as count from movements');
+    await assert.rejects(
+      apply({
+        op: 'create_batch',
+        actorId: userId,
+        direction: 'out',
+        occurredOn: '2026-11-28',
+        workerId,
+        items: [
+          { materialId: second.id, quantity: '999.000', weightKg: '999.000' },
+          { materialId: first.id, quantity: '1.000', weightKg: '1.000' },
+        ],
+      }),
+      (error) => error.code === 'P0001' && parseError(error)?.code === 'INSUFFICIENT_STOCK',
+    );
+    const afterNegative = await client.query('select count(*)::int as count from movements');
+    assert.equal(afterNegative.rows[0].count, beforeNegative.rows[0].count);
+
+    // update：显式 workerId=null 清空关联与快照
+    const target = batch[0].id;
+    const cleared = await apply({
+      op: 'update',
+      actorId: userId,
+      id: target,
+      workerId: null,
+    });
+    assert.equal(cleared.worker_id, null);
+    assert.equal(cleared.worker_name, null);
+
+    // 离厂工人在历史记录内保持原关联允许，但切换新工人必须在职
+    await client.query('update workers set active = false, deactivated_at = now() where id = $1', [workerId]);
+    await assert.rejects(
+      apply({
+        op: 'update',
+        actorId: userId,
+        id: batch[0].id,
+        workerId,
+      }),
+      (error) => error.code === '22023' && parseError(error)?.code === 'VALIDATION_ERROR',
+    );
+
+    const preserved = await apply({
+      op: 'update',
+      actorId: userId,
+      id: batch[1].id,
+      workerId,
+    });
+    assert.equal(preserved.worker_id, workerId);
+    assert.equal(preserved.worker_name, workerName);
+
+    // 未提交 workerId 时保持原快照不回写
+    const untouched = await apply({
+      op: 'update',
+      actorId: userId,
+      id: batch[1].id,
+      quantity: '1.000',
+    });
+    assert.equal(untouched.worker_id, workerId);
+    assert.equal(untouched.worker_name, workerName);
+
+    await client.query('update workers set active = true, deactivated_at = null where id = $1', [workerId]);
+    await client.query("update workers set name = '王师傅（改名）' where id = $1", [workerId]);
+    const renamedUntouched = await apply({
+      op: 'update',
+      actorId: userId,
+      id: batch[1].id,
+      weightKg: '5.000',
+    });
+    assert.equal(renamedUntouched.worker_name, workerName, '工人改名不回写历史快照');
+    assert.equal(renamedUntouched.worker_id, workerId);
+
+    // 清理测试流水，保持后续断言环境干净
+    await client.query('delete from movements');
+    await client.query('delete from workers');
   });
 });
