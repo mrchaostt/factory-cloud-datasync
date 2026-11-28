@@ -267,3 +267,213 @@ test('超时下限抬到 10s，默认 15s', () => {
     (error: unknown) => error instanceof ApiError && error.code === 'VALIDATION_ERROR',
   );
 });
+
+test('clientType 为所有请求附加 X-Client-Type，并在登录体带 client', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    clientType: 'mobile',
+    fetchImpl: recordingFetch((url) => {
+      if (url.includes('/auth/login')) {
+        return jsonResponse({ data: { token: 'jwt-m', user: { id: 'u1', displayName: '老板', role: 'viewer' } } });
+      }
+      return jsonResponse({ data: { status: 'ok', database: 'up' } });
+    }, calls),
+  });
+
+  await client.login('boss', 'secret');
+  assert.equal(calls[0]?.init.headers['X-Client-Type'], 'mobile');
+  assert.equal(calls[0]?.init.body, JSON.stringify({ username: 'boss', password: 'secret', client: 'mobile' }));
+
+  client.setToken('jwt-m');
+  await client.statsToday();
+  assert.equal(calls[1]?.init.headers['X-Client-Type'], 'mobile');
+});
+
+test('listMovements 支持 workerId 查询参数', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch(
+      () => jsonResponse({ data: { items: [], total: 0, page: 1, pageSize: 20 } }),
+      calls,
+    ),
+  });
+
+  await client.listMovements({ workerId: '1f6a2c3d-4b5e-4a7b-8c9d-0e1f2a3b4c5d', direction: 'in' });
+  const url = new URL(calls[0]?.url ?? '');
+  assert.equal(url.searchParams.get('workerId'), '1f6a2c3d-4b5e-4a7b-8c9d-0e1f2a3b4c5d');
+  assert.equal(url.searchParams.get('direction'), 'in');
+  assert.equal(url.searchParams.get('page'), '1');
+  assert.equal(url.searchParams.get('pageSize'), '20');
+});
+
+test('批量录入与工人接口：路径、方法、查询参数与返回值', async () => {
+  const calls: RecordedCall[] = [];
+  const worker = {
+    id: 'w-1',
+    name: '张三',
+    active: true,
+    createdAt: '2026-11-28T00:00:00.000Z',
+    updatedAt: '2026-11-28T00:00:00.000Z',
+    deactivatedAt: null,
+  };
+  const movement = {
+    id: 'mv-1',
+    direction: 'in',
+    occurredOn: '2026-11-28',
+    materialId: 'm-1',
+    materialName: '钢丝2.0',
+    workerId: 'w-1',
+    workerName: '张三',
+    quantity: '10.000',
+    weightKg: '20.000',
+    createdBy: 'u1',
+    createdByName: '王建国',
+    updatedBy: 'u1',
+    updatedByName: '王建国',
+    createdAt: '2026-11-28T00:00:00.000Z',
+    updatedAt: '2026-11-28T00:00:00.000Z',
+  };
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch((url, init) => {
+      const path = new URL(url).pathname;
+      if (init.method === 'POST' && path === '/movements/batch') {
+        return jsonResponse({ data: [movement] }, 201);
+      }
+      if (init.method === 'GET' && path === '/workers') {
+        return jsonResponse({ data: { items: [worker] } });
+      }
+      if (init.method === 'POST' && path === '/workers') {
+        return jsonResponse({ data: worker }, 201);
+      }
+      if (init.method === 'PATCH' && path === '/workers/w-1') {
+        return jsonResponse({ data: worker });
+      }
+      if (init.method === 'DELETE' && path === '/workers/w-1') {
+        return emptyResponse(204);
+      }
+      if (init.method === 'GET' && path === '/workers/w-1/production') {
+        return jsonResponse({
+          data: {
+            worker,
+            from: '2026-11-01',
+            to: '2026-11-28',
+            direction: 'in',
+            items: [
+              {
+                materialId: 'm-1',
+                materialName: '钢丝2.0',
+                recordCount: 2,
+                inQty: '20.000',
+                inWeight: '40.000',
+                outQty: '0.000',
+                outWeight: '0.000',
+              },
+            ],
+            movements: [movement],
+          },
+        });
+      }
+      throw new Error(`未预期的请求：${init.method} ${url}`);
+    }, calls),
+  });
+
+  const batch = await client.createMovementsBatch({
+    direction: 'in',
+    occurredOn: '2026-11-28',
+    workerId: 'w-1',
+    items: [
+      { materialId: 'm-1', quantity: '10.000', weightKg: '20.000' },
+      { materialId: 'm-2', quantity: '1.000', weightKg: '2.000' },
+    ],
+  });
+  assert.deepEqual(batch, [movement]);
+
+  assert.deepEqual(await client.listWorkers({ keyword: '张', includeInactive: true }), [worker]);
+  const workersUrl = new URL(calls[1]?.url ?? '');
+  assert.equal(workersUrl.searchParams.get('keyword'), '张');
+  assert.equal(workersUrl.searchParams.get('includeInactive'), 'true');
+
+  assert.deepEqual(await client.createWorker({ name: '张三' }), worker);
+  assert.deepEqual(await client.updateWorker('w-1', { name: '张三', active: false }), worker);
+  assert.equal(await client.deleteWorker('w-1'), undefined);
+
+  const production = await client.getWorkerProduction('w-1', {
+    from: '2026-11-01',
+    to: '2026-11-28',
+    direction: 'in',
+  });
+  assert.equal(production.worker.id, 'w-1');
+  assert.equal(production.items[0]?.recordCount, 2);
+  const productionUrl = new URL(calls[5]?.url ?? '');
+  assert.equal(productionUrl.pathname, '/workers/w-1/production');
+  assert.equal(productionUrl.searchParams.get('from'), '2026-11-01');
+  assert.equal(productionUrl.searchParams.get('to'), '2026-11-28');
+  assert.equal(productionUrl.searchParams.get('direction'), 'in');
+});
+
+test('账号管理接口：改密、列表、新建、更新与重置密码', async () => {
+  const calls: RecordedCall[] = [];
+  const account = {
+    id: 'u-1',
+    username: 'editor01',
+    displayName: '王建国',
+    role: 'editor',
+    enabled: true,
+    createdAt: '2026-11-28T00:00:00.000Z',
+  };
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: recordingFetch((url, init) => {
+      const path = new URL(url).pathname;
+      if (init.method === 'POST' && path === '/auth/change-password') {
+        return jsonResponse({ data: null });
+      }
+      if (init.method === 'GET' && path === '/users') {
+        return jsonResponse({ data: { items: [account] } });
+      }
+      if (init.method === 'POST' && path === '/users') {
+        return jsonResponse({ data: account }, 201);
+      }
+      if (init.method === 'PATCH' && path === '/users/u-1') {
+        return jsonResponse({ data: account });
+      }
+      if (init.method === 'POST' && path === '/users/u-1/reset-password') {
+        return jsonResponse({ data: null });
+      }
+      throw new Error(`未预期的请求：${init.method} ${url}`);
+    }, calls),
+  });
+
+  assert.equal(
+    await client.changePassword({ currentPassword: 'old-pass-1', newPassword: 'new-pass-1' }),
+    undefined,
+  );
+  assert.deepEqual(await client.listUsers(), [account]);
+  assert.deepEqual(
+    await client.createUser({
+      username: 'editor01',
+      displayName: '王建国',
+      role: 'editor',
+      password: 'secret-123',
+    }),
+    account,
+  );
+  assert.deepEqual(await client.updateUser('u-1', { displayName: '王建国', enabled: false }), account);
+  assert.equal(await client.resetUserPassword('u-1', { newPassword: 'reset-pass-1' }), undefined);
+
+  assert.equal(calls[0]?.init.body, JSON.stringify({ currentPassword: 'old-pass-1', newPassword: 'new-pass-1' }));
+  assert.equal(calls[2]?.init.body, JSON.stringify({
+    username: 'editor01',
+    displayName: '王建国',
+    role: 'editor',
+    password: 'secret-123',
+  }));
+  assert.equal(calls[4]?.url, 'https://api.example.com/users/u-1/reset-password');
+  assert.equal(calls[4]?.init.body, JSON.stringify({ newPassword: 'reset-pass-1' }));
+});

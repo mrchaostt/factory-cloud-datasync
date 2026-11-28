@@ -1,18 +1,31 @@
 import type {
+  ChangePasswordInput,
+  ClientType,
+  CreateUserInput,
   Direction,
   HealthStatus,
   LoginResult,
   Material,
   MaterialListResult,
   Movement,
+  MovementBatchInput,
   MovementInput,
   MovementPatch,
   MovementQuery,
   Paginated,
   QuickMaterialsResult,
+  ResetPasswordInput,
   StockQuery,
   StockRow,
   StatsToday,
+  UpdateUserInput,
+  UserAccount,
+  UserListResult,
+  Worker,
+  WorkerInput,
+  WorkerListResult,
+  WorkerPatch,
+  WorkerProductionResult,
 } from './dto.js';
 import { ApiError } from './errors.js';
 import { normalizePageParams } from './validation.js';
@@ -36,6 +49,8 @@ export interface ApiClientOptions {
   /** 例如 https://xxx.service.tcloudbase.com/material-api，可带网关前缀 */
   baseUrl: string;
   token?: string | null;
+  /** 客户端类型：手机端仅允许 viewer 登录，服务端按 X-Client-Type 请求头区分 */
+  clientType?: ClientType;
   /** 默认 15s；小于 10s 会被抬到 10s，避免慢网络下过早失败 */
   timeoutMs?: number;
   fetchImpl?: FetchLike;
@@ -61,6 +76,7 @@ export class ApiClient {
   readonly #baseUrl: string;
   readonly #fetchImpl: FetchLike;
   readonly #timeoutMs: number;
+  readonly #clientType: ClientType | undefined;
   #token: string | null;
 
   constructor(options: ApiClientOptions) {
@@ -71,6 +87,7 @@ export class ApiClient {
     this.#baseUrl = baseUrl.replace(/\/+$/, '');
     this.#fetchImpl = options.fetchImpl ?? defaultFetch;
     this.#token = options.token ?? null;
+    this.#clientType = options.clientType;
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.#timeoutMs = Math.max(MIN_TIMEOUT_MS, timeoutMs);
   }
@@ -90,7 +107,10 @@ export class ApiClient {
 
   async login(username: string, password: string): Promise<LoginResult> {
     return this.#request<LoginResult>('POST', '/auth/login', {
-      body: { username, password },
+      body:
+        this.#clientType === undefined
+          ? { username, password }
+          : { username, password, client: this.#clientType },
       auth: false,
     });
   }
@@ -107,6 +127,7 @@ export class ApiClient {
         direction: query.direction,
         from: query.from,
         to: query.to,
+        workerId: query.workerId,
         page,
         pageSize,
       },
@@ -115,6 +136,10 @@ export class ApiClient {
 
   async createMovement(input: MovementInput): Promise<Movement> {
     return this.#request<Movement>('POST', '/movements', { body: input });
+  }
+
+  async createMovementsBatch(input: MovementBatchInput): Promise<Movement[]> {
+    return this.#request<Movement[]>('POST', '/movements/batch', { body: input });
   }
 
   async updateMovement(id: string, patch: MovementPatch): Promise<Movement> {
@@ -154,6 +179,63 @@ export class ApiClient {
     return result.items;
   }
 
+  async listWorkers(query: { keyword?: string; includeInactive?: boolean } = {}): Promise<Worker[]> {
+    const result = await this.#request<WorkerListResult>('GET', '/workers', {
+      query: {
+        keyword: query.keyword,
+        includeInactive:
+          query.includeInactive === undefined ? undefined : query.includeInactive ? 'true' : 'false',
+      },
+    });
+    return result.items;
+  }
+
+  async createWorker(input: WorkerInput): Promise<Worker> {
+    return this.#request<Worker>('POST', '/workers', { body: input });
+  }
+
+  async updateWorker(id: string, patch: WorkerPatch): Promise<Worker> {
+    return this.#request<Worker>('PATCH', `/workers/${encodeURIComponent(id)}`, { body: patch });
+  }
+
+  async deleteWorker(id: string): Promise<void> {
+    await this.#request<null>('DELETE', `/workers/${encodeURIComponent(id)}`);
+  }
+
+  async getWorkerProduction(
+    id: string,
+    query: { from?: string; to?: string; direction?: Direction } = {},
+  ): Promise<WorkerProductionResult> {
+    return this.#request<WorkerProductionResult>(
+      'GET',
+      `/workers/${encodeURIComponent(id)}/production`,
+      { query: { from: query.from, to: query.to, direction: query.direction } },
+    );
+  }
+
+  async changePassword(input: ChangePasswordInput): Promise<void> {
+    await this.#request<null>('POST', '/auth/change-password', { body: input });
+  }
+
+  async listUsers(): Promise<UserAccount[]> {
+    const result = await this.#request<UserListResult>('GET', '/users');
+    return result.items;
+  }
+
+  async createUser(input: CreateUserInput): Promise<UserAccount> {
+    return this.#request<UserAccount>('POST', '/users', { body: input });
+  }
+
+  async updateUser(id: string, input: UpdateUserInput): Promise<UserAccount> {
+    return this.#request<UserAccount>('PATCH', `/users/${encodeURIComponent(id)}`, { body: input });
+  }
+
+  async resetUserPassword(id: string, input: ResetPasswordInput): Promise<void> {
+    await this.#request<null>('POST', `/users/${encodeURIComponent(id)}/reset-password`, {
+      body: input,
+    });
+  }
+
   async #request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     const auth = options.auth ?? true;
     if (auth && !this.#token) {
@@ -162,6 +244,9 @@ export class ApiClient {
 
     const url = this.#buildUrl(path, options.query);
     const headers: Record<string, string> = { Accept: 'application/json' };
+    if (this.#clientType !== undefined) {
+      headers['X-Client-Type'] = this.#clientType;
+    }
     if (auth && this.#token) {
       headers.Authorization = `Bearer ${this.#token}`;
     }

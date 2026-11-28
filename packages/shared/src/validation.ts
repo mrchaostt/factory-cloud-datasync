@@ -1,4 +1,4 @@
-import type { Direction } from './dto.js';
+import type { Direction, Role } from './dto.js';
 
 /** 十进制字符串：1~15 位整数 + 最多 3 位小数，不带符号 */
 export const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
@@ -8,6 +8,15 @@ export const OCCURRED_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const MATERIAL_NAME_MAX_LENGTH = 100;
+
+export const WORKER_NAME_MAX_LENGTH = 50;
+
+export const USERNAME_MAX_LENGTH = 50;
+
+export const DISPLAY_NAME_MAX_LENGTH = 50;
+
+/** 与 scripts/lib/password.mjs 的 PASSWORD_MIN_LENGTH 保持完全一致（当前为 8） */
+export const PASSWORD_MIN_LENGTH = 8;
 
 export const DEFAULT_PAGE_SIZE = 20;
 
@@ -41,6 +50,10 @@ export function isDirection(value: unknown): value is Direction {
   return value === 'in' || value === 'out';
 }
 
+export function isRole(value: unknown): value is Role {
+  return value === 'editor' || value === 'viewer';
+}
+
 /** 校验 YYYY-MM-DD 且是真实存在的日期（拒绝 2026-02-30） */
 export function isOccurredOn(value: unknown): value is string {
   if (typeof value !== 'string' || !OCCURRED_ON_PATTERN.test(value)) {
@@ -66,6 +79,37 @@ export function isUuid(value: unknown): value is string {
 /** 物料名称：去首尾空格；写库前必须调用 */
 export function normalizeMaterialName(value: string): string {
   return value.trim();
+}
+
+/** 工人姓名：去首尾空格；写库前必须调用 */
+export function normalizeWorkerName(value: string): string {
+  return value.trim();
+}
+
+/** 返回错误文案；合法返回 null。工人允许重名，只校验为空与长度 */
+export function validateWorkerName(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return '工人姓名必须是字符串。';
+  }
+  const name = normalizeWorkerName(value);
+  if (name.length === 0) {
+    return '工人姓名不能为空。';
+  }
+  if (name.length > WORKER_NAME_MAX_LENGTH) {
+    return `工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+/** 密码长度校验：与脚本创建账号/重置密码的口径一致，不做 trim */
+export function validatePassword(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return '密码必须是字符串。';
+  }
+  if (value.length < PASSWORD_MIN_LENGTH) {
+    return `密码至少 ${PASSWORD_MIN_LENGTH} 位。`;
+  }
+  return null;
 }
 
 /** 返回错误文案；合法返回 null */
@@ -114,7 +158,10 @@ function validateDecimalField(
 }
 
 /** 整条新增的字段校验（服务端必须重新校验，客户端仅用于提前提示） */
-export function validateMovementInput(input: Record<string, unknown>): ValidationIssue[] {
+export function validateMovementInput(
+  input: Record<string, unknown>,
+  options: { requireWorker?: boolean } = {},
+): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   if (!isDirection(input.direction)) {
@@ -134,13 +181,22 @@ export function validateMovementInput(input: Record<string, unknown>): Validatio
       issues.push(issue);
     }
   }
+  const workerId = input.workerId;
+  const workerAbsent = workerId === undefined || workerId === null || workerId === '';
+  if (workerAbsent) {
+    if (options.requireWorker) {
+      issues.push({ field: 'workerId', message: '请选择工人。' });
+    }
+  } else if (!isUuid(workerId)) {
+    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+  }
   return issues;
 }
 
 /** 部分更新校验：至少一个业务字段，且出现的字段必须合法 */
 export function validateMovementPatch(input: Record<string, unknown>): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  const present = ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg'].filter(
+  const present = ['direction', 'occurredOn', 'materialId', 'quantity', 'weightKg', 'workerId'].filter(
     (field) => input[field] !== undefined,
   );
   if (present.length === 0) {
@@ -151,5 +207,42 @@ export function validateMovementPatch(input: Record<string, unknown>): Validatio
       issues.push(issue);
     }
   }
+  return issues;
+}
+
+/** 按工人一次录入多条规格产量：workerId 必填，items 非空且逐条校验 */
+export function validateMovementBatchInput(input: Record<string, unknown>): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+
+  if (!isDirection(input.direction)) {
+    issues.push({ field: 'direction', message: '方向必须是 in 或 out。' });
+  }
+  if (!isOccurredOn(input.occurredOn)) {
+    issues.push({ field: 'occurredOn', message: '日期必须是 YYYY-MM-DD 的有效日期。' });
+  }
+  if (!isUuid(input.workerId)) {
+    issues.push({ field: 'workerId', message: '请选择工人。' });
+  }
+
+  const items = input.items;
+  if (!Array.isArray(items) || items.length === 0) {
+    issues.push({ field: 'items', message: '至少需要提交一条规格产量。' });
+    return issues;
+  }
+
+  items.forEach((raw, index) => {
+    const item = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    if (!isUuid(item.materialId)) {
+      issues.push({ field: `items[${index}].materialId`, message: '物料必须是主数据中的物料。' });
+    }
+    for (const issue of [
+      validateDecimalField(item, 'quantity', `第 ${index + 1} 条数量`),
+      validateDecimalField(item, 'weightKg', `第 ${index + 1} 条重量`),
+    ]) {
+      if (issue) {
+        issues.push({ field: `items[${index}].${issue.field}`, message: issue.message });
+      }
+    }
+  });
   return issues;
 }
