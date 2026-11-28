@@ -7,9 +7,11 @@ import {
   type RefObject
 } from 'react';
 import {
+  DESTINATION_MAX_LENGTH,
   MAX_PAGE_SIZE,
   isOccurredOn,
   isPositiveDecimal,
+  validateDestination,
   type ApiError,
   type Direction,
   type Material,
@@ -42,12 +44,13 @@ export interface MovementLineDraft {
   weightKg: string;
 }
 
-/** 401 草稿：恢复方向、日期、工人及全部规格行（含已选主数据） */
+/** 401 草稿：恢复方向、日期、工人/出库去向及全部规格行（含已选主数据） */
 export interface MovementDraft {
   direction: Direction;
   occurredOn: string;
   worker: Worker | null;
   workerName: string;
+  destination: string;
   lines: MovementLineDraft[];
 }
 
@@ -81,7 +84,7 @@ type FormError =
     }
   | { kind: 'stock'; info: InsufficientStockInfo };
 
-type LocalField = 'occurredOn' | 'worker' | 'materialName' | 'quantity' | 'weightKg';
+type LocalField = 'occurredOn' | 'worker' | 'destination' | 'materialName' | 'quantity' | 'weightKg';
 
 interface InvalidTarget {
   rowKey: number | null;
@@ -265,6 +268,7 @@ export function MovementForm({
   const initialWorker = draft?.worker ?? workerFromRecord(record);
   const [workerText, setWorkerText] = useState(draft?.workerName ?? initialWorker?.name ?? '');
   const [selectedWorker, setSelectedWorker] = useState<Worker | null>(initialWorker);
+  const [destination, setDestination] = useState(draft?.destination ?? record?.destination ?? '');
   const [lines, setLines] = useState<LineState[]>(() => {
     const draftLines = draft?.lines ?? [];
     if (draftLines.length > 0) {
@@ -296,12 +300,19 @@ export function MovementForm({
   const [invalidTarget, setInvalidTarget] = useState<InvalidTarget | null>(null);
 
   const workerInputRef = useRef<HTMLInputElement | null>(null);
+  const destinationInputRef = useRef<HTMLInputElement | null>(null);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 打开表单即把焦点放到工人框；编辑已有工人/草稿时直接落到物料
+  // 打开表单即把焦点放到工人框（入库）或出库去向框（出库）；已有值时直接落到物料
   useEffect(() => {
-    if (!selectedWorker && !workerText.trim()) {
-      workerInputRef.current?.focus();
+    if (direction === 'in') {
+      if (!selectedWorker && !workerText.trim()) {
+        workerInputRef.current?.focus();
+      } else {
+        lines[0]?.materialRef.current?.focus();
+      }
+    } else if (!destination.trim()) {
+      destinationInputRef.current?.focus();
     } else {
       lines[0]?.materialRef.current?.focus();
     }
@@ -347,6 +358,7 @@ export function MovementForm({
     occurredOn,
     worker: selectedWorker,
     workerName: selectedWorker?.name ?? workerText.trim(),
+    destination: destination.trim(),
     lines: lines.map((line) => ({
       material: line.selected,
       materialName: line.materialText.trim(),
@@ -362,6 +374,10 @@ export function MovementForm({
     }
     if (target.field === 'worker') {
       workerInputRef.current?.focus();
+      return;
+    }
+    if (target.field === 'destination') {
+      destinationInputRef.current?.focus();
       return;
     }
     const line = lines.find((item) => item.key === target.rowKey);
@@ -399,8 +415,19 @@ export function MovementForm({
     if (!isOccurredOn(occurredOn)) {
       return { target: { rowKey: null, field: 'occurredOn' }, message: '请选择入出库日期。' };
     }
-    if (!selectedWorker && !workerText.trim()) {
-      return { target: { rowKey: null, field: 'worker' }, message: '请选择工人。' };
+    if (direction === 'in') {
+      if (!selectedWorker && !workerText.trim()) {
+        return { target: { rowKey: null, field: 'worker' }, message: '请选择工人。' };
+      }
+    } else {
+      const trimmedDest = destination.trim();
+      if (!trimmedDest) {
+        return { target: { rowKey: null, field: 'destination' }, message: '请填写出库去向。' };
+      }
+      const destError = validateDestination(trimmedDest);
+      if (destError) {
+        return { target: { rowKey: null, field: 'destination' }, message: destError };
+      }
     }
     const targetLines = effectiveLines();
     if (targetLines.length === 0) {
@@ -666,19 +693,23 @@ export function MovementForm({
 
     setSubmitting(true);
     try {
-      const workerResult = await resolveWorker();
-      if (!workerResult.ok) {
-        setSubmitting(false);
-        showProblem({
-          target: { rowKey: null, field: 'worker' },
-          message:
-            workerResult.reason === 'ambiguous'
-              ? '存在多名同名工人，请从下拉列表中按编号选择具体工人。'
-              : '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
-        });
-        return;
+      let worker: Worker | null = null;
+      const trimmedDestination = destination.trim();
+      if (direction === 'in') {
+        const workerResult = await resolveWorker();
+        if (!workerResult.ok) {
+          setSubmitting(false);
+          showProblem({
+            target: { rowKey: null, field: 'worker' },
+            message:
+              workerResult.reason === 'ambiguous'
+                ? '存在多名同名工人，请从下拉列表中按编号选择具体工人。'
+                : '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
+          });
+          return;
+        }
+        worker = workerResult.worker;
       }
-      const worker = workerResult.worker;
 
       const targetLines = effectiveLines();
       const resolved: Array<{ line: LineState; material: Material }> = [];
@@ -706,14 +737,25 @@ export function MovementForm({
           setSubmitting(false);
           return;
         }
-        const patch: MovementInput = {
-          direction,
-          occurredOn,
-          workerId: worker.id,
-          materialId: only.materialId,
-          quantity: only.quantity,
-          weightKg: only.weightKg
-        };
+        const patch: MovementInput =
+          direction === 'in'
+            ? {
+                direction: 'in',
+                occurredOn,
+                workerId: worker!.id,
+                destination: null,
+                materialId: only.materialId,
+                quantity: only.quantity,
+                weightKg: only.weightKg
+              }
+            : {
+                direction: 'out',
+                occurredOn,
+                destination: trimmedDestination,
+                materialId: only.materialId,
+                quantity: only.quantity,
+                weightKg: only.weightKg
+              };
         await api.updateMovement(record.id, patch);
       } else if (items.length === 1) {
         const only = items[0];
@@ -721,21 +763,40 @@ export function MovementForm({
           setSubmitting(false);
           return;
         }
-        await api.createMovement({
-          direction,
-          occurredOn,
-          workerId: worker.id,
-          materialId: only.materialId,
-          quantity: only.quantity,
-          weightKg: only.weightKg
-        });
+        const payload: MovementInput =
+          direction === 'in'
+            ? {
+                direction: 'in',
+                occurredOn,
+                workerId: worker!.id,
+                materialId: only.materialId,
+                quantity: only.quantity,
+                weightKg: only.weightKg
+              }
+            : {
+                direction: 'out',
+                occurredOn,
+                destination: trimmedDestination,
+                materialId: only.materialId,
+                quantity: only.quantity,
+                weightKg: only.weightKg
+              };
+        await api.createMovement(payload);
       } else {
-        const batch: MovementBatchInput = {
-          direction,
-          occurredOn,
-          workerId: worker.id,
-          items
-        };
+        const batch: MovementBatchInput =
+          direction === 'in'
+            ? {
+                direction: 'in',
+                occurredOn,
+                workerId: worker!.id,
+                items
+              }
+            : {
+                direction: 'out',
+                occurredOn,
+                destination: trimmedDestination,
+                items
+              };
         await api.createMovementsBatch(batch);
       }
 
@@ -852,47 +913,75 @@ export function MovementForm({
           <div className="field__hint">默认当天，可修改</div>
         </div>
 
-        <div className="field form__row--full">
-          <label className="field__label">
-            <span className="req">*</span>工人
-          </label>
-          <WorkerSelector
-            value={workerText}
-            selected={selectedWorker}
-            disabled={submitting}
-            invalid={invalidTarget?.field === 'worker'}
-            inputRef={workerInputRef}
-            search={searchWorkers}
-            onChangeText={(text) => {
-              setWorkerText(text);
-              if (!selectedWorker || selectedWorker.name !== text.trim()) {
-                setSelectedWorker(null);
-              }
-            }}
-            onPick={(worker) => {
-              setSelectedWorker(worker);
-              setWorkerText(worker.name);
-              setError(null);
-            }}
-            onCreate={(keyword) => {
-              void createWorker(keyword);
-            }}
-          />
-          <div className="field__hint">
-            {selectedWorker
-              ? `已选工人：${selectedWorker.name} · #${selectedWorker.id.slice(0, 4)} · 创建于 ${shortDateTime(
-                  selectedWorker.createdAt
-                )}`
-              : '输入姓名实时搜索在厂工人；没有该工人时可在下拉底部快捷新建（允许重名）。'}
+        {isIn ? (
+          <div className="field form__row--full">
+            <label className="field__label">
+              <span className="req">*</span>工人
+            </label>
+            <WorkerSelector
+              value={workerText}
+              selected={selectedWorker}
+              disabled={submitting}
+              invalid={invalidTarget?.field === 'worker'}
+              inputRef={workerInputRef}
+              search={searchWorkers}
+              onChangeText={(text) => {
+                setWorkerText(text);
+                if (!selectedWorker || selectedWorker.name !== text.trim()) {
+                  setSelectedWorker(null);
+                }
+              }}
+              onPick={(worker) => {
+                setSelectedWorker(worker);
+                setWorkerText(worker.name);
+                setError(null);
+              }}
+              onCreate={(keyword) => {
+                void createWorker(keyword);
+              }}
+            />
+            <div className="field__hint">
+              {selectedWorker
+                ? `已选工人：${selectedWorker.name} · #${selectedWorker.id.slice(0, 4)} · 创建于 ${shortDateTime(
+                    selectedWorker.createdAt
+                  )}`
+                : '输入姓名实时搜索在厂工人；没有该工人时可在下拉底部快捷新建（允许重名）。'}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="field form__row--full">
+            <label className="field__label" htmlFor="movement-destination">
+              <span className="req">*</span>出库去向
+            </label>
+            <input
+              id="movement-destination"
+              ref={destinationInputRef}
+              className={`input${invalidTarget?.field === 'destination' ? ' is-invalid' : ''}`}
+              type="text"
+              maxLength={DESTINATION_MAX_LENGTH}
+              placeholder="例如：XX公司 / 张三"
+              value={destination}
+              aria-label="出库去向"
+              disabled={submitting}
+              onChange={(event) => {
+                setDestination(event.target.value);
+                if (invalidTarget?.field === 'destination') {
+                  setInvalidTarget(null);
+                }
+              }}
+            />
+            <div className="field__hint">
+              填写本次出库的客户、公司或领料人（最多 {DESTINATION_MAX_LENGTH} 字）。
+            </div>
+          </div>
+        )}
 
         <div className="form__row--full lines">
           <div className="lines__head">
             <div className="lines__title">
-              产量明细
+              {isIn ? '产量明细' : '出库明细'}
               <span className="lines__count">
-                {targetLines.length} 条规格 · 同一工人同一单据
+                {targetLines.length} 条规格 · {isIn ? '同一工人同一单据' : '同一去向同一单据'}
               </span>
             </div>
             {mode === 'create' ? (
@@ -1098,7 +1187,7 @@ export function MovementForm({
             {mode === 'edit'
               ? '编辑模式只保留当前这一条；修改后立即影响结存。'
               : direction === 'out'
-                ? '可一次补录同一工人的多种规格；出库时服务端按整张单合计校验结存。'
+                ? '可一次录入同一去向的多种规格；出库时服务端按整张单合计校验结存。'
                 : '可一次补录同一工人的多种规格；保存后按物料分别汇总结存。'}
           </div>
         </div>
@@ -1123,7 +1212,9 @@ export function MovementForm({
         <div className="form__foot-note">
           {mode === 'edit'
             ? '修改后立即影响结存'
-            : '同一工人可录多条规格；保存成功后自动刷新流水与结存'}
+            : direction === 'out'
+              ? '同一去向可录多条规格；保存成功后自动刷新流水与结存'
+              : '同一工人可录多条规格；保存成功后自动刷新流水与结存'}
         </div>
         <button type="button" className="btn btn--ghost" disabled={submitting} onClick={onCancel}>
           取消

@@ -68,18 +68,28 @@ describe('MovementsPage', () => {
     expect(screen.queryByText('u-other')).not.toBeInTheDocument();
   });
 
-  it('工人列展示姓名；一期历史无工人显示 —', async () => {
+  it('工人 / 去向列：入库展示工人姓名，出库展示出库去向，缺失显示 —', async () => {
     const api = createFakeApi({
       listMovements: vi.fn(async () =>
         mkPage([
           mkMovement({
             id: 'mv-worker',
+            direction: 'in',
             workerId: 'w-1',
             workerName: '张三',
             materialName: '钢丝2.0'
           }),
           mkMovement({
+            id: 'mv-out-dest',
+            direction: 'out',
+            workerId: null,
+            workerName: null,
+            destination: '华东机械厂',
+            materialName: '钢丝1.8'
+          }),
+          mkMovement({
             id: 'mv-legacy',
+            direction: 'in',
             workerId: null,
             workerName: null,
             materialName: '钢丝1.6'
@@ -89,7 +99,10 @@ describe('MovementsPage', () => {
     });
     setup(api);
     await screen.findByText('钢丝2.0');
+    expect(screen.getByRole('columnheader', { name: '工人 / 去向' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('搜索物料 / 工人 / 去向')).toBeInTheDocument();
     expect(screen.getByText('张三')).toBeInTheDocument();
+    expect(screen.getByText('华东机械厂')).toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(1);
   });
 
