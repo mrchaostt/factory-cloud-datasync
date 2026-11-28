@@ -1384,7 +1384,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(inactiveCreate.status, 400);
     assert.equal(inactiveCreate.body.error.details.field, 'workerId');
 
-    // PATCH /movements/:id 修改 workerId：切换在职工人更新快照、传离厂工人 400、传 null 清除
+    // PATCH /movements/:id 编辑入库：切换在职工人并改数量/重量同步更新 worker_productions；传离厂工人/清空工人均 400
     const patchTarget = await createMovement(editorToken, {
       direction: 'in',
       occurredOn: day.m1,
@@ -1396,11 +1396,20 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(patchTarget.status, 201, patchTarget.text);
     const switchedWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
       token: editorToken,
-      body: { workerId: otherWorker.id },
+      body: { workerId: otherWorker.id, quantity: '3', weightKg: '6' },
     });
     assert.equal(switchedWorker.status, 200, switchedWorker.text);
     assert.equal(switchedWorker.body.data.workerId, otherWorker.id);
     assert.equal(switchedWorker.body.data.workerName, '钱辅助');
+    const wpAfterEdit = await client.query(
+      'select worker_id, worker_name, quantity::text as quantity, weight_kg::text as weight_kg, deleted_at from worker_productions where movement_id = $1',
+      [patchTarget.body.data.id],
+    );
+    assert.equal(wpAfterEdit.rows[0].worker_id, otherWorker.id);
+    assert.equal(wpAfterEdit.rows[0].worker_name, '钱辅助');
+    assert.equal(wpAfterEdit.rows[0].quantity, '3.000');
+    assert.equal(wpAfterEdit.rows[0].weight_kg, '6.000');
+    assert.equal(wpAfterEdit.rows[0].deleted_at, null);
 
     const patchInactiveWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
       token: editorToken,
@@ -1413,11 +1422,11 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       token: editorToken,
       body: { workerId: null },
     });
-    assert.equal(clearedWorker.status, 200, clearedWorker.text);
-    assert.equal(clearedWorker.body.data.workerId, null);
-    assert.equal(clearedWorker.body.data.workerName, null);
+    assert.equal(clearedWorker.status, 400);
+    assert.equal(clearedWorker.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(clearedWorker.body.error.details.field, 'workerId');
 
-    // 入库改出库：缺 destination 报 400；带 destination 成功并软删 worker_productions
+    // 入库改出库（基于当前活跃的 worker_productions）：缺 destination 报 400；带 destination 成功并软删 worker_productions
     const inToOutNoDest = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
       token: editorToken,
       body: { direction: 'out' },
@@ -1438,6 +1447,29 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       [patchTarget.body.data.id],
     );
     assert.ok(wpAfterSwitchToOut.rows[0].deleted_at instanceof Date);
+
+    // 出库改入库：缺 workerId 报 400；带合法 workerId 成功恢复 worker_productions 且清空 destination
+    const outToInNoWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { direction: 'in' },
+    });
+    assert.equal(outToInNoWorker.status, 400);
+    assert.equal(outToInNoWorker.body.error.details.field, 'workerId');
+
+    const outToInOk = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { direction: 'in', workerId: otherWorker.id },
+    });
+    assert.equal(outToInOk.status, 200, outToInOk.text);
+    assert.equal(outToInOk.body.data.direction, 'in');
+    assert.equal(outToInOk.body.data.workerId, otherWorker.id);
+    assert.equal(outToInOk.body.data.destination, null);
+    const wpAfterSwitchToIn = await client.query(
+      'select worker_id, deleted_at from worker_productions where movement_id = $1',
+      [patchTarget.body.data.id],
+    );
+    assert.equal(wpAfterSwitchToIn.rows[0].worker_id, otherWorker.id);
+    assert.equal(wpAfterSwitchToIn.rows[0].deleted_at, null);
 
     // GET /workers/:id/production：从 worker_productions 读取纯入库产量，不受出库影响
     const prodAll = await request('GET', `/workers/${prodWorker.id}/production`, { token: viewerToken });

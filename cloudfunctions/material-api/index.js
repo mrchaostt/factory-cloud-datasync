@@ -940,10 +940,10 @@ async function handleUpdateMovement(req, res, id, store) {
       throwValidationIssues([{ field: 'destination', message: '请填写出库去向。' }]);
     }
   }
-  if (nextDirection === 'in' && existing.direction !== 'in' && isWorkerRequiredForDirection(nextDirection)) {
+  if (nextDirection === 'in' && isWorkerRequiredForDirection(nextDirection)) {
     const nextWorkerId = body.workerId !== undefined ? body.workerId : existing.worker_id;
-    if (!nextWorkerId) {
-      throwValidationIssues([{ field: 'workerId', message: '请选择工人。' }]);
+    if ((body.workerId !== undefined && !nextWorkerId) || (existing.direction !== 'in' && !nextWorkerId)) {
+      throwValidationIssues([{ field: 'workerId', message: '入库必须选择工人。' }]);
     }
   }
 
