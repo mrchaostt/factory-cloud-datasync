@@ -18,7 +18,7 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
             <th>日期</th>
             <th>方向</th>
             <th>物料名称</th>
-            <th>工人</th>
+            <th>工人 / 去向</th>
             <th className="num">数量（件）</th>
             <th className="num">重量（千克）</th>
             <th>创建人</th>
@@ -43,7 +43,9 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
                 <td className="col-name" title={item.materialName}>
                   {item.materialName}
                 </td>
-                <td className="col-worker">{item.workerName?.trim() || '—'}</td>
+                <td className="col-worker">
+                  {isIn ? item.workerName?.trim() || '—' : item.destination?.trim() || '—'}
+                </td>
                 <td className="num">{item.quantity}</td>
                 <td className="num">{item.weightKg}</td>
                 <td>

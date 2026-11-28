@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   WORKER_NAME_MAX_LENGTH,
-  type Direction,
   type Worker,
   type WorkerProductionResult
 } from '@factory-cloud-datasnyc/shared';
@@ -21,12 +20,9 @@ export interface WorkersPageProps extends PageDataProps {
   actorLabel(id: string): string;
 }
 
-type RangeDirection = '' | Direction;
-
 interface AppliedRange {
   from: string;
   to: string;
-  direction: RangeDirection;
 }
 
 interface WorkerDialog {
@@ -41,7 +37,7 @@ function monthStartISO(): string {
 }
 
 function initialRange(): AppliedRange {
-  return { from: monthStartISO(), to: dateISO(new Date()), direction: '' };
+  return { from: monthStartISO(), to: dateISO(new Date()) };
 }
 
 export function WorkersPage({
@@ -75,7 +71,6 @@ export function WorkersPage({
   } | null>(null);
   const [rangeFrom, setRangeFrom] = useState(() => monthStartISO());
   const [rangeTo, setRangeTo] = useState(() => dateISO(new Date()));
-  const [rangeDirection, setRangeDirection] = useState<RangeDirection>('');
   const [applied, setApplied] = useState<AppliedRange>(() => initialRange());
 
   const [dialog, setDialog] = useState<WorkerDialog | null>(null);
@@ -145,8 +140,7 @@ export function WorkersPage({
     api
       .getWorkerProduction(selectedWorker.id, {
         from: applied.from || undefined,
-        to: applied.to || undefined,
-        direction: applied.direction || undefined
+        to: applied.to || undefined
       })
       .then((result) => {
         if (!active) return;
@@ -281,16 +275,14 @@ export function WorkersPage({
   const applyRange = () => {
     setApplied({
       from: rangeFrom,
-      to: rangeTo,
-      direction: rangeDirection
+      to: rangeTo
     });
   };
 
   const clearRange = () => {
     setRangeFrom('');
     setRangeTo('');
-    setRangeDirection('');
-    setApplied({ from: '', to: '', direction: '' });
+    setApplied({ from: '', to: '' });
   };
 
   const listFiltered = keyword.trim() !== '';
@@ -435,7 +427,7 @@ export function WorkersPage({
       {selectedWorker ? (
         <div className="card worker-detail">
           <div className="card__head">
-            <div className="card__title">按人产量统计</div>
+            <div className="card__title">入库产量统计（仅记录入库产量，不含出库）</div>
             <span className="card__hint">
               {selectedWorker.name} · #{selectedWorker.id.slice(0, 4)} ·{' '}
               {selectedWorker.active ? '在厂' : '已离厂'}
@@ -477,24 +469,6 @@ export function WorkersPage({
                 aria-label="产量结束日期"
                 onChange={(event) => setRangeTo(event.target.value)}
               />
-            </div>
-            <div className="field worker-filters__direction">
-              <label className="field__label" htmlFor="worker-direction">
-                方向
-              </label>
-              <select
-                id="worker-direction"
-                className="select"
-                value={rangeDirection}
-                aria-label="产量方向筛选"
-                onChange={(event) =>
-                  setRangeDirection(event.target.value as RangeDirection)
-                }
-              >
-                <option value="">全部方向</option>
-                <option value="in">仅入库</option>
-                <option value="out">仅出库</option>
-              </select>
             </div>
             <div className="worker-filters__actions">
               <button type="button" className="btn" onClick={clearRange}>
@@ -543,31 +517,24 @@ export function WorkersPage({
                         : detail.to
                           ? `截至 ${detail.to}`
                           : '全部日期'}
-                    {detail.direction === 'in'
-                      ? ' · 仅入库'
-                      : detail.direction === 'out'
-                        ? ' · 仅出库'
-                        : ' · 全部方向'}
-                    {' · '}
+                    {' · 仅入库 · '}
                     {detail.items.length} 种规格
                   </span>
                 </div>
                 {detail.items.length === 0 ? (
                   <EmptyState
-                    title="该工人在此区间没有产量记录"
-                    description="可调整日期区间、方向，或点击「清空筛选」查看全部历史。"
+                    title="该工人在此区间没有入库产量记录"
+                    description="可调整日期区间，或点击「清空筛选」查看全部历史。"
                   />
                 ) : (
                   <div className="table-wrap">
                     <table className="table">
                       <thead>
                         <tr>
-                          <th>规格（物料）</th>
+                          <th>成品规格（物料）</th>
                           <th className="num">笔数</th>
-                          <th className="num">入库数量</th>
-                          <th className="num">入库重量</th>
-                          <th className="num">出库数量</th>
-                          <th className="num">出库重量</th>
+                          <th className="num">入库数量（件）</th>
+                          <th className="num">入库重量（千克）</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -579,8 +546,6 @@ export function WorkersPage({
                             <td className="num">{item.recordCount}</td>
                             <td className="num">{item.inQty}</td>
                             <td className="num">{item.inWeight}</td>
-                            <td className="num">{item.outQty}</td>
-                            <td className="num">{item.outWeight}</td>
                           </tr>
                         ))}
                       </tbody>

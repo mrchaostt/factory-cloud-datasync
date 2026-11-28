@@ -47,10 +47,7 @@ function setup(role: 'editor' | 'viewer' = 'editor') {
 
 async function fillUnknown() {
   const user = userEvent.setup();
-  const workerInput = await screen.findByLabelText('工人姓名');
-  await user.click(workerInput);
-  await user.type(workerInput, '张三');
-  await user.click(await screen.findByRole('option', { name: '张三' }));
+  await user.type(await screen.findByLabelText('出库去向'), '华东机械厂');
   await user.type(await screen.findByLabelText('物料名称'), '镀锌钢丝4.0');
   await user.type(screen.getByLabelText('出库数量'), '1');
   await user.type(screen.getByLabelText('出库重量'), '2');
@@ -71,7 +68,12 @@ describe('MovementEditor 内联新建物料', () => {
       expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 1 })
     );
     expect(api.createMovement).toHaveBeenCalledWith(
-      expect.objectContaining({ materialId: 'm-new', workerId: 'w-1', quantity: '1.000', weightKg: '2.000' })
+      expect.objectContaining({
+        materialId: 'm-new',
+        destination: '华东机械厂',
+        quantity: '1.000',
+        weightKg: '2.000'
+      })
     );
   });
 

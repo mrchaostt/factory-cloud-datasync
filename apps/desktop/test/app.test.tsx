@@ -139,8 +139,7 @@ describe('App', () => {
 
     await user.click(screen.getByRole('button', { name: '流水' }));
     await user.click(await screen.findByRole('button', { name: /新增出库/ }));
-    await user.type(screen.getByLabelText('工人姓名'), '张三');
-    await user.click(await screen.findByRole('option', { name: '张三' }));
+    await user.type(screen.getByLabelText('出库去向'), '华东机械厂');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await user.type(screen.getByLabelText('出库数量'), '3');
     await user.type(screen.getByLabelText('出库重量'), '0.6');
@@ -155,7 +154,7 @@ describe('App', () => {
     await waitFor(() =>
       expect((screen.getByLabelText('物料名称') as HTMLInputElement).value).toBe('钢丝2.0')
     );
-    expect((screen.getByLabelText('工人姓名') as HTMLInputElement).value).toBe('张三');
+    expect((screen.getByLabelText('出库去向') as HTMLInputElement).value).toBe('华东机械厂');
     expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('3.000');
     expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('0.600');
   });
@@ -199,7 +198,33 @@ describe('App', () => {
       name: patch.name ?? w1.name
     }));
     const deleteWorker = vi.fn(async () => undefined);
-    const getWorkerProduction = vi.fn(async () => mkWorkerProduction({ worker: w1 }));
+    const getWorkerProduction = vi.fn(async () =>
+      mkWorkerProduction({
+        worker: w1,
+        items: [
+          {
+            materialId: 'm-1',
+            materialName: '钢丝2.0',
+            recordCount: 2,
+            inQty: '10.000',
+            inWeight: '1.500',
+            outQty: '0.000',
+            outWeight: '0.000'
+          }
+        ],
+        movements: [
+          mkMovement({
+            id: 'mv-in-1',
+            direction: 'in',
+            workerId: 'w-1',
+            workerName: '张三',
+            materialName: '钢丝2.0',
+            quantity: '10.000',
+            weightKg: '1.500'
+          })
+        ]
+      })
+    );
     const api = createFakeApi({
       listWorkers,
       createWorker,
@@ -220,10 +245,16 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: '工人' }));
     expect(await screen.findByText('张三')).toBeInTheDocument();
 
-    // 点击工人查看按人产量统计
+    // 点击工人查看按人入库产量统计
     await user.click(screen.getByText('张三'));
     await waitFor(() => expect(getWorkerProduction).toHaveBeenCalledWith('w-1', expect.any(Object)));
-    expect(await screen.findByText('成品规格产量汇总')).toBeInTheDocument();
+    expect(await screen.findByText('入库产量统计（仅记录入库产量，不含出库）')).toBeInTheDocument();
+    expect(screen.getByText('成品规格产量汇总')).toBeInTheDocument();
+    expect(screen.queryByLabelText('产量方向筛选')).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '成品规格（物料）' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '入库数量（件）' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '入库重量（千克）' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: '出库数量' })).not.toBeInTheDocument();
 
     // 新增工人
     await user.click(screen.getByRole('button', { name: /新增工人/ }));

@@ -138,7 +138,7 @@ export function MovementsPage({
       <div className="card">
         <SearchBar
           fields={['keyword', 'worker', 'direction', 'from', 'to']}
-          placeholder="搜索物料名称或工人姓名"
+          placeholder="搜索物料 / 工人 / 去向"
           workerOptions={workers}
           onSubmit={(values) => {
             setFilters(values);
