@@ -43,7 +43,7 @@ export function MovementCard({ item }: MovementCardProps) {
         </View>
         <View style={styles.numberItem}>
           <Text style={styles.numberLabel}>{label}重量</Text>
-          <Text style={[styles.numberValue, { color: tone }]}>{item.weightKg} 千克</Text>
+          <Text style={[styles.numberValue, { color: tone }]}>{item.weightKg} 吨</Text>
         </View>
       </View>
       <View style={styles.foot}>
