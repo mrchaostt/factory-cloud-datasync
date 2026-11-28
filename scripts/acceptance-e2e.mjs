@@ -8,8 +8,8 @@ import { runCli } from './lib/cli.mjs';
  *
  * 环境变量（缺一即退出）：
  *   API_BASE_URL       例：https://xxx.service.tcloudbase.com/material-api
- *   EDITOR_USERNAME / EDITOR_PASSWORD
- *   VIEWER_USERNAME / VIEWER_PASSWORD
+ *   LOGGER_USERNAME / LOGGER_PASSWORD
+ *   ADMIN_USERNAME / ADMIN_PASSWORD
  * 可选：
  *   E2E_RUN_ID         本次运行编号（默认取时间戳）
  *   E2E_HTTP_TIMEOUT_MS 单请求超时（默认 15000）
@@ -17,10 +17,10 @@ import { runCli } from './lib/cli.mjs';
 
 const REQUIRED_ENV = [
   'API_BASE_URL',
-  'EDITOR_USERNAME',
-  'EDITOR_PASSWORD',
-  'VIEWER_USERNAME',
-  'VIEWER_PASSWORD',
+  'LOGGER_USERNAME',
+  'LOGGER_PASSWORD',
+  'ADMIN_USERNAME',
+  'ADMIN_PASSWORD',
 ];
 
 function readEnv(env) {
@@ -38,8 +38,8 @@ function readEnv(env) {
   }
   return {
     baseUrl,
-    editor: { username: env.EDITOR_USERNAME.trim(), password: env.EDITOR_PASSWORD },
-    viewer: { username: env.VIEWER_USERNAME.trim(), password: env.VIEWER_PASSWORD },
+    logger: { username: env.LOGGER_USERNAME.trim(), password: env.LOGGER_PASSWORD },
+    admin: { username: env.ADMIN_USERNAME.trim(), password: env.ADMIN_PASSWORD },
     runId: (env.E2E_RUN_ID ?? '').trim() || `e2e${Date.now()}`,
     timeout,
   };
@@ -134,16 +134,16 @@ async function runAcceptance(config, log) {
   const yesterday = shanghaiDate(-1);
   const results = [];
 
-  const editor = await client.login(config.editor);
-  const viewer = await client.login(config.viewer);
-  const editorToken = editor.token;
-  const viewerToken = viewer.token;
+  const logger = await client.login(config.logger);
+  const admin = await client.login(config.admin);
+  const loggerToken = logger.token;
+  const adminToken = admin.token;
 
   /** 本次运行创建的流水台账，用于与 /stock、/stats/today 对账 */
   const ledger = [];
   const materialIds = new Map();
 
-  async function createMaterial(name, token = editorToken) {
+  async function createMaterial(name, token = loggerToken) {
     const result = await client.request('POST', '/materials', { token, body: { name } });
     assertEqual(result.status, 201, `创建物料「${name}」`);
     materialIds.set(name, result.body.data.id);
@@ -166,7 +166,7 @@ async function runAcceptance(config, log) {
     return result;
   }
 
-  async function patchMovement(id, body, token = editorToken) {
+  async function patchMovement(id, body, token = loggerToken) {
     const result = await client.request('PATCH', `/movements/${id}`, { token, body });
     if (result.status === 200) {
       const row = ledger.find((item) => item.id === id);
@@ -181,7 +181,7 @@ async function runAcceptance(config, log) {
     return result;
   }
 
-  async function deleteMovement(id, token = editorToken) {
+  async function deleteMovement(id, token = loggerToken) {
     const result = await client.request('DELETE', `/movements/${id}`, { token });
     if (result.status === 200) {
       const row = ledger.find((item) => item.id === id);
@@ -190,13 +190,13 @@ async function runAcceptance(config, log) {
     return result;
   }
 
-  async function listMovements(query, token = editorToken) {
+  async function listMovements(query, token = loggerToken) {
     const result = await client.request('GET', `/movements?${query}`, { token });
     assertEqual(result.status, 200, `GET /movements?${query}`);
     return result.body.data;
   }
 
-  async function stockRows(keyword, token = editorToken) {
+  async function stockRows(keyword, token = loggerToken) {
     const result = await client.request('GET', `/stock?pageSize=100&keyword=${encodeURIComponent(keyword)}`, {
       token,
     });
@@ -232,11 +232,11 @@ async function runAcceptance(config, log) {
   }
 
   // -------------------------------------------------------------------------
-  // §9-1 录入员新增入库，查看员看到同一条记录与结存
+  // §9-1 录入员新增入库，老板看到同一条记录与结存
   // -------------------------------------------------------------------------
-  await check('§9-1', '编辑新增入库 A/S/10 件/20 千克，查看员可见同记录与结存', async () => {
+  await check('§9-1', '编辑新增入库 A/S/10 件/20 千克，老板可见同记录与结存', async () => {
     const material = await createMaterial(`验收A-规格S-${runId}`);
-    const created = await createMovement(editorToken, {
+    const created = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: material.id,
@@ -251,18 +251,18 @@ async function runAcceptance(config, log) {
 
     const listed = await listMovements(
       `keyword=${encodeURIComponent(material.name)}&pageSize=100`,
-      viewerToken,
+      adminToken,
     );
     const seen = listed.items.find((row) => row.id === movement.id);
-    assertTrue(seen !== undefined, '查看员列表中未找到该入库记录');
-    assertEqual(seen.materialName, material.name, '查看员看到的物料名');
-    assertEqual(dec(seen.quantity), 10, '查看员看到的数量');
+    assertTrue(seen !== undefined, '老板列表中未找到该入库记录');
+    assertEqual(seen.materialName, material.name, '老板看到的物料名');
+    assertEqual(dec(seen.quantity), 10, '老板看到的数量');
 
-    const stock = await stockRows(material.name, viewerToken);
+    const stock = await stockRows(material.name, adminToken);
     const row = stock.items.find((item) => item.materialId === material.id);
-    assertTrue(row !== undefined, '查看员结存中未找到该物料');
-    assertEqual(dec(row.balanceQty), 10, '查看员看到的结存数量');
-    assertEqual(dec(row.balanceWeight), 20, '查看员看到的结存重量');
+    assertTrue(row !== undefined, '老板结存中未找到该物料');
+    assertEqual(dec(row.balanceQty), 10, '老板看到的结存数量');
+    assertEqual(dec(row.balanceWeight), 20, '老板看到的结存重量');
   });
 
   // -------------------------------------------------------------------------
@@ -272,7 +272,7 @@ async function runAcceptance(config, log) {
     const name = `验收B-${runId}`;
     const material = await createMaterial(name);
     assertEqual(
-      (await createMovement(editorToken, {
+      (await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: today,
         materialId: material.id,
@@ -284,7 +284,7 @@ async function runAcceptance(config, log) {
     );
     const before = await listMovements(`keyword=${encodeURIComponent(name)}&pageSize=100`);
 
-    const rejected = await createMovement(editorToken, {
+    const rejected = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: today,
       materialId: material.id,
@@ -307,7 +307,7 @@ async function runAcceptance(config, log) {
   await check('§9-3', '改/删历史入库致负结存时回滚；合法修改正常提交', async () => {
     const name = `验收C-${runId}`;
     const material = await createMaterial(name);
-    const inbound = await createMovement(editorToken, {
+    const inbound = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: yesterday,
       materialId: material.id,
@@ -315,7 +315,7 @@ async function runAcceptance(config, log) {
       weightKg: '20',
     });
     assertEqual(inbound.status, 201, '前置入库');
-    const outbound = await createMovement(editorToken, {
+    const outbound = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: today,
       materialId: material.id,
@@ -345,7 +345,7 @@ async function runAcceptance(config, log) {
     const name = `验收D-${runId}`;
     const material = await createMaterial(name);
     assertEqual(
-      (await createMovement(editorToken, {
+      (await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: today,
         materialId: material.id,
@@ -364,8 +364,8 @@ async function runAcceptance(config, log) {
       weightKg: '5',
     });
     const [first, second] = await Promise.all([
-      createMovement(editorToken, body('6')),
-      createMovement(editorToken, body('6')),
+      createMovement(loggerToken, body('6')),
+      createMovement(loggerToken, body('6')),
     ]);
     const statuses = [first.status, second.status].sort();
     assertEqual(statuses.join(','), '201,409', '并发出库状态码组合');
@@ -382,14 +382,14 @@ async function runAcceptance(config, log) {
     const oldMaterial = await createMaterial(oldName);
     const newMaterial = await createMaterial(newName);
 
-    const oldIn = await createMovement(editorToken, {
+    const oldIn = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: oldMaterial.id,
       quantity: '10',
       weightKg: '20',
     });
-    const oldOut = await createMovement(editorToken, {
+    const oldOut = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: today,
       materialId: oldMaterial.id,
@@ -399,14 +399,14 @@ async function runAcceptance(config, log) {
     assertEqual(oldIn.status, 201, '原分组入库');
     assertEqual(oldOut.status, 201, '原分组出库');
 
-    const newIn = await createMovement(editorToken, {
+    const newIn = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: newMaterial.id,
       quantity: '5',
       weightKg: '10',
     });
-    const newOut = await createMovement(editorToken, {
+    const newOut = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: today,
       materialId: newMaterial.id,
@@ -425,7 +425,7 @@ async function runAcceptance(config, log) {
     assertEqual(rejectedOld.status, 409, '跨分组致新分组负结存的另一种方向');
 
     // 先把新分组补到 20，再把原分组出库挪过去：两边都不为负 → 提交成功
-    const topUp = await createMovement(editorToken, {
+    const topUp = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: newMaterial.id,
@@ -443,12 +443,12 @@ async function runAcceptance(config, log) {
   });
 
   // -------------------------------------------------------------------------
-  // §9-6 查看员写 403、未登录 401
+  // §9-6 老板写 403、未登录 401
   // -------------------------------------------------------------------------
-  await check('§9-6', '查看员写 403、未登录 401', async () => {
+  await check('§9-6', '老板写 403、未登录 401', async () => {
     const name = `验收F-${runId}`;
     const material = await createMaterial(name);
-    const created = await createMovement(editorToken, {
+    const created = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: material.id,
@@ -458,23 +458,23 @@ async function runAcceptance(config, log) {
     assertEqual(created.status, 201, '前置入库');
     const id = created.body.data.id;
 
-    const viewerCreate = await client.request('POST', '/movements', {
-      token: viewerToken,
+    const adminCreate = await client.request('POST', '/movements', {
+      token: adminToken,
       body: { direction: 'in', occurredOn: today, materialId: material.id, quantity: '1', weightKg: '1' },
     });
-    assertEqual(viewerCreate.status, 403, '查看员新增流水');
-    const viewerPatch = await client.request('PATCH', `/movements/${id}`, {
-      token: viewerToken,
+    assertEqual(adminCreate.status, 403, '老板新增流水');
+    const adminPatch = await client.request('PATCH', `/movements/${id}`, {
+      token: adminToken,
       body: { quantity: '2' },
     });
-    assertEqual(viewerPatch.status, 403, '查看员修改流水');
-    const viewerDelete = await client.request('DELETE', `/movements/${id}`, { token: viewerToken });
-    assertEqual(viewerDelete.status, 403, '查看员删除流水');
-    const viewerMaterial = await client.request('POST', '/materials', {
-      token: viewerToken,
+    assertEqual(adminPatch.status, 403, '老板修改流水');
+    const adminDelete = await client.request('DELETE', `/movements/${id}`, { token: adminToken });
+    assertEqual(adminDelete.status, 403, '老板删除流水');
+    const adminMaterial = await client.request('POST', '/materials', {
+      token: adminToken,
       body: { name: `验收F2-${runId}` },
     });
-    assertEqual(viewerMaterial.status, 403, '查看员新建物料');
+    assertEqual(adminMaterial.status, 403, '老板新建物料');
 
     const anonymousList = await client.request('GET', '/movements');
     assertEqual(anonymousList.status, 401, '未登录查流水');
@@ -491,7 +491,7 @@ async function runAcceptance(config, log) {
     const name = `验收G-${runId}`;
     const material = await createMaterial(name);
     for (const [index, day] of [today, today, today, today, yesterday].entries()) {
-      const result = await createMovement(editorToken, {
+      const result = await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: day,
         materialId: material.id,
@@ -520,15 +520,15 @@ async function runAcceptance(config, log) {
     );
     assertEqual(todayOnly.total, 4, '日期筛选（今日）');
 
-    const statsBefore = (await client.request('GET', '/stats/today', { token: editorToken })).body.data;
-    const inRecord = await createMovement(editorToken, {
+    const statsBefore = (await client.request('GET', '/stats/today', { token: loggerToken })).body.data;
+    const inRecord = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: material.id,
       quantity: '7',
       weightKg: '14',
     });
-    const outRecord = await createMovement(editorToken, {
+    const outRecord = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: today,
       materialId: material.id,
@@ -537,7 +537,7 @@ async function runAcceptance(config, log) {
     });
     assertEqual(inRecord.status, 201, '统计样本入库');
     assertEqual(outRecord.status, 201, '统计样本出库');
-    const statsAfter = (await client.request('GET', '/stats/today', { token: editorToken })).body.data;
+    const statsAfter = (await client.request('GET', '/stats/today', { token: loggerToken })).body.data;
     assertEqual(statsAfter.date, today, '今日统计日期');
     assertEqual(statsAfter.in.recordCount - statsBefore.in.recordCount, 1, '今日入库记录数增量');
     assertEqual(dec(statsAfter.in.quantity) - dec(statsBefore.in.quantity), 7, '今日入库数量增量');
@@ -554,7 +554,7 @@ async function runAcceptance(config, log) {
       '软删记录仍出现在列表',
     );
     assertEqual(afterDelete.total, 6, '软删后列表总数');
-    const statsDeleted = (await client.request('GET', '/stats/today', { token: editorToken })).body.data;
+    const statsDeleted = (await client.request('GET', '/stats/today', { token: loggerToken })).body.data;
     assertEqual(
       statsDeleted.in.recordCount - statsBefore.in.recordCount,
       0,
@@ -580,16 +580,16 @@ async function runAcceptance(config, log) {
   });
 
   // -------------------------------------------------------------------------
-  // 物料单键：同名分组唯一 / 内联新建（editor）/ quick 方向 Top10
+  // 物料单键：同名分组唯一 / 内联新建（logger）/ quick 方向 Top10
   // -------------------------------------------------------------------------
   await check('物料-唯一', '同名物料唯一（重复创建 400）', async () => {
     const name = `验收H-${runId}`;
     const first = await createMaterial(name);
     assertTrue(first.id !== undefined, '首次创建物料未返回 id');
-    const duplicate = await client.request('POST', '/materials', { token: editorToken, body: { name } });
+    const duplicate = await client.request('POST', '/materials', { token: loggerToken, body: { name } });
     assertEqual(duplicate.status, 400, '重复物料状态码');
     const trimmed = await client.request('POST', '/materials', {
-      token: editorToken,
+      token: loggerToken,
       body: { name: `  ${name}  ` },
     });
     assertEqual(trimmed.status, 400, '首尾空格视为同名');
@@ -598,7 +598,7 @@ async function runAcceptance(config, log) {
   await check('物料-内联新建', '录入员内联新建物料并可立即使用', async () => {
     const name = `验收I-内联-${runId}`;
     const material = await createMaterial(name);
-    const movement = await createMovement(editorToken, {
+    const movement = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: material.id,
@@ -609,14 +609,14 @@ async function runAcceptance(config, log) {
     assertEqual(movement.body.data.materialName, name, '快照名称');
   });
 
-  await check('物料-Top10', 'quick 方向 Top10 按次数排序、上限 10 条、查看员可读', async () => {
+  await check('物料-Top10', 'quick 方向 Top10 按次数排序、上限 10 条、老板可读', async () => {
     const hotName = `验收J-热点-${runId}`;
     const coldName = `验收K-冷门-${runId}`;
     const hot = await createMaterial(hotName);
     const cold = await createMaterial(coldName);
     // 次数拉开差距：单次运行内其他物料最多 6 次入库，热点物料 15 次足以进入 Top10
     for (let index = 0; index < 15; index += 1) {
-      const result = await createMovement(editorToken, {
+      const result = await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: today,
         materialId: hot.id,
@@ -626,7 +626,7 @@ async function runAcceptance(config, log) {
       assertEqual(result.status, 201, `热点样本第 ${index + 1} 条`);
     }
     assertEqual(
-      (await createMovement(editorToken, {
+      (await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: today,
         materialId: cold.id,
@@ -637,7 +637,7 @@ async function runAcceptance(config, log) {
       '冷门样本',
     );
 
-    const quick = await client.request('GET', '/materials/quick?direction=in', { token: viewerToken });
+    const quick = await client.request('GET', '/materials/quick?direction=in', { token: adminToken });
     assertEqual(quick.status, 200, 'quick 接口状态码');
     const ids = quick.body.data.items.map((item) => item.id);
     assertTrue(ids.length > 0 && ids.length <= 10, 'quick 返回条数不在 1~10');
@@ -648,7 +648,7 @@ async function runAcceptance(config, log) {
       assertTrue(hotIndex < coldIndex, 'quick 未按使用次数降序');
     }
 
-    const invalid = await client.request('GET', '/materials/quick?direction=foo', { token: viewerToken });
+    const invalid = await client.request('GET', '/materials/quick?direction=foo', { token: adminToken });
     assertEqual(invalid.status, 400, 'quick 非法 direction');
   });
 

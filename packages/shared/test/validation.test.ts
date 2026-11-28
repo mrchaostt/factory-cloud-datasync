@@ -9,6 +9,7 @@ import {
   PASSWORD_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
   WORKER_NAME_MAX_LENGTH,
+  WORKER_PHONE_MAX_LENGTH,
   isDecimal,
   isDirection,
   isOccurredOn,
@@ -19,6 +20,7 @@ import {
   normalizeMaterialName,
   normalizePageParams,
   normalizeWorkerName,
+  normalizeWorkerPhone,
   validateDestination,
   validateMaterialName,
   validateMovementBatchInput,
@@ -26,6 +28,7 @@ import {
   validateMovementPatch,
   validatePassword,
   validateWorkerName,
+  validateWorkerPhone,
 } from '../src/index.js';
 
 test('DECIMAL_PATTERN 接受 1~15 位整数与最多 3 位小数', () => {
@@ -143,10 +146,11 @@ test('工人姓名去首尾空格并限制非空、≤50', () => {
   assert.equal(validateWorkerName(123), '工人姓名必须是字符串。');
 });
 
-test('isRole 只接受 editor / viewer', () => {
-  assert.equal(isRole('editor'), true);
-  assert.equal(isRole('viewer'), true);
-  assert.equal(isRole('admin'), false);
+test('isRole 只接受 admin / logger', () => {
+  assert.equal(isRole('admin'), true);
+  assert.equal(isRole('logger'), true);
+  assert.equal(isRole('editor'), false);
+  assert.equal(isRole('viewer'), false);
   assert.equal(isRole(''), false);
   assert.equal(isRole(null), false);
 });
@@ -228,20 +232,33 @@ test('validateMovementBatchInput 校验整批方向、日期、工人与逐条�
   assert.equal(badItems[2]?.message, '第 1 条重量必须是十进制字符串，最多 3 位小数。');
 });
 
-test('validatePassword 与脚本口径一致：至少 8 位、不 trim', () => {
-  assert.equal(validatePassword('1234567'), '密码至少 8 位。');
-  assert.equal(validatePassword('12345678'), null);
-  assert.equal(validatePassword('         '), null);
-  assert.equal(validatePassword(''), '密码至少 8 位。');
-  assert.equal(validatePassword(12345678), '密码必须是字符串。');
+test('validatePassword 与脚本口径一致：至少 6 位、不 trim', () => {
+  assert.equal(validatePassword('12345'), '密码至少 6 位。');
+  assert.equal(validatePassword('123456'), null);
+  assert.equal(validatePassword('      '), null);
+  assert.equal(validatePassword(''), '密码至少 6 位。');
+  assert.equal(validatePassword(123456), '密码必须是字符串。');
 });
 
-test('第二期契约常量与数据库/脚本口径一致', () => {
+test('工人电话去首尾空格：null / undefined / 空串视为未填写，非空 1~30', () => {
+  assert.equal(normalizeWorkerPhone('  13800138000  '), '13800138000');
+  assert.equal(normalizeWorkerPhone('   '), '');
+  assert.equal(validateWorkerPhone(null), null);
+  assert.equal(validateWorkerPhone(undefined), null);
+  assert.equal(validateWorkerPhone(''), null);
+  assert.equal(validateWorkerPhone('   '), null);
+  assert.equal(validateWorkerPhone('  13800138000 '), null);
+  assert.equal(validateWorkerPhone('x'.repeat(31)), '工人电话号码不能超过 30 个字符。');
+  assert.equal(validateWorkerPhone(123456), '工人电话号码必须是字符串。');
+});
+
+test('第三期契约常量与数据库/脚本口径一致', () => {
   assert.equal(WORKER_NAME_MAX_LENGTH, 50);
+  assert.equal(WORKER_PHONE_MAX_LENGTH, 30);
   assert.equal(DESTINATION_MAX_LENGTH, 100);
   assert.equal(USERNAME_MAX_LENGTH, 50);
   assert.equal(DISPLAY_NAME_MAX_LENGTH, 50);
-  assert.equal(PASSWORD_MIN_LENGTH, 8);
+  assert.equal(PASSWORD_MIN_LENGTH, 6);
   assert.equal(MATERIAL_NAME_MAX_LENGTH, 100);
 });
 

@@ -11,14 +11,16 @@ export const MATERIAL_NAME_MAX_LENGTH = 100;
 
 export const WORKER_NAME_MAX_LENGTH = 50;
 
+export const WORKER_PHONE_MAX_LENGTH = 30;
+
 export const DESTINATION_MAX_LENGTH = 100;
 
 export const USERNAME_MAX_LENGTH = 50;
 
 export const DISPLAY_NAME_MAX_LENGTH = 50;
 
-/** 与 scripts/lib/password.mjs 的 PASSWORD_MIN_LENGTH 保持完全一致（当前为 8） */
-export const PASSWORD_MIN_LENGTH = 8;
+/** 与 scripts/lib/password.mjs 的 PASSWORD_MIN_LENGTH 保持完全一致（当前为 6） */
+export const PASSWORD_MIN_LENGTH = 6;
 
 export const DEFAULT_PAGE_SIZE = 20;
 
@@ -53,7 +55,7 @@ export function isDirection(value: unknown): value is Direction {
 }
 
 export function isRole(value: unknown): value is Role {
-  return value === 'editor' || value === 'viewer';
+  return value === 'admin' || value === 'logger';
 }
 
 /** 校验 YYYY-MM-DD 且是真实存在的日期（拒绝 2026-02-30） */
@@ -88,6 +90,11 @@ export function normalizeWorkerName(value: string): string {
   return value.trim();
 }
 
+/** 工人电话：去首尾空格；空白串按未填写处理 */
+export function normalizeWorkerPhone(value: string): string {
+  return value.trim();
+}
+
 /** 出库去向：去首尾空格；写库前必须调用 */
 export function normalizeDestination(value: string): string {
   return value.trim();
@@ -119,6 +126,24 @@ export function validateWorkerName(value: unknown): string | null {
   }
   if (name.length > WORKER_NAME_MAX_LENGTH) {
     return `工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+/** 返回错误文案；合法返回 null。电话选填：null/undefined/空串均视为未填写 */
+export function validateWorkerPhone(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    return '工人电话号码必须是字符串。';
+  }
+  const phone = normalizeWorkerPhone(value);
+  if (phone.length === 0) {
+    return null;
+  }
+  if (phone.length > WORKER_PHONE_MAX_LENGTH) {
+    return `工人电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`;
   }
   return null;
 }

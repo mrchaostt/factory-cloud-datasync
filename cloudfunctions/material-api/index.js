@@ -31,10 +31,11 @@ const OCCURRED_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATERIAL_NAME_MAX_LENGTH = 100;
 const WORKER_NAME_MAX_LENGTH = 50;
+const WORKER_PHONE_MAX_LENGTH = 30;
 const DESTINATION_MAX_LENGTH = 100;
 const USERNAME_MAX_LENGTH = 50;
 const DISPLAY_NAME_MAX_LENGTH = 50;
-const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MIN_LENGTH = 6;
 /** 按工人一次录入多条规格产量：与前端表单口径一致，超出上限整单拒绝 */
 const MAX_BATCH_ITEMS = 50;
 
@@ -88,10 +89,6 @@ function isOccurredOn(value) {
 
 function isUuid(value) {
   return typeof value === 'string' && UUID_PATTERN.test(value);
-}
-
-function isRole(value) {
-  return value === 'editor' || value === 'viewer';
 }
 
 /**
@@ -148,6 +145,33 @@ function validateWorkerName(value) {
     return `工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
   }
   return null;
+}
+
+/** 工人电话选填：null/undefined/空串均视为未填写；非空去首尾空格后 1~30 字符 */
+function validateWorkerPhone(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    return '工人电话号码必须是字符串。';
+  }
+  const phone = value.trim();
+  if (phone.length === 0) {
+    return null;
+  }
+  if (phone.length > WORKER_PHONE_MAX_LENGTH) {
+    return `工人电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+/** 电话写库口径：空白串归一为 null，非空去首尾空格 */
+function normalizeWorkerPhone(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const phone = value.trim();
+  return phone.length === 0 ? null : phone;
 }
 
 function validateUsername(value) {
@@ -319,7 +343,7 @@ function validateMovementBatchInput(input, { requireWorker = false, requireDesti
 }
 
 function validateWorkerPatch(input) {
-  const present = ['name', 'active'].filter((field) => input[field] !== undefined);
+  const present = ['name', 'phone', 'active'].filter((field) => input[field] !== undefined);
   if (present.length === 0) {
     return [{ field: 'body', message: '至少需要提交一个字段。' }];
   }
@@ -328,6 +352,12 @@ function validateWorkerPatch(input) {
     const message = validateWorkerName(input.name);
     if (message) {
       issues.push({ field: 'name', message });
+    }
+  }
+  if (input.phone !== undefined) {
+    const message = validateWorkerPhone(input.phone);
+    if (message) {
+      issues.push({ field: 'phone', message });
     }
   }
   if (input.active !== undefined && typeof input.active !== 'boolean') {
@@ -347,8 +377,9 @@ function validateCreateUserInput(input) {
       issues.push({ field, message });
     }
   }
-  if (!isRole(input.role)) {
-    issues.push({ field: 'role', message: '角色必须是 editor 或 viewer。' });
+  // 老板账号只有一位：新建仅支持 logger，省略时默认 logger。
+  if (input.role !== undefined && input.role !== 'logger') {
+    issues.push({ field: 'role', message: '老板账号只有一位，不能新增。' });
   }
   const passwordMessage = validatePassword(input.password);
   if (passwordMessage) {
@@ -358,7 +389,11 @@ function validateCreateUserInput(input) {
 }
 
 function validateUserPatch(input) {
-  const present = ['displayName', 'role', 'enabled'].filter((field) => input[field] !== undefined);
+  // 账号角色创建后不可切换；只要提交了 role 就按该口径拒绝。
+  if (input.role !== undefined) {
+    return [{ field: 'role', message: '不支持切换角色，请新建账号并删除原账号。' }];
+  }
+  const present = ['displayName', 'enabled'].filter((field) => input[field] !== undefined);
   if (present.length === 0) {
     return [{ field: 'body', message: '至少需要提交一个字段。' }];
   }
@@ -368,9 +403,6 @@ function validateUserPatch(input) {
     if (message) {
       issues.push({ field: 'displayName', message });
     }
-  }
-  if (input.role !== undefined && !isRole(input.role)) {
-    issues.push({ field: 'role', message: '角色必须是 editor 或 viewer。' });
   }
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
     issues.push({ field: 'enabled', message: '启用状态必须是布尔值。' });
@@ -495,7 +527,7 @@ function requestClientType(req, body = {}) {
 }
 
 function assertMobileRole(clientType, user, message) {
-  if (clientType === 'mobile' && user.role !== 'viewer') {
+  if (clientType === 'mobile' && user.role !== 'admin') {
     throw forbidden(message);
   }
 }
@@ -658,19 +690,19 @@ async function authenticate(req, store) {
   }
   assertTokenNotStale(payload, user);
   const clientType = requestClientType(req);
-  assertMobileRole(clientType, user, '手机端仅限老板账号（viewer）访问。');
+  assertMobileRole(clientType, user, '手机端仅限老板账号（admin）访问。');
   return { id: user.id, displayName: user.display_name, role: user.role };
 }
 
-function requireEditor(user) {
-  if (user.role !== 'editor') {
+function requireLogger(user) {
+  if (user.role !== 'logger') {
     throw new RequestError('FORBIDDEN', 403, '当前账号只能查看，不能修改数据。');
   }
 }
 
-function requireViewer(user) {
-  if (user.role !== 'viewer') {
-    throw forbidden('仅老板账号（viewer）可以管理账号。');
+function requireAdmin(user) {
+  if (user.role !== 'admin') {
+    throw forbidden('仅老板账号（admin）可以管理账号。');
   }
 }
 
@@ -768,6 +800,7 @@ function mapWorkerRow(row) {
   return {
     id: row.id,
     name: row.name,
+    phone: row.phone ?? null,
     active: row.active,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
@@ -803,9 +836,9 @@ async function handleLogin(req, res, store) {
   if (!user || user.enabled !== true || !(await verifyPassword(password, user.password_hash))) {
     throw unauthorized('用户名或密码不正确。');
   }
-  // 手机端只允许老板（viewer）登录；body.client 与请求头任一命中 mobile 即生效
+  // 手机端只允许老板（admin）登录；body.client 与请求头任一命中 mobile 即生效
   const clientType = requestClientType(req, body);
-  assertMobileRole(clientType, user, '手机端仅限老板账号（viewer）登录。');
+  assertMobileRole(clientType, user, '手机端仅限老板账号（admin）登录。');
   const iatMs = Math.max(Date.now(), passwordUpdatedAtMs(user.password_updated_at) ?? 0);
   sendData(res, 200, {
     token: signToken(user.id, iatMs),
@@ -857,7 +890,7 @@ async function handleListMovements(req, res, searchParams, store) {
 
 async function handleCreateMovement(req, res, store) {
   const user = await authenticate(req, store);
-  requireEditor(user);
+  requireLogger(user);
   const body = await readJsonBody(req);
   const issues = validateMovementInput(body, {
     requireWorker: isWorkerRequiredForDirection(body.direction),
@@ -884,7 +917,7 @@ async function handleCreateMovement(req, res, store) {
 
 async function handleCreateMovementBatch(req, res, store) {
   const user = await authenticate(req, store);
-  requireEditor(user);
+  requireLogger(user);
   const body = await readJsonBody(req);
   const issues = validateMovementBatchInput(body, {
     requireWorker: isWorkerRequiredForDirection(body.direction),
@@ -914,7 +947,7 @@ async function handleCreateMovementBatch(req, res, store) {
 
 async function handleUpdateMovement(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireEditor(user);
+  requireLogger(user);
   if (!isUuid(id)) {
     throw notFound();
   }
@@ -961,7 +994,7 @@ async function handleUpdateMovement(req, res, id, store) {
 
 async function handleDeleteMovement(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireEditor(user);
+  requireLogger(user);
   if (!isUuid(id)) {
     throw notFound();
   }
@@ -970,7 +1003,7 @@ async function handleDeleteMovement(req, res, id, store) {
 }
 
 // ---------------------------------------------------------------------------
-// 工人主数据与工人产量：editor / viewer 均可读写（权限只区分「能否登录/能否管账号」）
+// 工人主数据与工人产量：admin / logger 均可读写（权限只区分「能否登录/能否管账号」）
 // ---------------------------------------------------------------------------
 
 async function handleListWorkers(req, res, searchParams, store) {
@@ -984,11 +1017,19 @@ async function handleListWorkers(req, res, searchParams, store) {
 async function handleCreateWorker(req, res, store) {
   await authenticate(req, store);
   const body = await readJsonBody(req);
-  const message = validateWorkerName(body.name);
-  if (message) {
-    throw validationError(message, { field: 'name' });
+  const issues = [];
+  const nameMessage = validateWorkerName(body.name);
+  if (nameMessage) {
+    issues.push({ field: 'name', message: nameMessage });
   }
-  const created = await store.createWorker(body.name.trim());
+  const phoneMessage = validateWorkerPhone(body.phone);
+  if (phoneMessage) {
+    issues.push({ field: 'phone', message: phoneMessage });
+  }
+  if (issues.length > 0) {
+    throwValidationIssues(issues);
+  }
+  const created = await store.createWorker(body.name.trim(), normalizeWorkerPhone(body.phone));
   sendData(res, 201, mapWorkerRow(created));
 }
 
@@ -1005,6 +1046,9 @@ async function handleUpdateWorker(req, res, id, store) {
   const patch = {};
   if (body.name !== undefined) {
     patch.name = body.name.trim();
+  }
+  if (body.phone !== undefined) {
+    patch.phone = normalizeWorkerPhone(body.phone);
   }
   if (body.active !== undefined) {
     patch.active = body.active;
@@ -1090,14 +1134,14 @@ async function handleChangePassword(req, res, store) {
 
 async function handleListUsers(req, res, store) {
   const user = await authenticate(req, store);
-  requireViewer(user);
+  requireAdmin(user);
   const items = await store.listUsers();
   sendData(res, 200, { items: items.map(mapUserAccountRow) });
 }
 
 async function handleCreateUser(req, res, store) {
   const user = await authenticate(req, store);
-  requireViewer(user);
+  requireAdmin(user);
   const body = await readJsonBody(req);
   const issues = validateCreateUserInput(body);
   if (issues.length > 0) {
@@ -1107,7 +1151,7 @@ async function handleCreateUser(req, res, store) {
   const created = await store.createUser({
     username: body.username.trim(),
     displayName: body.displayName.trim(),
-    role: body.role,
+    role: body.role ?? 'logger',
     passwordHash: await hashPassword(body.password),
   });
   if (!created) {
@@ -1118,7 +1162,7 @@ async function handleCreateUser(req, res, store) {
 
 async function handleUpdateUser(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireViewer(user);
+  requireAdmin(user);
   if (!isUuid(id)) {
     throw notFound('账号不存在。');
   }
@@ -1132,9 +1176,6 @@ async function handleUpdateUser(req, res, id, store) {
   if (body.displayName !== undefined) {
     patch.displayName = body.displayName.trim();
   }
-  if (body.role !== undefined) {
-    patch.role = body.role;
-  }
   if (body.enabled !== undefined) {
     patch.enabled = body.enabled;
   }
@@ -1142,17 +1183,31 @@ async function handleUpdateUser(req, res, id, store) {
   if (result.status === 'not_found') {
     throw notFound('账号不存在。');
   }
-  if (result.status === 'last_viewer') {
-    throw validationError('至少需要保留一个启用的老板账号。', {
-      field: body.enabled === false ? 'enabled' : 'role',
-    });
+  if (result.status === 'admin_protected') {
+    throw validationError('老板账号不可停用。', { field: 'enabled' });
   }
   sendData(res, 200, mapUserAccountRow(result.row));
 }
 
+async function handleDeleteUser(req, res, id, store) {
+  const user = await authenticate(req, store);
+  requireAdmin(user);
+  if (!isUuid(id)) {
+    throw notFound('账号不存在。');
+  }
+  const result = await store.deleteUser(id);
+  if (result.status === 'not_found') {
+    throw notFound('账号不存在。');
+  }
+  if (result.status === 'admin_protected') {
+    throw validationError('老板账号不可删除。', { field: 'id' });
+  }
+  sendData(res, 200, null);
+}
+
 async function handleResetUserPassword(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireViewer(user);
+  requireAdmin(user);
   if (!isUuid(id)) {
     throw notFound('账号不存在。');
   }
@@ -1171,9 +1226,11 @@ async function handleResetUserPassword(req, res, id, store) {
 async function handleListStock(req, res, searchParams, store) {
   await authenticate(req, store);
   const keyword = optionalKeyword(searchParams);
+  const from = optionalDate(searchParams, 'from');
+  const to = optionalDate(searchParams, 'to');
   const { page, pageSize } = normalizePageParams(searchParams);
 
-  const { items, total } = await store.listStock({ keyword, page, pageSize });
+  const { items, total } = await store.listStock({ keyword, from, to, page, pageSize });
   sendData(res, 200, {
     items: items.map((row) => ({
       materialId: row.material_id,
@@ -1211,7 +1268,7 @@ async function handleListMaterials(req, res, searchParams, store) {
 
 async function handleCreateMaterial(req, res, store) {
   const user = await authenticate(req, store);
-  requireEditor(user);
+  requireLogger(user);
   const body = await readJsonBody(req);
   const message = validateMaterialName(body.name);
   if (message) {
@@ -1326,6 +1383,9 @@ async function handleRequest(req, res, store) {
   const userMatch = /^\/users\/([^/]+)$/.exec(path);
   if (method === 'PATCH' && userMatch) {
     return handleUpdateUser(req, res, decodePathId(userMatch[1]), store);
+  }
+  if (method === 'DELETE' && userMatch) {
+    return handleDeleteUser(req, res, decodePathId(userMatch[1]), store);
   }
 
   if (method === 'GET' && path === '/stock') {

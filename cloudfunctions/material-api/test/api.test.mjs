@@ -89,18 +89,18 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
   await client.query('create role authenticated nologin');
   await applyMigrations(client, MIGRATIONS_DIR);
 
-  const editorHash = await hashPassword('editor-pass-1');
-  const viewerHash = await hashPassword('viewer-pass-1');
+  const loggerHash = await hashPassword('logger-pass-1');
+  const adminHash = await hashPassword('admin-pass-1');
   const users = await client.query(
     `insert into users (username, password_hash, display_name, role, enabled)
-     values ('editor_t', $1, '王建国', 'editor', true),
-            ('viewer_t', $2, '李海燕', 'viewer', true),
-            ('disabled_t', $2, '停用账号', 'viewer', false)
+     values ('logger_t', $1, '王建国', 'logger', true),
+            ('admin_t', $2, '李海燕', 'admin', true),
+            ('disabled_t', $2, '停用账号', 'logger', false)
      returning id, username`,
-    [editorHash, viewerHash],
+    [loggerHash, adminHash],
   );
   const userIds = new Map(users.rows.map((row) => [row.username, row.id]));
-  const editorId = userIds.get('editor_t');
+  const loggerId = userIds.get('logger_t');
 
   Object.assign(process.env, {
     JWT_SECRET,
@@ -144,7 +144,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     return result.body.data.token;
   }
 
-  async function createMaterial(name, token = editorToken) {
+  async function createMaterial(name, token = loggerToken) {
     const result = await request('POST', '/materials', { token, body: { name } });
     assert.equal(result.status, 201, `创建物料失败：${result.text}`);
     return result.body.data;
@@ -163,7 +163,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     return request('POST', '/movements', { token, body: payload });
   }
 
-  async function stockOf(materialId, token = editorToken) {
+  async function stockOf(materialId, token = loggerToken) {
     const result = await request('GET', '/stock?pageSize=100', { token });
     assert.equal(result.status, 200, result.text);
     return result.body.data.items.find((row) => row.materialId === materialId);
@@ -189,40 +189,40 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     tomorrow: shanghaiDate(1),
   };
 
-  let editorToken;
-  let viewerToken;
+  let loggerToken;
+  let adminToken;
   let defaultWorkerId;
 
   await t.test('登录：复用 scrypt 格式，签发 30 天 JWT', async () => {
     const result = await request('POST', '/auth/login', {
-      body: { username: 'editor_t', password: 'editor-pass-1' },
+      body: { username: 'logger_t', password: 'logger-pass-1' },
     });
     assert.equal(result.status, 200);
-    editorToken = result.body.data.token;
-    assert.equal(result.body.data.user.id, editorId);
+    loggerToken = result.body.data.token;
+    assert.equal(result.body.data.user.id, loggerId);
     assert.equal(result.body.data.user.displayName, '王建国');
-    assert.equal(result.body.data.user.role, 'editor');
+    assert.equal(result.body.data.user.role, 'logger');
 
-    const payload = JSON.parse(Buffer.from(editorToken.split('.')[1], 'base64url').toString('utf8'));
-    assert.equal(payload.sub, editorId);
+    const payload = JSON.parse(Buffer.from(loggerToken.split('.')[1], 'base64url').toString('utf8'));
+    assert.equal(payload.sub, loggerId);
     assert.equal(payload.exp - payload.iat, 30 * 24 * 60 * 60);
 
-    const authRes = await request('GET', '/movements', { token: editorToken });
+    const authRes = await request('GET', '/movements', { token: loggerToken });
     assert.equal(authRes.status, 200);
 
-    viewerToken = await login('viewer_t', 'viewer-pass-1');
+    adminToken = await login('admin_t', 'admin-pass-1');
 
     for (const [username, password] of [
-      ['editor_t', 'wrong-pass'],
+      ['logger_t', 'wrong-pass'],
       ['nobody', 'whatever-1'],
-      ['disabled_t', 'viewer-pass-1'],
+      ['disabled_t', 'admin-pass-1'],
     ]) {
       const bad = await request('POST', '/auth/login', { body: { username, password } });
       assert.equal(bad.status, 401);
       assert.equal(bad.body.error.code, 'UNAUTHORIZED');
     }
 
-    const missing = await request('POST', '/auth/login', { body: { username: 'editor_t' } });
+    const missing = await request('POST', '/auth/login', { body: { username: 'logger_t' } });
     assert.equal(missing.status, 400);
     assert.equal(missing.body.error.code, 'VALIDATION_ERROR');
   });
@@ -235,9 +235,9 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const garbage = await request('GET', '/movements', { headers: { Authorization: 'Bearer not-a-jwt' } });
     assert.equal(garbage.status, 401);
 
-    const parts = editorToken.split('.');
+    const parts = loggerToken.split('.');
     const tamperedPayload = Buffer.from(
-      JSON.stringify({ sub: editorId, iat: 1, exp: 4102444800 }),
+      JSON.stringify({ sub: loggerId, iat: 1, exp: 4102444800 }),
       'utf8',
     ).toString('base64url');
     const tampered = await request('GET', '/movements', {
@@ -245,14 +245,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(tampered.status, 401);
 
-    const expired = signTokenWithSecret({ sub: editorId, iat: 1, exp: 2 });
+    const expired = signTokenWithSecret({ sub: loggerId, iat: 1, exp: 2 });
     const expiredRes = await request('GET', '/movements', {
       headers: { Authorization: `Bearer ${expired}` },
     });
     assert.equal(expiredRes.status, 401);
 
     const forgedSecret = signTokenWithSecret(
-      { sub: editorId, iat: 1, exp: Math.floor(Date.now() / 1000) + 600 },
+      { sub: loggerId, iat: 1, exp: Math.floor(Date.now() / 1000) + 600 },
       'another-secret',
     );
     const forgedRes = await request('GET', '/movements', {
@@ -261,93 +261,93 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(forgedRes.status, 401);
 
     const material = await createMaterial('鉴权用物料');
-    const viewerCreate = await createMovement(viewerToken, {
+    const adminCreate = await createMovement(adminToken, {
       direction: 'in',
       occurredOn: day.m10,
       materialId: material.id,
       quantity: '1',
       weightKg: '1',
     });
-    assert.equal(viewerCreate.status, 403);
-    assert.equal(viewerCreate.body.error.code, 'FORBIDDEN');
+    assert.equal(adminCreate.status, 403);
+    assert.equal(adminCreate.body.error.code, 'FORBIDDEN');
 
-    const viewerPatch = await request('PATCH', '/movements/00000000-0000-4000-8000-000000000000', {
-      token: viewerToken,
+    const adminPatch = await request('PATCH', '/movements/00000000-0000-4000-8000-000000000000', {
+      token: adminToken,
       body: { quantity: '2' },
     });
-    assert.equal(viewerPatch.status, 403);
+    assert.equal(adminPatch.status, 403);
 
-    const viewerDelete = await request('DELETE', '/movements/00000000-0000-4000-8000-000000000000', {
-      token: viewerToken,
+    const adminDelete = await request('DELETE', '/movements/00000000-0000-4000-8000-000000000000', {
+      token: adminToken,
     });
-    assert.equal(viewerDelete.status, 403);
+    assert.equal(adminDelete.status, 403);
 
-    const viewerMaterial = await request('POST', '/materials', {
-      token: viewerToken,
+    const adminMaterial = await request('POST', '/materials', {
+      token: adminToken,
       body: { name: '查看员不能建' },
     });
-    assert.equal(viewerMaterial.status, 403);
+    assert.equal(adminMaterial.status, 403);
 
-    const viewerRead = await request('GET', '/movements', { token: viewerToken });
-    assert.equal(viewerRead.status, 200);
-    const viewerStock = await request('GET', '/stock', { token: viewerToken });
-    assert.equal(viewerStock.status, 200);
-    const viewerStats = await request('GET', '/stats/today', { token: viewerToken });
-    assert.equal(viewerStats.status, 200);
+    const adminRead = await request('GET', '/movements', { token: adminToken });
+    assert.equal(adminRead.status, 200);
+    const adminStock = await request('GET', '/stock', { token: adminToken });
+    assert.equal(adminStock.status, 200);
+    const adminStats = await request('GET', '/stats/today', { token: adminToken });
+    assert.equal(adminStats.status, 200);
   });
 
-  await t.test('手机端限制：editor 登录与访问均 403，viewer 正常放行', async () => {
-    const editorMobileLogin = await request('POST', '/auth/login', {
-      body: { username: 'editor_t', password: 'editor-pass-1', client: 'MOBILE' },
+  await t.test('手机端限制：logger 登录与访问均 403，admin 正常放行', async () => {
+    const loggerMobileLogin = await request('POST', '/auth/login', {
+      body: { username: 'logger_t', password: 'logger-pass-1', client: 'MOBILE' },
     });
-    assert.equal(editorMobileLogin.status, 403);
-    assert.equal(editorMobileLogin.body.error.code, 'FORBIDDEN');
-    assert.equal(editorMobileLogin.body.error.message, '手机端仅限老板账号（viewer）登录。');
+    assert.equal(loggerMobileLogin.status, 403);
+    assert.equal(loggerMobileLogin.body.error.code, 'FORBIDDEN');
+    assert.equal(loggerMobileLogin.body.error.message, '手机端仅限老板账号（admin）登录。');
 
     // 只带请求头（值为任意大小写）同样拦截
     const headerOnly = await request('POST', '/auth/login', {
       headers: { 'X-Client-Type': 'Mobile' },
-      body: { username: 'editor_t', password: 'editor-pass-1' },
+      body: { username: 'logger_t', password: 'logger-pass-1' },
     });
     assert.equal(headerOnly.status, 403);
     assert.equal(headerOnly.body.error.code, 'FORBIDDEN');
 
-    const editorMobileAccess = await request('GET', '/workers', {
-      token: editorToken,
+    const loggerMobileAccess = await request('GET', '/workers', {
+      token: loggerToken,
       headers: { 'x-client-type': 'mobile' },
     });
-    assert.equal(editorMobileAccess.status, 403);
-    assert.equal(editorMobileAccess.body.error.code, 'FORBIDDEN');
-    assert.match(editorMobileAccess.body.error.message, /手机端/);
+    assert.equal(loggerMobileAccess.status, 403);
+    assert.equal(loggerMobileAccess.body.error.code, 'FORBIDDEN');
+    assert.match(loggerMobileAccess.body.error.message, /手机端/);
 
-    const editorDesktopAccess = await request('GET', '/workers', {
-      token: editorToken,
+    const loggerDesktopAccess = await request('GET', '/workers', {
+      token: loggerToken,
       headers: { 'x-client-type': 'desktop' },
     });
-    assert.equal(editorDesktopAccess.status, 200);
+    assert.equal(loggerDesktopAccess.status, 200);
 
-    const viewerMobileLogin = await request('POST', '/auth/login', {
+    const adminMobileLogin = await request('POST', '/auth/login', {
       headers: { 'X-Client-Type': 'mobile' },
-      body: { username: 'viewer_t', password: 'viewer-pass-1' },
+      body: { username: 'admin_t', password: 'admin-pass-1' },
     });
-    assert.equal(viewerMobileLogin.status, 200, viewerMobileLogin.text);
-    assert.equal(viewerMobileLogin.body.data.user.role, 'viewer');
-    const viewerMobileToken = viewerMobileLogin.body.data.token;
-    const viewerMobileAccess = await request('GET', '/workers', {
-      token: viewerMobileToken,
+    assert.equal(adminMobileLogin.status, 200, adminMobileLogin.text);
+    assert.equal(adminMobileLogin.body.data.user.role, 'admin');
+    const adminMobileToken = adminMobileLogin.body.data.token;
+    const adminMobileAccess = await request('GET', '/workers', {
+      token: adminMobileToken,
       headers: { 'x-client-type': 'mobile' },
     });
-    assert.equal(viewerMobileAccess.status, 200);
-    const viewerMobileUsers = await request('GET', '/users', {
-      token: viewerMobileToken,
+    assert.equal(adminMobileAccess.status, 200);
+    const adminMobileUsers = await request('GET', '/users', {
+      token: adminMobileToken,
       headers: { 'x-client-type': 'mobile' },
     });
-    assert.equal(viewerMobileUsers.status, 200);
+    assert.equal(adminMobileUsers.status, 200);
   });
 
   const materials = {};
 
-  await t.test('物料主数据：trim、名称唯一、子串查询、仅 editor 可写', async () => {
+  await t.test('物料主数据：trim、名称唯一、子串查询、仅 logger 可写', async () => {
     materials.steel2 = await createMaterial('  钢丝2.0  ');
     assert.equal(materials.steel2.name, '钢丝2.0');
     materials.steel1 = await createMaterial('钢丝1.0');
@@ -355,7 +355,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     materials.abs = await createMaterial('ABS 塑料');
 
     const duplicate = await request('POST', '/materials', {
-      token: editorToken,
+      token: loggerToken,
       body: { name: ' 钢丝2.0 ' },
     });
     assert.equal(duplicate.status, 400);
@@ -363,19 +363,19 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(duplicate.body.error.details.field, 'name');
 
     for (const badName of ['', '   ', 'x'.repeat(101), 42, null]) {
-      const bad = await request('POST', '/materials', { token: editorToken, body: { name: badName } });
+      const bad = await request('POST', '/materials', { token: loggerToken, body: { name: badName } });
       assert.equal(bad.status, 400, `应拒绝物料名：${String(badName)}`);
       assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
     }
 
-    const keyword = await request('GET', '/materials?keyword=%E9%92%A2%E4%B8%9D', { token: editorToken });
+    const keyword = await request('GET', '/materials?keyword=%E9%92%A2%E4%B8%9D', { token: loggerToken });
     assert.equal(keyword.status, 200);
     assert.deepEqual(
       keyword.body.data.items.map((row) => row.name).sort(),
       ['钢丝1.0', '钢丝2.0'].sort(),
     );
 
-    const all = await request('GET', '/materials', { token: editorToken });
+    const all = await request('GET', '/materials', { token: loggerToken });
     assert.equal(all.status, 200);
     assert.deepEqual(
       all.body.data.items.map((row) => row.name).sort(),
@@ -388,30 +388,44 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   const workers = {};
 
-  await t.test('工人主数据：重名允许、名称 trim、软删离厂、viewer 可写', async () => {
+  await t.test('工人主数据：重名允许、姓名/电话 trim、软删离厂、admin 可写', async () => {
     const created = await request('POST', '/workers', {
-      token: editorToken,
-      body: { name: '  王师傅  ' },
+      token: loggerToken,
+      body: { name: '  王师傅  ', phone: '  13800138000  ' },
     });
     assert.equal(created.status, 201, created.text);
     workers.main = created.body.data;
     assert.equal(workers.main.name, '王师傅');
+    assert.equal(workers.main.phone, '13800138000');
     assert.equal(workers.main.active, true);
     assert.equal(workers.main.deactivatedAt, null);
     assert.match(workers.main.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     assert.match(workers.main.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
-    const viewerCreated = await request('POST', '/workers', {
-      token: viewerToken,
+    const adminCreated = await request('POST', '/workers', {
+      token: adminToken,
       body: { name: ' 李师傅 ' },
     });
-    assert.equal(viewerCreated.status, 201, viewerCreated.text);
-    workers.second = viewerCreated.body.data;
+    assert.equal(adminCreated.status, 201, adminCreated.text);
+    workers.second = adminCreated.body.data;
     assert.equal(workers.second.name, '李师傅');
+    // 电话选填：未提交/空白串均为 null
+    assert.equal(workers.second.phone, null);
+
+    const blankPhone = await request('POST', '/workers', {
+      token: loggerToken,
+      body: { name: '电话空白', phone: '   ' },
+    });
+    assert.equal(blankPhone.status, 201, blankPhone.text);
+    assert.equal(blankPhone.body.data.phone, null);
+    const blankPhoneDeleted = await request('DELETE', `/workers/${blankPhone.body.data.id}`, {
+      token: loggerToken,
+    });
+    assert.equal(blankPhoneDeleted.status, 200);
 
     // 工人允许重名：同名再建一条也成功
     const duplicated = await request('POST', '/workers', {
-      token: editorToken,
+      token: loggerToken,
       body: { name: '王师傅' },
     });
     assert.equal(duplicated.status, 201, duplicated.text);
@@ -420,17 +434,17 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.notEqual(workers.duplicate.id, workers.main.id);
 
     workers.temp = (
-      await request('POST', '/workers', { token: editorToken, body: { name: '临时工人' } })
+      await request('POST', '/workers', { token: loggerToken, body: { name: '临时工人' } })
     ).body.data;
 
     for (const badName of ['', '   ', 'x'.repeat(51), 42, null]) {
-      const bad = await request('POST', '/workers', { token: editorToken, body: { name: badName } });
+      const bad = await request('POST', '/workers', { token: loggerToken, body: { name: badName } });
       assert.equal(bad.status, 400, `应拒绝工人姓名：${String(badName)}`);
       assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
       assert.equal(bad.body.error.details.field, 'name');
     }
 
-    const defaultList = await request('GET', '/workers', { token: editorToken });
+    const defaultList = await request('GET', '/workers', { token: loggerToken });
     assert.equal(defaultList.status, 200);
     assert.deepEqual(Object.keys(defaultList.body.data), ['items']);
     assert.equal(defaultList.body.data.items.length, 4);
@@ -441,7 +455,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     );
 
     const keyword = await request('GET', `/workers?keyword=${encodeURIComponent('王师傅')}`, {
-      token: viewerToken,
+      token: adminToken,
     });
     assert.equal(keyword.status, 200);
     assert.deepEqual(
@@ -449,37 +463,56 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       [workers.main.id, workers.duplicate.id].sort(),
     );
 
-    // 改名（viewer 也可以写）
+    // 关键字同时匹配姓名与电话
+    const phoneKeyword = await request('GET', '/workers?keyword=13800138000', {
+      token: adminToken,
+    });
+    assert.equal(phoneKeyword.status, 200, phoneKeyword.text);
+    assert.deepEqual(
+      phoneKeyword.body.data.items.map((row) => row.id),
+      [workers.main.id],
+    );
+
+    // 改名（admin 也可以写）
     const renamed = await request('PATCH', `/workers/${workers.duplicate.id}`, {
-      token: viewerToken,
-      body: { name: '  王师傅改  ' },
+      token: adminToken,
+      body: { name: '  王师傅改  ', phone: ' 13900139000 ' },
     });
     assert.equal(renamed.status, 200, renamed.text);
     assert.equal(renamed.body.data.name, '王师傅改');
+    assert.equal(renamed.body.data.phone, '13900139000');
     assert.equal(renamed.body.data.active, true);
+
+    // 清空电话：空白串归一为 null
+    const clearedPhone = await request('PATCH', `/workers/${workers.duplicate.id}`, {
+      token: adminToken,
+      body: { phone: '   ' },
+    });
+    assert.equal(clearedPhone.status, 200, clearedPhone.text);
+    assert.equal(clearedPhone.body.data.phone, null);
 
     // 停用离厂 + 复职
     const deactivated = await request('PATCH', `/workers/${workers.second.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { active: false },
     });
     assert.equal(deactivated.status, 200, deactivated.text);
     assert.equal(deactivated.body.data.active, false);
     assert.ok(deactivated.body.data.deactivatedAt);
-    const afterDeactivate = await request('GET', '/workers', { token: editorToken });
+    const afterDeactivate = await request('GET', '/workers', { token: loggerToken });
     assert.equal(
       afterDeactivate.body.data.items.some((row) => row.id === workers.second.id),
       false,
     );
     const allAfterDeactivate = await request('GET', '/workers?includeInactive=true', {
-      token: editorToken,
+      token: loggerToken,
     });
     const inactiveRow = allAfterDeactivate.body.data.items.find((row) => row.id === workers.second.id);
     assert.equal(inactiveRow.active, false);
     assert.ok(inactiveRow.deactivatedAt);
 
     const reactivated = await request('PATCH', `/workers/${workers.second.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { active: true },
     });
     assert.equal(reactivated.status, 200, reactivated.text);
@@ -487,10 +520,10 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(reactivated.body.data.deactivatedAt, null);
 
     // 软删除：保留记录但离厂，列表默认排除；历史流水不受影响
-    const deleted = await request('DELETE', `/workers/${workers.temp.id}`, { token: editorToken });
+    const deleted = await request('DELETE', `/workers/${workers.temp.id}`, { token: loggerToken });
     assert.equal(deleted.status, 200, deleted.text);
     assert.equal(deleted.body.data, null);
-    const afterDelete = await request('GET', '/workers?includeInactive=true', { token: editorToken });
+    const afterDelete = await request('GET', '/workers?includeInactive=true', { token: loggerToken });
     const deletedRow = afterDelete.body.data.items.find((row) => row.id === workers.temp.id);
     assert.equal(deletedRow.active, false);
     assert.ok(deletedRow.deactivatedAt);
@@ -500,40 +533,55 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 二次删除仍视为记录存在（幂等），未知 id 才是 404
     const deleteAgain = await request('DELETE', `/workers/${workers.temp.id}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(deleteAgain.status, 200);
     for (const method of ['PATCH', 'DELETE']) {
       const missing = await request(method, '/workers/11111111-1111-4111-8111-111111111111', {
-        token: editorToken,
+        token: loggerToken,
         body: method === 'PATCH' ? { name: '未知' } : undefined,
       });
       assert.equal(missing.status, 404);
       assert.equal(missing.body.error.code, 'NOT_FOUND');
     }
-    const badId = await request('DELETE', '/workers/not-a-uuid', { token: editorToken });
+    const badId = await request('DELETE', '/workers/not-a-uuid', { token: loggerToken });
     assert.equal(badId.status, 404);
     const badNamePatch = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { name: '   ' },
     });
     assert.equal(badNamePatch.status, 400);
     const emptyPatch = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: {},
     });
     assert.equal(emptyPatch.status, 400);
     const badActive = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { active: 'false' },
     });
     assert.equal(badActive.status, 400);
+
+    for (const badPhone of ['x'.repeat(31), 42, true]) {
+      const badCreatePhone = await request('POST', '/workers', {
+        token: loggerToken,
+        body: { name: '电话非法', phone: badPhone },
+      });
+      assert.equal(badCreatePhone.status, 400, `应拒绝工人电话：${String(badPhone)}`);
+      assert.equal(badCreatePhone.body.error.details.field, 'phone');
+    }
+    const badPhonePatch = await request('PATCH', `/workers/${workers.main.id}`, {
+      token: loggerToken,
+      body: { phone: 'x'.repeat(31) },
+    });
+    assert.equal(badPhonePatch.status, 400);
+    assert.equal(badPhonePatch.body.error.details.field, 'phone');
 
     defaultWorkerId = workers.main.id;
   });
 
   await t.test('新增入库：服务端校验、名称快照与 numeric 字符串', async () => {
-    const created = await createMovement(editorToken, {
+    const created = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m10,
       materialId: materials.steel2.id,
@@ -554,13 +602,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(movement.weightKg, '20.500');
     assert.equal(typeof movement.quantity, 'string');
     assert.equal(typeof movement.weightKg, 'string');
-    assert.equal(movement.createdBy, editorId);
+    assert.equal(movement.createdBy, loggerId);
     assert.equal(movement.createdByName, '王建国');
-    assert.equal(movement.updatedBy, editorId);
+    assert.equal(movement.updatedBy, loggerId);
     assert.equal(movement.updatedByName, '王建国');
     assert.match(movement.id, /^[0-9a-f-]{36}$/);
 
-    const totalBefore = (await request('GET', '/movements', { token: editorToken })).body.data.total;
+    const totalBefore = (await request('GET', '/movements', { token: loggerToken })).body.data.total;
 
     const badBodies = [
       { direction: 'IN', occurredOn: day.m10, materialId: materials.steel1.id, quantity: '1', weightKg: '1' },
@@ -573,13 +621,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       { direction: 'in', occurredOn: day.m10, quantity: '1', weightKg: '1' },
     ];
     for (const body of badBodies) {
-      const bad = await createMovement(editorToken, body);
+      const bad = await createMovement(loggerToken, body);
       assert.equal(bad.status, 400, `应拒绝：${JSON.stringify(body)}`);
       assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
       assert.ok(Array.isArray(bad.body.error.details.issues));
     }
 
-    const unknownMaterial = await createMovement(editorToken, {
+    const unknownMaterial = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m10,
       materialId: '00000000-0000-4000-8000-000000000000',
@@ -590,12 +638,12 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(unknownMaterial.body.error.code, 'VALIDATION_ERROR');
     assert.equal(unknownMaterial.body.error.details.field, 'materialId');
 
-    const totalAfter = (await request('GET', '/movements', { token: editorToken })).body.data.total;
+    const totalAfter = (await request('GET', '/movements', { token: loggerToken })).body.data.total;
     assert.equal(totalAfter, totalBefore);
   });
 
   await t.test('流水查询：筛选、分页、排序与参数校验', async () => {
-    const ins = await createMovement(editorToken, {
+    const ins = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m10,
       materialId: materials.steel1.id,
@@ -603,7 +651,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '10',
     });
     assert.equal(ins.status, 201);
-    const insLater = await createMovement(editorToken, {
+    const insLater = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m5,
       materialId: materials.steel1.id,
@@ -611,7 +659,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '6',
     });
     assert.equal(insLater.status, 201);
-    const outs = await createMovement(editorToken, {
+    const outs = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.m20,
       materialId: materials.steel1.id,
@@ -623,7 +671,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const filtered = await request(
       'GET',
       `/movements?keyword=${encodeURIComponent('钢丝1.0')}&direction=in&from=${day.m10}&to=${day.m5}`,
-      { token: editorToken },
+      { token: loggerToken },
     );
     assert.equal(filtered.status, 200);
     assert.equal(filtered.body.data.total, 2);
@@ -632,36 +680,36 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       [day.m5, day.m10],
     );
     assert.equal(filtered.body.data.items[0].createdByName, '王建国');
-    assert.equal(filtered.body.data.items[0].createdBy, editorId);
+    assert.equal(filtered.body.data.items[0].createdBy, loggerId);
 
-    const pageOne = await request('GET', '/movements?page=1&pageSize=2', { token: editorToken });
+    const pageOne = await request('GET', '/movements?page=1&pageSize=2', { token: loggerToken });
     assert.equal(pageOne.status, 200);
     assert.equal(pageOne.body.data.page, 1);
     assert.equal(pageOne.body.data.pageSize, 2);
     assert.equal(pageOne.body.data.items.length, 2);
     assert.equal(pageOne.body.data.total, 4);
 
-    const pageTwo = await request('GET', '/movements?page=2&pageSize=2', { token: editorToken });
+    const pageTwo = await request('GET', '/movements?page=2&pageSize=2', { token: loggerToken });
     assert.equal(pageTwo.body.data.items.length, 2);
     const dates = [...pageOne.body.data.items, ...pageTwo.body.data.items].map((row) => row.occurredOn);
     assert.deepEqual(dates, [day.m5, day.m10, day.m10, day.m20]);
 
-    const clamp = await request('GET', '/movements?page=0&pageSize=500', { token: editorToken });
+    const clamp = await request('GET', '/movements?page=0&pageSize=500', { token: loggerToken });
     assert.equal(clamp.status, 200);
     assert.equal(clamp.body.data.page, 1);
     assert.equal(clamp.body.data.pageSize, 100);
 
-    const badDirection = await request('GET', '/movements?direction=sideways', { token: editorToken });
+    const badDirection = await request('GET', '/movements?direction=sideways', { token: loggerToken });
     assert.equal(badDirection.status, 400);
     assert.equal(badDirection.body.error.code, 'VALIDATION_ERROR');
 
-    const badDate = await request('GET', '/movements?from=2026-02-30', { token: editorToken });
+    const badDate = await request('GET', '/movements?from=2026-02-30', { token: loggerToken });
     assert.equal(badDate.status, 400);
     assert.equal(badDate.body.error.code, 'VALIDATION_ERROR');
   });
 
   await t.test('结存：按物料聚合、主数据当前名、字符串合计', async () => {
-    const stock = await request('GET', '/stock?pageSize=100', { token: editorToken });
+    const stock = await request('GET', '/stock?pageSize=100', { token: loggerToken });
     assert.equal(stock.status, 200);
     const steel1 = stock.body.data.items.find((row) => row.materialId === materials.steel1.id);
     assert.deepEqual(steel1, {
@@ -681,14 +729,58 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(steel2.balanceWeight, '20.500');
 
     const keyword = await request('GET', `/stock?keyword=${encodeURIComponent('钢丝')}&pageSize=1`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(keyword.status, 200);
     assert.equal(keyword.body.data.total, 2);
     assert.equal(keyword.body.data.items.length, 1);
 
+    // 日期区间：仅聚合 occurred_on 落在 [from, to] 内的未删除流水
+    const ranged = await request(
+      'GET',
+      `/stock?keyword=${encodeURIComponent('钢丝1.0')}&from=${day.m10}&to=${day.m5}&pageSize=100`,
+      { token: loggerToken },
+    );
+    assert.equal(ranged.status, 200, ranged.text);
+    assert.equal(ranged.body.data.total, 1);
+    assert.deepEqual(ranged.body.data.items[0], {
+      materialId: materials.steel1.id,
+      materialName: '钢丝1.0',
+      inQty: '8.000',
+      inWeight: '16.000',
+      outQty: '0.000',
+      outWeight: '0.000',
+      balanceQty: '8.000',
+      balanceWeight: '16.000',
+    });
+
+    const fromOnly = await request(
+      'GET',
+      `/stock?keyword=${encodeURIComponent('钢丝1.0')}&from=${day.m10}&pageSize=100`,
+      { token: loggerToken },
+    );
+    assert.equal(fromOnly.status, 200, fromOnly.text);
+    assert.equal(fromOnly.body.data.items[0].outQty, '0.000');
+    assert.equal(fromOnly.body.data.items[0].balanceQty, '8.000');
+
+    const toOnly = await request(
+      'GET',
+      `/stock?keyword=${encodeURIComponent('钢丝1.0')}&to=${day.m10}&pageSize=100`,
+      { token: loggerToken },
+    );
+    assert.equal(toOnly.status, 200, toOnly.text);
+    assert.equal(toOnly.body.data.items[0].inQty, '5.000');
+    assert.equal(toOnly.body.data.items[0].outQty, '2.000');
+    assert.equal(toOnly.body.data.items[0].balanceQty, '3.000');
+
+    for (const badQuery of ['from=2026-02-30', 'to=not-a-date']) {
+      const badRange = await request('GET', `/stock?${badQuery}`, { token: loggerToken });
+      assert.equal(badRange.status, 400, badQuery);
+      assert.equal(badRange.body.error.code, 'VALIDATION_ERROR');
+    }
+
     const renamed = await createMaterial('临时改名');
-    const renameIn = await createMovement(editorToken, {
+    const renameIn = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m6,
       materialId: renamed.id,
@@ -700,20 +792,20 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const renamedStock = await stockOf(renamed.id);
     assert.equal(renamedStock.materialName, '改名后的物料');
     const snapshot = await request('GET', `/movements?keyword=${encodeURIComponent('临时改名')}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(snapshot.body.data.total, 1);
     assert.equal(snapshot.body.data.items[0].materialName, '临时改名');
   });
 
   await t.test('今日统计：Asia/Shanghai 当天、未删除', async () => {
-    const empty = await request('GET', '/stats/today', { token: editorToken });
+    const empty = await request('GET', '/stats/today', { token: loggerToken });
     assert.equal(empty.status, 200);
     assert.equal(empty.body.data.date, day.today);
     assert.deepEqual(empty.body.data.in, { recordCount: 0, quantity: '0.000', weightKg: '0.000' });
     assert.deepEqual(empty.body.data.out, { recordCount: 0, quantity: '0.000', weightKg: '0.000' });
 
-    const todayIn = await createMovement(editorToken, {
+    const todayIn = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.today,
       materialId: materials.steel2.id,
@@ -721,7 +813,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '3',
     });
     assert.equal(todayIn.status, 201);
-    const todayOut = await createMovement(editorToken, {
+    const todayOut = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.today,
       materialId: materials.steel2.id,
@@ -729,7 +821,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '1.5',
     });
     assert.equal(todayOut.status, 201);
-    const yesterday = await createMovement(editorToken, {
+    const yesterday = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m1,
       materialId: materials.steel2.id,
@@ -738,7 +830,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(yesterday.status, 201);
 
-    const stats = await request('GET', '/stats/today', { token: editorToken });
+    const stats = await request('GET', '/stats/today', { token: loggerToken });
     assert.equal(stats.status, 200);
     assert.equal(stats.body.data.date, day.today);
     assert.deepEqual(stats.body.data.in, { recordCount: 1, quantity: '2.000', weightKg: '3.000' });
@@ -747,7 +839,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   await t.test('超库存：数量/重量不足均 409 且不落库', async () => {
     const material = await createMaterial('库存校验');
-    const inRes = await createMovement(editorToken, {
+    const inRes = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m9,
       materialId: material.id,
@@ -756,7 +848,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(inRes.status, 201);
 
-    const qtyShort = await createMovement(editorToken, {
+    const qtyShort = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.m8,
       materialId: material.id,
@@ -771,7 +863,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(qtyShort.body.error.details.weightBalance, '9.000');
     assert.equal(qtyShort.body.error.details.items.length, 1);
 
-    const weightShort = await createMovement(editorToken, {
+    const weightShort = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.m8,
       materialId: material.id,
@@ -794,14 +886,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   await t.test('改/删历史入库致负结存：整事务回滚、非法 id 与空 patch', async () => {
     const material = await createMaterial('回滚验证');
-    const inRes = await createMovement(editorToken, {
+    const inRes = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m30,
       materialId: material.id,
       quantity: '10',
       weightKg: '20',
     });
-    const outRes = await createMovement(editorToken, {
+    const outRes = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.m29,
       materialId: material.id,
@@ -814,7 +906,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const outId = outRes.body.data.id;
 
     const shrink = await request('PATCH', `/movements/${inId}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '5' },
     });
     assert.equal(shrink.status, 409);
@@ -822,74 +914,74 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(shrink.body.error.details.quantityBalance, '-3.000');
 
     const afterShrink = await request('GET', `/movements?keyword=${encodeURIComponent('回滚验证')}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(afterShrink.body.data.total, 2);
     const inRow = afterShrink.body.data.items.find((row) => row.id === inId);
     assert.equal(inRow.quantity, '10.000');
 
     const growOut = await request('PATCH', `/movements/${outId}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '10' },
     });
     assert.equal(growOut.status, 200);
     assert.equal(growOut.body.data.quantity, '10.000');
     assert.equal(growOut.body.data.weightKg, '16.000');
-    assert.equal(growOut.body.data.updatedBy, editorId);
+    assert.equal(growOut.body.data.updatedBy, loggerId);
 
-    const deleteIn = await request('DELETE', `/movements/${inId}`, { token: editorToken });
+    const deleteIn = await request('DELETE', `/movements/${inId}`, { token: loggerToken });
     assert.equal(deleteIn.status, 409);
     assert.equal(deleteIn.body.error.code, 'INSUFFICIENT_STOCK');
 
     const stillThere = await client.query('select deleted_at from movements where id = $1', [inId]);
     assert.equal(stillThere.rows[0].deleted_at, null);
 
-    const deleteOut = await request('DELETE', `/movements/${outId}`, { token: editorToken });
+    const deleteOut = await request('DELETE', `/movements/${outId}`, { token: loggerToken });
     assert.equal(deleteOut.status, 200);
     assert.equal(deleteOut.body.data, null);
     const afterDeleteOut = await stockOf(material.id);
     assert.equal(afterDeleteOut.balanceQty, '10.000');
     assert.equal(afterDeleteOut.balanceWeight, '20.000');
 
-    const deleteInOk = await request('DELETE', `/movements/${inId}`, { token: editorToken });
+    const deleteInOk = await request('DELETE', `/movements/${inId}`, { token: loggerToken });
     assert.equal(deleteInOk.status, 200);
     const gone = await stockOf(material.id);
     assert.equal(gone, undefined);
 
-    const deleteAgain = await request('DELETE', `/movements/${inId}`, { token: editorToken });
+    const deleteAgain = await request('DELETE', `/movements/${inId}`, { token: loggerToken });
     assert.equal(deleteAgain.status, 404);
     assert.equal(deleteAgain.body.error.code, 'NOT_FOUND');
     const patchDeleted = await request('PATCH', `/movements/${inId}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '9' },
     });
     assert.equal(patchDeleted.status, 404);
 
     const patchUnknown = await request('PATCH', '/movements/11111111-1111-4111-8111-111111111111', {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '9' },
     });
     assert.equal(patchUnknown.status, 404);
     const deleteUnknown = await request('DELETE', '/movements/11111111-1111-4111-8111-111111111111', {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(deleteUnknown.status, 404);
     const patchBadId = await request('PATCH', '/movements/not-a-uuid', {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '9' },
     });
     assert.equal(patchBadId.status, 404);
 
-    const patchEmpty = await request('PATCH', `/movements/${outId}`, { token: editorToken, body: {} });
+    const patchEmpty = await request('PATCH', `/movements/${outId}`, { token: loggerToken, body: {} });
     assert.equal(patchEmpty.status, 400);
     assert.equal(patchEmpty.body.error.details.issues[0].field, 'body');
     const patchSpoof = await request('PATCH', `/movements/${outId}`, {
-      token: editorToken,
-      body: { createdBy: editorId },
+      token: loggerToken,
+      body: { createdBy: loggerId },
     });
     assert.equal(patchSpoof.status, 400);
     const patchName = await request('PATCH', `/movements/${outId}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { materialName: '改名' },
     });
     assert.equal(patchName.status, 400);
@@ -902,7 +994,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const failB = await createMaterial('跨组失败B');
 
     const setup = async (material, direction, quantity, occurredOn) => {
-      const result = await createMovement(editorToken, {
+      const result = await createMovement(loggerToken, {
         direction,
         occurredOn,
         materialId: material.id,
@@ -918,7 +1010,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     await setup(legalB, 'in', 5, day.m8);
 
     const moved = await request('PATCH', `/movements/${legalOut.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { materialId: legalB.id },
     });
     assert.equal(moved.status, 200, moved.text);
@@ -933,7 +1025,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     await setup(failB, 'in', 5, day.m8);
 
     const blocked = await request('PATCH', `/movements/${failOut.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { materialId: failB.id },
     });
     assert.equal(blocked.status, 409);
@@ -943,7 +1035,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(blocked.body.error.details.quantityBalance, '-5.000');
 
     const unchanged = await request('GET', `/movements?keyword=${encodeURIComponent('跨组失败A')}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     const failOutRow = unchanged.body.data.items.find((row) => row.id === failOut.id);
     assert.equal(failOutRow.materialId, failA.id);
@@ -954,7 +1046,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
   await t.test('改历史入库物料致旧分组负结存：整事务回滚', async () => {
     const oldGroup = await createMaterial('旧组负结存A');
     const newGroup = await createMaterial('旧组负结存B');
-    const oldIn = await createMovement(editorToken, {
+    const oldIn = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m12,
       materialId: oldGroup.id,
@@ -962,7 +1054,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '10',
     });
     assert.equal(oldIn.status, 201);
-    const laterOut = await createMovement(editorToken, {
+    const laterOut = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.m12,
       materialId: oldGroup.id,
@@ -973,7 +1065,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 把历史入库改到 B：旧分组 A 只剩出库 6，结存 -6
     const moved = await request('PATCH', `/movements/${oldIn.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { materialId: newGroup.id },
     });
     assert.equal(moved.status, 409);
@@ -992,20 +1084,20 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   await t.test('非法百分号转义的流水 id 按 404 处理', async () => {
     const patched = await request('PATCH', '/movements/%E0%A4%A', {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '1' },
     });
     assert.equal(patched.status, 404);
     assert.equal(patched.body.error.code, 'NOT_FOUND');
 
-    const deleted = await request('DELETE', '/movements/%E0%A4%A', { token: editorToken });
+    const deleted = await request('DELETE', '/movements/%E0%A4%A', { token: loggerToken });
     assert.equal(deleted.status, 404);
     assert.equal(deleted.body.error.code, 'NOT_FOUND');
   });
 
   await t.test('并发出库：串行化后仅一个事务提交（§9-4）', async () => {
     const material = await createMaterial('并发验证');
-    const inRes = await createMovement(editorToken, {
+    const inRes = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m4,
       materialId: material.id,
@@ -1015,14 +1107,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(inRes.status, 201);
 
     const [first, second] = await Promise.all([
-      createMovement(editorToken, {
+      createMovement(loggerToken, {
         direction: 'out',
         occurredOn: day.m3,
         materialId: material.id,
         quantity: '8',
         weightKg: '10',
       }),
-      createMovement(editorToken, {
+      createMovement(loggerToken, {
         direction: 'out',
         occurredOn: day.m3,
         materialId: material.id,
@@ -1047,14 +1139,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   await t.test('软删：查询/结存/统计均排除，二次操作 404', async () => {
     const material = await createMaterial('软删验证');
-    const inRes = await createMovement(editorToken, {
+    const inRes = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m3,
       materialId: material.id,
       quantity: '3',
       weightKg: '6',
     });
-    const outRes = await createMovement(editorToken, {
+    const outRes = await createMovement(loggerToken, {
       direction: 'out',
       occurredOn: day.m2,
       materialId: material.id,
@@ -1064,11 +1156,11 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(inRes.status, 201);
     assert.equal(outRes.status, 201);
 
-    const deleted = await request('DELETE', `/movements/${outRes.body.data.id}`, { token: editorToken });
+    const deleted = await request('DELETE', `/movements/${outRes.body.data.id}`, { token: loggerToken });
     assert.equal(deleted.status, 200);
 
     const listed = await request('GET', `/movements?keyword=${encodeURIComponent('软删验证')}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(listed.body.data.total, 1);
     assert.equal(listed.body.data.items[0].id, inRes.body.data.id);
@@ -1080,13 +1172,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(stock.balanceWeight, '6.000');
 
     const patchDeleted = await request('PATCH', `/movements/${outRes.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { quantity: '2' },
     });
     assert.equal(patchDeleted.status, 404);
 
-    const before = await request('GET', '/stats/today', { token: editorToken });
-    const todayRow = await createMovement(editorToken, {
+    const before = await request('GET', '/stats/today', { token: loggerToken });
+    const todayRow = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.today,
       materialId: material.id,
@@ -1094,13 +1186,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '7',
     });
     assert.equal(todayRow.status, 201);
-    const mid = await request('GET', '/stats/today', { token: editorToken });
+    const mid = await request('GET', '/stats/today', { token: loggerToken });
     assert.equal(mid.body.data.in.recordCount, before.body.data.in.recordCount + 1);
     const deletedToday = await request('DELETE', `/movements/${todayRow.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(deletedToday.status, 200);
-    const after = await request('GET', '/stats/today', { token: editorToken });
+    const after = await request('GET', '/stats/today', { token: loggerToken });
     assert.deepEqual(after.body.data, before.body.data);
 
     const softDeleted = await client.query(
@@ -1108,13 +1200,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       [outRes.body.data.id],
     );
     assert.ok(softDeleted.rows[0].deleted_at instanceof Date);
-    assert.equal(softDeleted.rows[0].deleted_by, editorId);
+    assert.equal(softDeleted.rows[0].deleted_by, loggerId);
   });
 
   await t.test('物料快捷项：方向必填、按使用次数 Top10', async () => {
-    const missing = await request('GET', '/materials/quick', { token: editorToken });
+    const missing = await request('GET', '/materials/quick', { token: loggerToken });
     assert.equal(missing.status, 400);
-    const invalid = await request('GET', '/materials/quick?direction=in-out', { token: editorToken });
+    const invalid = await request('GET', '/materials/quick?direction=in-out', { token: loggerToken });
     assert.equal(invalid.status, 400);
     const anonymous = await request('GET', '/materials/quick?direction=in');
     assert.equal(anonymous.status, 401);
@@ -1129,12 +1221,12 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
         `insert into movements (direction, occurred_on, material_id, material_name, quantity, weight_kg, created_by, updated_by)
          select 'in', $1::date, $2::uuid, $3, 1, 1, $4::uuid, $4::uuid
            from generate_series(1, $5)`,
-        [day.m12, id, name, editorId, count],
+        [day.m12, id, name, loggerId, count],
       );
       quickMaterials.push({ id, name, count });
     }
 
-    const quickIn = await request('GET', '/materials/quick?direction=in', { token: editorToken });
+    const quickIn = await request('GET', '/materials/quick?direction=in', { token: loggerToken });
     assert.equal(quickIn.status, 200);
     assert.equal(quickIn.body.data.direction, 'in');
     assert.equal(quickIn.body.data.items.length, 10);
@@ -1160,18 +1252,18 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
         `insert into movements (direction, occurred_on, material_id, material_name, quantity, weight_kg, created_by, updated_by)
          select 'in', $1::date, $2::uuid, $3, 100, 100, $4::uuid, $4::uuid
            from generate_series(1, 1)`,
-        [day.m12, id, entry.name, editorId],
+        [day.m12, id, entry.name, loggerId],
       );
       await client.query(
         `insert into movements (direction, occurred_on, material_id, material_name, quantity, weight_kg, created_by, updated_by)
          select 'out', $1::date, $2::uuid, $3, 1, 1, $4::uuid, $4::uuid
            from generate_series(1, $5)`,
-        [day.m12, id, entry.name, editorId, entry.count],
+        [day.m12, id, entry.name, loggerId, entry.count],
       );
       outIds.push(id);
     }
 
-    const quickOut = await request('GET', '/materials/quick?direction=out', { token: editorToken });
+    const quickOut = await request('GET', '/materials/quick?direction=out', { token: loggerToken });
     assert.equal(quickOut.status, 200);
     assert.deepEqual(
       quickOut.body.data.items.slice(0, 3).map((row) => row.id),
@@ -1190,7 +1282,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   await t.test('numeric 精度：大数与三位小数原样透传，无浮点污染', async () => {
     const material = await createMaterial('精度验证');
-    const created = await createMovement(editorToken, {
+    const created = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m7,
       materialId: material.id,
@@ -1209,17 +1301,17 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   await t.test('流水批量录入、按工人筛选与快照保留、工人产量统计', async () => {
     const prodWorker = (
-      await request('POST', '/workers', { token: editorToken, body: { name: '赵产量' } })
+      await request('POST', '/workers', { token: loggerToken, body: { name: '赵产量' } })
     ).body.data;
     const otherWorker = (
-      await request('POST', '/workers', { token: editorToken, body: { name: '钱辅助' } })
+      await request('POST', '/workers', { token: loggerToken, body: { name: '钱辅助' } })
     ).body.data;
     const matA = await createMaterial('产量规格A');
     const matB = await createMaterial('产量规格B');
 
     // 单条缺少 workerId 被拒绝
     const missingWorker = await request('POST', '/movements', {
-      token: editorToken,
+      token: loggerToken,
       body: {
         direction: 'in',
         occurredOn: day.m5,
@@ -1234,7 +1326,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 批量入库成功：一次提交 2 个规格
     const batchIn = await request('POST', '/movements/batch', {
-      token: editorToken,
+      token: loggerToken,
       body: {
         direction: 'in',
         occurredOn: day.m5,
@@ -1254,7 +1346,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 出库缺少 destination 被拒绝（400）
     const missingDest = await request('POST', '/movements', {
-      token: editorToken,
+      token: loggerToken,
       body: {
         direction: 'out',
         occurredOn: day.m2,
@@ -1269,7 +1361,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 出库不关联工人、必填出库去向、不写 worker_productions、正确扣减全厂总结存
     const outOne = await request('POST', '/movements', {
-      token: editorToken,
+      token: loggerToken,
       body: {
         direction: 'out',
         occurredOn: day.m2,
@@ -1290,7 +1382,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(outWpCheck.rows[0].count, 0);
 
     // 另一位工人录入 matA 入库，确认按 workerId 不会串数据
-    const otherIn = await createMovement(editorToken, {
+    const otherIn = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m5,
       materialId: matA.id,
@@ -1302,7 +1394,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 批量出库致负结存：整单回滚（matA 够、matB 不够 -> 两条都不落库）
     const batchFail = await request('POST', '/movements/batch', {
-      token: editorToken,
+      token: loggerToken,
       body: {
         direction: 'out',
         occurredOn: day.m1,
@@ -1318,9 +1410,9 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal((await stockOf(matA.id)).balanceQty, '11.000');
     assert.equal((await stockOf(matB.id)).balanceQty, '5.000');
 
-    // viewer 不能批量录入
-    const viewerBatch = await request('POST', '/movements/batch', {
-      token: viewerToken,
+    // admin 不能批量录入
+    const adminBatch = await request('POST', '/movements/batch', {
+      token: adminToken,
       body: {
         direction: 'in',
         occurredOn: day.m1,
@@ -1328,10 +1420,10 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
         items: [{ materialId: matA.id, quantity: '1', weightKg: '1' }],
       },
     });
-    assert.equal(viewerBatch.status, 403);
+    assert.equal(adminBatch.status, 403);
 
     // GET /movements 按 workerId、工人名与出库去向 keyword 查询
-    const byWorkerId = await request('GET', `/movements?workerId=${prodWorker.id}`, { token: editorToken });
+    const byWorkerId = await request('GET', `/movements?workerId=${prodWorker.id}`, { token: loggerToken });
     assert.equal(byWorkerId.status, 200);
     assert.equal(byWorkerId.body.data.total, 2);
     assert.ok(byWorkerId.body.data.items.every((row) => row.workerId === prodWorker.id));
@@ -1340,7 +1432,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const byWorkerKeyword = await request(
       'GET',
       `/movements?keyword=${encodeURIComponent('赵产量')}`,
-      { token: viewerToken },
+      { token: adminToken },
     );
     assert.equal(byWorkerKeyword.status, 200);
     assert.equal(byWorkerKeyword.body.data.total, 2);
@@ -1348,32 +1440,32 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const byDestKeyword = await request(
       'GET',
       `/movements?keyword=${encodeURIComponent('华星制造')}`,
-      { token: viewerToken },
+      { token: adminToken },
     );
     assert.equal(byDestKeyword.status, 200);
     assert.equal(byDestKeyword.body.data.total, 1);
     assert.equal(byDestKeyword.body.data.items[0].destination, '华星制造公司');
 
-    const badWorkerIdQuery = await request('GET', '/movements?workerId=not-a-uuid', { token: editorToken });
+    const badWorkerIdQuery = await request('GET', '/movements?workerId=not-a-uuid', { token: loggerToken });
     assert.equal(badWorkerIdQuery.status, 400);
 
     // 工人改名并离厂：历史流水快照不变，离厂后仍可查历史产量
     const renamed = await request('PATCH', `/workers/${prodWorker.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { name: '赵产量新名' },
     });
     assert.equal(renamed.status, 200);
-    const deactivated = await request('DELETE', `/workers/${prodWorker.id}`, { token: editorToken });
+    const deactivated = await request('DELETE', `/workers/${prodWorker.id}`, { token: loggerToken });
     assert.equal(deactivated.status, 200);
 
     const afterLeaveMovements = await request('GET', `/movements?workerId=${prodWorker.id}`, {
-      token: editorToken,
+      token: loggerToken,
     });
     assert.equal(afterLeaveMovements.status, 200);
     assert.ok(afterLeaveMovements.body.data.items.every((row) => row.workerName === '赵产量'));
 
     // 离厂工人不能再用于新增流水
-    const inactiveCreate = await createMovement(editorToken, {
+    const inactiveCreate = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m1,
       materialId: matA.id,
@@ -1385,7 +1477,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(inactiveCreate.body.error.details.field, 'workerId');
 
     // PATCH /movements/:id 编辑入库：切换在职工人并改数量/重量同步更新 worker_productions；传离厂工人/清空工人均 400
-    const patchTarget = await createMovement(editorToken, {
+    const patchTarget = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: day.m1,
       materialId: matA.id,
@@ -1395,7 +1487,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(patchTarget.status, 201, patchTarget.text);
     const switchedWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { workerId: otherWorker.id, quantity: '3', weightKg: '6' },
     });
     assert.equal(switchedWorker.status, 200, switchedWorker.text);
@@ -1412,14 +1504,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(wpAfterEdit.rows[0].deleted_at, null);
 
     const patchInactiveWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { workerId: prodWorker.id },
     });
     assert.equal(patchInactiveWorker.status, 400);
     assert.equal(patchInactiveWorker.body.error.details.field, 'workerId');
 
     const clearedWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { workerId: null },
     });
     assert.equal(clearedWorker.status, 400);
@@ -1428,14 +1520,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 入库改出库（基于当前活跃的 worker_productions）：缺 destination 报 400；带 destination 成功并软删 worker_productions
     const inToOutNoDest = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { direction: 'out' },
     });
     assert.equal(inToOutNoDest.status, 400);
     assert.equal(inToOutNoDest.body.error.details.field, 'destination');
 
     const inToOutOk = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { direction: 'out', destination: '改出库客户' },
     });
     assert.equal(inToOutOk.status, 200, inToOutOk.text);
@@ -1450,14 +1542,14 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 出库改入库：缺 workerId 报 400；带合法 workerId 成功恢复 worker_productions 且清空 destination
     const outToInNoWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { direction: 'in' },
     });
     assert.equal(outToInNoWorker.status, 400);
     assert.equal(outToInNoWorker.body.error.details.field, 'workerId');
 
     const outToInOk = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
-      token: editorToken,
+      token: loggerToken,
       body: { direction: 'in', workerId: otherWorker.id },
     });
     assert.equal(outToInOk.status, 200, outToInOk.text);
@@ -1472,10 +1564,11 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(wpAfterSwitchToIn.rows[0].deleted_at, null);
 
     // GET /workers/:id/production：从 worker_productions 读取纯入库产量，不受出库影响
-    const prodAll = await request('GET', `/workers/${prodWorker.id}/production`, { token: viewerToken });
+    const prodAll = await request('GET', `/workers/${prodWorker.id}/production`, { token: adminToken });
     assert.equal(prodAll.status, 200, prodAll.text);
     assert.equal(prodAll.body.data.worker.id, prodWorker.id);
     assert.equal(prodAll.body.data.worker.name, '赵产量新名');
+    assert.equal(prodAll.body.data.worker.phone, null);
     assert.equal(prodAll.body.data.worker.active, false);
     assert.equal(prodAll.body.data.from, null);
     assert.equal(prodAll.body.data.to, null);
@@ -1496,7 +1589,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const prodFiltered = await request(
       'GET',
       `/workers/${prodWorker.id}/production?from=${day.m3}&to=${day.m1}&direction=out`,
-      { token: editorToken },
+      { token: loggerToken },
     );
     assert.equal(prodFiltered.status, 200, prodFiltered.text);
     assert.equal(prodFiltered.body.data.from, day.m3);
@@ -1508,89 +1601,120 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const prodMissing = await request(
       'GET',
       '/workers/11111111-1111-4111-8111-111111111111/production',
-      { token: editorToken },
+      { token: loggerToken },
     );
     assert.equal(prodMissing.status, 404);
   });
 
-  await t.test('账号、角色与密码管理：改密旧Token失效、viewer专属、最后老板防呆', async () => {
-    // editor 访问 /users 全部 403
-    const editorListUsers = await request('GET', '/users', { token: editorToken });
-    assert.equal(editorListUsers.status, 403);
-    const editorCreateUser = await request('POST', '/users', {
-      token: editorToken,
-      body: { username: 'nope', displayName: '无权', role: 'editor', password: 'password123' },
+  await t.test('账号与密码管理：admin 专属、角色不可切换、账号软删除', async () => {
+    // logger 访问 /users 全部 403（含新增的删除接口）
+    const loggerListUsers = await request('GET', '/users', { token: loggerToken });
+    assert.equal(loggerListUsers.status, 403);
+    const loggerCreateUser = await request('POST', '/users', {
+      token: loggerToken,
+      body: { username: 'nope', displayName: '无权', role: 'logger', password: '123456' },
     });
-    assert.equal(editorCreateUser.status, 403);
-    const editorPatchUser = await request('PATCH', `/users/${editorId}`, {
-      token: editorToken,
+    assert.equal(loggerCreateUser.status, 403);
+    const loggerPatchUser = await request('PATCH', `/users/${loggerId}`, {
+      token: loggerToken,
       body: { displayName: '篡改' },
     });
-    assert.equal(editorPatchUser.status, 403);
-    const editorResetUser = await request('POST', `/users/${editorId}/reset-password`, {
-      token: editorToken,
-      body: { newPassword: 'password123' },
+    assert.equal(loggerPatchUser.status, 403);
+    const loggerDeleteUser = await request('DELETE', `/users/${loggerId}`, { token: loggerToken });
+    assert.equal(loggerDeleteUser.status, 403);
+    const loggerResetUser = await request('POST', `/users/${loggerId}/reset-password`, {
+      token: loggerToken,
+      body: { newPassword: '123456' },
     });
-    assert.equal(editorResetUser.status, 403);
+    assert.equal(loggerResetUser.status, 403);
 
-    // viewer 列出账号：严禁包含 password_hash
-    const usersList = await request('GET', '/users', { token: viewerToken });
+    // admin 列出账号：严禁包含 password_hash
+    const usersList = await request('GET', '/users', { token: adminToken });
     assert.equal(usersList.status, 200, usersList.text);
     assert.equal(usersList.text.includes('password_hash'), false);
     assert.equal(usersList.text.includes('passwordHash'), false);
-    const viewerRow = usersList.body.data.items.find((u) => u.username === 'viewer_t');
-    assert.ok(viewerRow);
+    const adminRow = usersList.body.data.items.find((u) => u.username === 'admin_t');
+    assert.ok(adminRow);
 
-    // 防呆保护：当前只有 viewer_t 一个启用的 viewer，禁止停用或降级
-    const disableLastViewer = await request('PATCH', `/users/${viewerRow.id}`, {
-      token: viewerToken,
+    // 老板账号只有一位：新增非 logger 角色一律 400
+    for (const role of ['admin', 'editor', 'viewer']) {
+      const forbiddenRole = await request('POST', '/users', {
+        token: adminToken,
+        body: { username: `role_${role}`, displayName: '角色非法', role, password: 'pass-01' },
+      });
+      assert.equal(forbiddenRole.status, 400, String(role));
+      assert.equal(forbiddenRole.body.error.code, 'VALIDATION_ERROR');
+      assert.equal(forbiddenRole.body.error.message, '老板账号只有一位，不能新增。');
+      assert.equal(forbiddenRole.body.error.details.field, 'role');
+    }
+
+    // 创建后不可切换角色：PATCH 只要携带 role 就拒绝
+    for (const role of ['admin', 'logger']) {
+      const switchRole = await request('PATCH', `/users/${adminRow.id}`, {
+        token: adminToken,
+        body: { role },
+      });
+      assert.equal(switchRole.status, 400, String(role));
+      assert.equal(switchRole.body.error.message, '不支持切换角色，请新建账号并删除原账号。');
+      assert.equal(switchRole.body.error.details.field, 'role');
+    }
+
+    // 老板账号不可停用
+    const disableAdmin = await request('PATCH', `/users/${adminRow.id}`, {
+      token: adminToken,
       body: { enabled: false },
     });
-    assert.equal(disableLastViewer.status, 400);
-    assert.equal(disableLastViewer.body.error.code, 'VALIDATION_ERROR');
-    assert.equal(disableLastViewer.body.error.message, '至少需要保留一个启用的老板账号。');
+    assert.equal(disableAdmin.status, 400);
+    assert.equal(disableAdmin.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(disableAdmin.body.error.message, '老板账号不可停用。');
+    assert.equal(disableAdmin.body.error.details.field, 'enabled');
 
-    const demoteLastViewer = await request('PATCH', `/users/${viewerRow.id}`, {
-      token: viewerToken,
-      body: { role: 'editor' },
-    });
-    assert.equal(demoteLastViewer.status, 400);
-    assert.equal(demoteLastViewer.body.error.message, '至少需要保留一个启用的老板账号。');
-
-    // viewer 新增账号 + 用户名冲突 400
+    // admin 新增 logger：省略 role 时默认 logger；用户名/显示名 trim
     const createdUser = await request('POST', '/users', {
-      token: viewerToken,
+      token: adminToken,
       body: {
         username: '  clerk_new  ',
         displayName: '  新仓管  ',
-        role: 'editor',
-        password: 'init-pass-1',
+        password: 'pass-01',
       },
     });
     assert.equal(createdUser.status, 201, createdUser.text);
     const clerk = createdUser.body.data;
     assert.equal(clerk.username, 'clerk_new');
     assert.equal(clerk.displayName, '新仓管');
-    assert.equal(clerk.role, 'editor');
+    assert.equal(clerk.role, 'logger');
     assert.equal(clerk.enabled, true);
 
+    // 显式传 logger 同样允许
+    const explicitLogger = await request('POST', '/users', {
+      token: adminToken,
+      body: {
+        username: 'clerk_two',
+        displayName: '第二仓管',
+        role: 'logger',
+        password: 'pass-01',
+      },
+    });
+    assert.equal(explicitLogger.status, 201, explicitLogger.text);
+    assert.equal(explicitLogger.body.data.role, 'logger');
+
     const dupUser = await request('POST', '/users', {
-      token: viewerToken,
+      token: adminToken,
       body: {
         username: 'clerk_new',
         displayName: '重名',
-        role: 'editor',
-        password: 'init-pass-1',
+        role: 'logger',
+        password: 'pass-01',
       },
     });
     assert.equal(dupUser.status, 400);
     assert.equal(dupUser.body.error.details.field, 'username');
 
     // 新账号登录并自己改密：原密码错 400，改密成功后旧 Token 立刻 401，新密码可立刻重登
-    const clerkOldToken = await login('clerk_new', 'init-pass-1');
+    const clerkOldToken = await login('clerk_new', 'pass-01');
     const wrongCurrent = await request('POST', '/auth/change-password', {
       token: clerkOldToken,
-      body: { currentPassword: 'wrong-password', newPassword: 'new-pass-2' },
+      body: { currentPassword: 'wrong-password', newPassword: 'pass-02' },
     });
     assert.equal(wrongCurrent.status, 400);
     assert.equal(wrongCurrent.body.error.message, '原密码不正确。');
@@ -1598,7 +1722,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     const shortNew = await request('POST', '/auth/change-password', {
       token: clerkOldToken,
-      body: { currentPassword: 'init-pass-1', newPassword: 'short' },
+      body: { currentPassword: 'pass-01', newPassword: '12345' },
     });
     assert.equal(shortNew.status, 400);
     assert.equal(shortNew.body.error.details.field, 'newPassword');
@@ -1607,7 +1731,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     await new Promise((ok) => setTimeout(ok, 15));
     const changed = await request('POST', '/auth/change-password', {
       token: clerkOldToken,
-      body: { currentPassword: 'init-pass-1', newPassword: 'new-pass-2' },
+      body: { currentPassword: 'pass-01', newPassword: 'pass-02' },
     });
     assert.equal(changed.status, 200, changed.text);
     assert.equal(changed.body.data, null);
@@ -1615,49 +1739,50 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const staleAfterChange = await request('GET', '/workers', { token: clerkOldToken });
     assert.equal(staleAfterChange.status, 401);
 
-    const clerkToken2 = await login('clerk_new', 'new-pass-2');
+    const clerkToken2 = await login('clerk_new', 'pass-02');
     const okAfterRelogin = await request('GET', '/workers', { token: clerkToken2 });
     assert.equal(okAfterRelogin.status, 200);
 
-    // viewer 变更角色 -> 旧 Token 立刻 401
-    await new Promise((ok) => setTimeout(ok, 15));
-    const promoted = await request('PATCH', `/users/${clerk.id}`, {
-      token: viewerToken,
-      body: { role: 'viewer', displayName: '新老板' },
+    // 管理员只能改显示名/启用状态（role 已被上面的用例拒绝）
+    const renamedClerk = await request('PATCH', `/users/${clerk.id}`, {
+      token: adminToken,
+      body: { displayName: '新仓管改名' },
     });
-    assert.equal(promoted.status, 200, promoted.text);
-    assert.equal(promoted.body.data.role, 'viewer');
-    assert.equal(promoted.body.data.displayName, '新老板');
-    const staleAfterRole = await request('GET', '/workers', { token: clerkToken2 });
-    assert.equal(staleAfterRole.status, 401);
+    assert.equal(renamedClerk.status, 200, renamedClerk.text);
+    assert.equal(renamedClerk.body.data.displayName, '新仓管改名');
+    assert.equal(renamedClerk.body.data.role, 'logger');
 
-    // viewer 重置目标账号密码 -> 旧 Token 立刻 401，新密码可登录
-    const clerkToken3 = await login('clerk_new', 'new-pass-2');
+    // admin 重置目标账号密码 -> 旧 Token 立刻 401，新密码可登录
+    const clerkToken3 = await login('clerk_new', 'pass-02');
     await new Promise((ok) => setTimeout(ok, 15));
     const resetRes = await request('POST', `/users/${clerk.id}/reset-password`, {
-      token: viewerToken,
-      body: { newPassword: 'reset-pass-3' },
+      token: adminToken,
+      body: { newPassword: 'pass-03' },
     });
     assert.equal(resetRes.status, 200, resetRes.text);
     assert.equal(resetRes.body.data, null);
     const staleAfterReset = await request('GET', '/workers', { token: clerkToken3 });
     assert.equal(staleAfterReset.status, 401);
 
-    const clerkToken4 = await login('clerk_new', 'reset-pass-3');
-    assert.equal((await request('GET', '/users', { token: clerkToken4 })).status, 200);
+    const clerkToken4 = await login('clerk_new', 'pass-03');
+    assert.equal((await request('GET', '/users', { token: clerkToken4 })).status, 403);
 
-    // 不存在的账号重置返回 404
-    const resetMissing = await request(
-      'POST',
-      '/users/11111111-1111-4111-8111-111111111111/reset-password',
-      { token: viewerToken, body: { newPassword: 'reset-pass-3' } },
-    );
-    assert.equal(resetMissing.status, 404);
+    // logger 录入一条流水，供软删后核查历史 created_by 显示名
+    const clerkMovement = await createMovement(clerkToken4, {
+      direction: 'in',
+      occurredOn: day.m1,
+      materialId: materials.steel1.id,
+      quantity: '1',
+      weightKg: '2',
+    });
+    assert.equal(clerkMovement.status, 201, clerkMovement.text);
+    assert.equal(clerkMovement.body.data.createdBy, clerk.id);
+    assert.equal(clerkMovement.body.data.createdByName, '新仓管改名');
 
-    // 停用非最后账号：旧 Token 立刻 401，且重新启用后停用前旧 Token 仍 401
+    // 停用 logger：旧 Token 立刻 401，重新启用也不会复活停用前的 Token
     await new Promise((ok) => setTimeout(ok, 15));
     const disabledClerk = await request('PATCH', `/users/${clerk.id}`, {
-      token: viewerToken,
+      token: adminToken,
       body: { enabled: false },
     });
     assert.equal(disabledClerk.status, 200, disabledClerk.text);
@@ -1665,21 +1790,96 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
 
     const reenabledClerk = await request('PATCH', `/users/${clerk.id}`, {
-      token: viewerToken,
+      token: adminToken,
       body: { enabled: true },
     });
     assert.equal(reenabledClerk.status, 200, reenabledClerk.text);
     assert.equal(reenabledClerk.body.data.enabled, true);
     assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
 
-    // 双 viewer 并发停用/降级：只允许成功 1 个，另 1 个 400（防 Write Skew）
-    const [r1, r2] = await Promise.all([
-      request('PATCH', `/users/${viewerRow.id}`, { token: viewerToken, body: { enabled: false } }),
-      request('PATCH', `/users/${clerk.id}`, { token: viewerToken, body: { role: 'editor' } }),
-    ]);
-    assert.deepEqual([r1.status, r2.status].sort((a, b) => a - b), [200, 400]);
-    const rejected = r1.status === 400 ? r1 : r2;
-    assert.equal(rejected.body.error.message, '至少需要保留一个启用的老板账号。');
+    // 不存在的账号重置返回 404
+    const resetMissing = await request(
+      'POST',
+      '/users/11111111-1111-4111-8111-111111111111/reset-password',
+      { token: adminToken, body: { newPassword: 'pass-03' } },
+    );
+    assert.equal(resetMissing.status, 404);
+
+    // 老板账号不可删除
+    const deleteAdmin = await request('DELETE', `/users/${adminRow.id}`, { token: adminToken });
+    assert.equal(deleteAdmin.status, 400);
+    assert.equal(deleteAdmin.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(deleteAdmin.body.error.message, '老板账号不可删除。');
+
+    // 软删 logger：旧 Token 立刻 401，列表不再返回，历史流水仍显示创建人
+    const deletedClerk = await request('DELETE', `/users/${clerk.id}`, { token: adminToken });
+    assert.equal(deletedClerk.status, 200, deletedClerk.text);
+    assert.equal(deletedClerk.body.data, null);
+    assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
+    const loginDeleted = await request('POST', '/auth/login', {
+      body: { username: 'clerk_new', password: 'pass-03' },
+    });
+    assert.equal(loginDeleted.status, 401);
+
+    const usersAfterDelete = await request('GET', '/users', { token: adminToken });
+    assert.equal(
+      usersAfterDelete.body.data.items.some((row) => row.id === clerk.id),
+      false,
+    );
+
+    const clerkHistory = await request(
+      'GET',
+      `/movements?from=${day.m1}&to=${day.m1}&pageSize=100`,
+      { token: adminToken },
+    );
+    assert.equal(clerkHistory.status, 200, clerkHistory.text);
+    const clerkHistoryRow = clerkHistory.body.data.items.find((row) => row.id === clerkMovement.body.data.id);
+    assert.ok(clerkHistoryRow);
+    assert.equal(clerkHistoryRow.createdBy, clerk.id);
+    assert.equal(clerkHistoryRow.createdByName, '新仓管改名');
+
+    // 已删除账号：再次删除/重置按不存在处理
+    assert.equal(
+      (await request('DELETE', `/users/${clerk.id}`, { token: adminToken })).status,
+      404,
+    );
+    assert.equal(
+      (await request('POST', `/users/${clerk.id}/reset-password`, {
+        token: adminToken,
+        body: { newPassword: 'pass-04' },
+      })).status,
+      404,
+    );
+    assert.equal(
+      (await request('DELETE', '/users/not-a-uuid', { token: adminToken })).status,
+      404,
+    );
+
+    // 删除后用户名释放：同名可重建并登录
+    const recreated = await request('POST', '/users', {
+      token: adminToken,
+      body: {
+        username: 'clerk_new',
+        displayName: '重建仓管',
+        role: 'logger',
+        password: 'pass-04',
+      },
+    });
+    assert.equal(recreated.status, 201, recreated.text);
+    assert.notEqual(recreated.body.data.id, clerk.id);
+    assert.equal(recreated.body.data.role, 'logger');
+    const recreatedToken = await login('clerk_new', 'pass-04');
+    assert.equal((await request('GET', '/workers', { token: recreatedToken })).status, 200);
+
+    // 清理显式创建的第二个 logger 与重建账号
+    assert.equal(
+      (await request('DELETE', `/users/${explicitLogger.body.data.id}`, { token: adminToken })).status,
+      200,
+    );
+    assert.equal(
+      (await request('DELETE', `/users/${recreated.body.data.id}`, { token: adminToken })).status,
+      200,
+    );
   });
 
   await t.test('健康检查：数据库连通且不泄露环境信息', async () => {
@@ -1704,7 +1904,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const arrayBody = await request('POST', '/auth/login', { raw: '[]' });
     assert.equal(arrayBody.status, 400);
 
-    const emptyBody = await request('POST', '/movements', { token: editorToken });
+    const emptyBody = await request('POST', '/movements', { token: loggerToken });
     assert.equal(emptyBody.status, 400);
     assert.equal(emptyBody.body.error.code, 'VALIDATION_ERROR');
   });
@@ -1744,7 +1944,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       assert.equal(shared.validateMaterialName('   '), '物料名称不能为空。');
       assert.equal(shared.ERROR_CODES.INSUFFICIENT_STOCK, 'INSUFFICIENT_STOCK');
 
-      const leapDay = await createMovement(editorToken, {
+      const leapDay = await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: '2024-02-29',
         materialId: materials.steel2.id,
@@ -1753,7 +1953,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       });
       assert.equal(leapDay.status, 201);
 
-      const zero = await createMovement(editorToken, {
+      const zero = await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: '2024-02-29',
         materialId: materials.steel2.id,
@@ -1763,7 +1963,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       assert.equal(zero.status, 400);
       assert.equal(zero.body.error.message, '数量必须大于 0。');
 
-      const invalidDate = await createMovement(editorToken, {
+      const invalidDate = await createMovement(loggerToken, {
         direction: 'in',
         occurredOn: '2026-02-30',
         materialId: materials.steel2.id,
@@ -1774,7 +1974,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       assert.equal(invalidDate.body.error.message, '日期必须是 YYYY-MM-DD 的有效日期。');
 
       const blankName = await request('POST', '/materials', {
-        token: editorToken,
+        token: loggerToken,
         body: { name: '   ' },
       });
       assert.equal(blankName.status, 400);
