@@ -141,9 +141,9 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: /新增出库/ }));
     await user.type(screen.getByLabelText('出库去向'), '华东机械厂');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
-    await user.type(screen.getByLabelText('出库数量'), '3');
-    await user.type(screen.getByLabelText('出库重量'), '0.6');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.type(screen.getByLabelText('第 1 条出库数量'), '3');
+    await user.type(screen.getByLabelText('第 1 条出库重量'), '0.6');
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await user.click(await screen.findByRole('button', { name: '重新登录' }));
     expect(await screen.findByText('登录已过期，请重新登录。登录后会回到刚才的表单。')).toBeInTheDocument();
@@ -152,11 +152,11 @@ describe('App', () => {
     const dialog = await screen.findByRole('dialog', { name: '新增出库' });
     expect(dialog).toBeInTheDocument();
     await waitFor(() =>
-      expect((screen.getByLabelText('物料名称') as HTMLInputElement).value).toBe('钢丝2.0')
+      expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('钢丝2.0')
     );
     expect((screen.getByLabelText('出库去向') as HTMLInputElement).value).toBe('华东机械厂');
-    expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('3.000');
-    expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('0.600');
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('3.000');
+    expect((screen.getByLabelText('第 1 条出库重量') as HTMLInputElement).value).toBe('0.600');
   });
 
   it('修改密码成功后清除本地会话并返回登录页', async () => {
@@ -253,7 +253,7 @@ describe('App', () => {
     expect(screen.queryByLabelText('产量方向筛选')).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '成品规格（物料）' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: '入库数量（件）' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: '入库重量（千克）' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '入库重量（吨）' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: '出库数量' })).not.toBeInTheDocument();
 
     // 新增工人

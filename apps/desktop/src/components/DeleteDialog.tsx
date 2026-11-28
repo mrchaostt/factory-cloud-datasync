@@ -138,12 +138,12 @@ export function DeleteDialog({
         { label: '物料', value: record.materialName },
         { label: '日期', value: record.occurredOn },
         { label: `${label}数量`, value: `${record.quantity} 件` },
-        { label: `${label}重量`, value: `${record.weightKg} 千克` },
+        { label: `${label}重量`, value: `${record.weightKg} 吨` },
         { label: '创建人', value: record.createdByName.trim() || actorLabel(record.createdBy) },
         {
           label: '删除后结存',
           value: afterBalance
-            ? `${afterBalance.quantity} 件 / ${afterBalance.weightKg} 千克`
+            ? `${afterBalance.quantity} 件 / ${afterBalance.weightKg} 吨`
             : balanceFailed
               ? '结存数据暂不可用'
               : '读取中…'

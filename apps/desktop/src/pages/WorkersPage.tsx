@@ -534,7 +534,7 @@ export function WorkersPage({
                           <th>成品规格（物料）</th>
                           <th className="num">笔数</th>
                           <th className="num">入库数量（件）</th>
-                          <th className="num">入库重量（千克）</th>
+                          <th className="num">入库重量（吨）</th>
                         </tr>
                       </thead>
                       <tbody>

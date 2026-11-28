@@ -44,7 +44,7 @@ export function BalanceHint({ name, quantity, weightKg, excludingSelf, compare }
         </div>
         <div>
           <div className="balance__label">重量结存</div>
-          <div className="balance__value">{weightKg} 千克</div>
+          <div className="balance__value">{weightKg} 吨</div>
         </div>
       </div>
       <div className="balance__note">{note}</div>

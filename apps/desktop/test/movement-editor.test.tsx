@@ -48,10 +48,10 @@ function setup(role: 'editor' | 'viewer' = 'editor') {
 async function fillUnknown() {
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText('出库去向'), '华东机械厂');
-  await user.type(await screen.findByLabelText('物料名称'), '镀锌钢丝4.0');
-  await user.type(screen.getByLabelText('出库数量'), '1');
-  await user.type(screen.getByLabelText('出库重量'), '2');
-  await user.click(screen.getByRole('button', { name: '保存出库' }));
+  await user.type(await screen.findByLabelText('第 1 条规格物料名称'), '镀锌钢丝4.0');
+  await user.type(screen.getByLabelText('第 1 条出库数量'), '1');
+  await user.type(screen.getByLabelText('第 1 条出库重量'), '2');
+  await user.click(screen.getByRole('button', { name: '保存' }));
   return user;
 }
 
@@ -86,7 +86,7 @@ describe('MovementEditor 内联新建物料', () => {
     expect(api.createMaterial).not.toHaveBeenCalled();
     expect(api.createMovement).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
-    expect((screen.getByLabelText('物料名称') as HTMLInputElement).value).toBe('镀锌钢丝4.0');
+    expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('镀锌钢丝4.0');
   });
 
   it('查看员没有新建物料权限，表单内提示且不写主数据', async () => {

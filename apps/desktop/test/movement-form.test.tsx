@@ -74,12 +74,8 @@ async function fillDestination(user: ReturnType<typeof userEvent.setup>, value =
 
 async function fillQuantity(quantity: string, weight: string, line = 0) {
   const user = userEvent.setup();
-  const qty = screen.getByLabelText(
-    line === 0 ? /出库数量|入库数量/ : new RegExp(`第 ${line + 1} 条(出库|入库)数量`)
-  );
-  const weightInput = screen.getByLabelText(
-    line === 0 ? /出库重量|入库重量/ : new RegExp(`第 ${line + 1} 条(出库|入库)重量`)
-  );
+  const qty = screen.getByLabelText(new RegExp(`第 ${line + 1} 条(出库|入库)数量`));
+  const weightInput = screen.getByLabelText(new RegExp(`第 ${line + 1} 条(出库|入库)重量`));
   await user.clear(qty);
   await user.type(qty, quantity);
   await user.clear(weightInput);
@@ -88,11 +84,37 @@ async function fillQuantity(quantity: string, weight: string, line = 0) {
 }
 
 describe('MovementForm', () => {
+  it('入库表单：无方向切换、日期为「入库日期」、无工人下方提示、底部仅「保存」按钮、默认 2 张规格卡', () => {
+    setup({ direction: 'in' });
+    expect(screen.queryByRole('button', { name: '入库' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '出库' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('入库日期')).toBeInTheDocument();
+    expect(screen.queryByLabelText('入出库日期')).not.toBeInTheDocument();
+    expect(screen.queryByText(/实时搜索在厂工人|同名工人/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存并继续' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
+    expect(screen.getByText('规格 #1')).toBeInTheDocument();
+    expect(screen.getByText('规格 #2')).toBeInTheDocument();
+    expect(screen.getAllByText('吨').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('出库表单：日期为「出库日期」、无方向切换、底部仅「保存」按钮', () => {
+    setup({ direction: 'out' });
+    expect(screen.queryByRole('button', { name: '入库' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '出库' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('出库日期')).toBeInTheDocument();
+    expect(screen.queryByLabelText('入出库日期')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存并继续' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
+  });
+
   it('入库工人必填（隐藏出库去向）：未选择工人时保存提示并聚焦工人框', async () => {
     setup({ direction: 'in' });
     expect(screen.queryByLabelText('出库去向')).not.toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '保存入库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
     expect(screen.getByText('请选择工人。')).toBeInTheDocument();
     expect(screen.getByLabelText('工人姓名')).toHaveClass('is-invalid');
     expect(document.activeElement).toBe(screen.getByLabelText('工人姓名'));
@@ -102,19 +124,19 @@ describe('MovementForm', () => {
     setup({ direction: 'out' });
     expect(screen.queryByLabelText('工人姓名')).not.toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
     expect(screen.getByText('请填写出库去向。')).toBeInTheDocument();
     expect(screen.getByLabelText('出库去向')).toHaveClass('is-invalid');
     expect(document.activeElement).toBe(screen.getByLabelText('出库去向'));
   });
 
-  it('出库选中物料后显示当前结存', async () => {
+  it('出库选中物料后显示当前结存（单位为吨）', async () => {
     const user = userEvent.setup();
     setup();
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await waitFor(() => expect(screen.getByText(/^当前结存/)).toBeInTheDocument());
     expect(screen.getByText('5.000 件')).toBeInTheDocument();
-    expect(screen.getByText('0.750 千克')).toBeInTheDocument();
+    expect(screen.getByText('0.750 吨')).toBeInTheDocument();
   });
 
   it('409 显示可用结存与不足项，并保留已填内容', async () => {
@@ -141,29 +163,28 @@ describe('MovementForm', () => {
     await fillDestination(user);
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await fillQuantity('10', '0.5');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByText('「钢丝2.0」数量不足，保存已取消')).toBeInTheDocument());
     expect(screen.getByText(/可用 5\.000 件/)).toBeInTheDocument();
     expect(screen.getByText(/超出 5\.000 件/)).toBeInTheDocument();
-    expect(screen.getByText(/重量充足/)).toBeInTheDocument();
-    expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('10.000');
-    expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('0.500');
+    expect(screen.getByText(/重量充足：可用 1\.250 吨/)).toBeInTheDocument();
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('10.000');
+    expect((screen.getByLabelText('第 1 条出库重量') as HTMLInputElement).value).toBe('0.500');
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it('出库保存并继续：保留方向、日期与出库去向，不传 workerId，清空规格行回物料框', async () => {
+  it('新建默认 2 张规格卡：只填 #1 留空 #2 直接提交单条 createMovement', async () => {
     const { api, onSaved } = setup({ direction: 'out' });
     const user = userEvent.setup();
     await fillDestination(user, '华东机械厂');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
-    await fillQuantity('2', '0.4');
-    const dateInput = screen.getByLabelText('入出库日期') as HTMLInputElement;
-    const dateBefore = dateInput.value;
-    await user.click(screen.getByRole('button', { name: '保存并继续' }));
+    await fillQuantity('2', '0.4', 0);
+    const dateBefore = (screen.getByLabelText('出库日期') as HTMLInputElement).value;
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith('continue', {
+      expect(onSaved).toHaveBeenCalledWith('save', {
         direction: 'out',
         count: 1
       })
@@ -176,25 +197,20 @@ describe('MovementForm', () => {
       quantity: '2.000',
       weightKg: '0.400'
     });
-    await waitFor(() => expect((screen.getByLabelText('物料名称') as HTMLInputElement).value).toBe(''));
-    expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('');
-    expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('');
-    expect((screen.getByLabelText('入出库日期') as HTMLInputElement).value).toBe(dateBefore);
-    expect((screen.getByLabelText('出库去向') as HTMLInputElement).value).toBe('华东机械厂');
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('物料名称')));
+    expect(api.createMovementsBatch).not.toHaveBeenCalled();
   });
 
-  it('入库保存并继续：保留方向、日期与当前工人，不传 destination', async () => {
+  it('新建默认 2 张规格卡：入库只填 #1 留空 #2 提交 workerId 且不传 destination', async () => {
     const { api, onSaved } = setup({ direction: 'in' });
     const user = userEvent.setup();
     await pickWorker(user);
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
-    await fillQuantity('2', '0.4');
-    const dateBefore = (screen.getByLabelText('入出库日期') as HTMLInputElement).value;
-    await user.click(screen.getByRole('button', { name: '保存并继续' }));
+    await fillQuantity('2', '0.4', 0);
+    const dateBefore = (screen.getByLabelText('入库日期') as HTMLInputElement).value;
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith('continue', {
+      expect(onSaved).toHaveBeenCalledWith('save', {
         direction: 'in',
         count: 1
       })
@@ -207,10 +223,26 @@ describe('MovementForm', () => {
       quantity: '2.000',
       weightKg: '0.400'
     });
-    expect((screen.getByLabelText('工人姓名') as HTMLInputElement).value).toBe('张三');
   });
 
-  it('出库多规格增行：2 行走 createMovementsBatch 并提交 destination（不传 workerId）', async () => {
+  it('半填 #2 触发校验提示并定位到缺失字段', async () => {
+    const { api } = setup({ direction: 'out' });
+    const user = userEvent.setup();
+    await fillDestination(user, '华东机械厂');
+    await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
+    await fillQuantity('2', '0.4', 0);
+    // 第 2 张卡只填物料，不填数量和重量
+    await user.type(screen.getByLabelText('第 2 条规格物料名称'), '钢丝1.6');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(screen.getByText('第 2 条规格：数量必须大于 0，且最多 3 位小数。')).toBeInTheDocument();
+    expect(screen.getByLabelText('第 2 条出库数量')).toHaveClass('is-invalid');
+    expect(document.activeElement).toBe(screen.getByLabelText('第 2 条出库数量'));
+    expect(api.createMovement).not.toHaveBeenCalled();
+    expect(api.createMovementsBatch).not.toHaveBeenCalled();
+  });
+
+  it('出库多规格：两张默认卡都填走 createMovementsBatch 并提交 destination（不传 workerId）', async () => {
     const api = createFakeApi({
       quickMaterials: vi.fn(async () => [MAT, MAT2]),
       listStock: vi.fn(async () => mkPage([mkStockRow()])),
@@ -223,14 +255,13 @@ describe('MovementForm', () => {
     const user = userEvent.setup();
     await fillDestination(user, '华东机械厂');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
-    await fillQuantity('2', '0.4');
+    await fillQuantity('2', '0.4', 0);
 
-    await user.click(screen.getByRole('button', { name: /添加一条规格/ }));
-    expect(screen.getByLabelText('第 2 条规格物料名称')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '钢丝1.6' }));
+    await user.click(screen.getByLabelText('第 2 条规格物料名称'));
+    await user.type(screen.getByLabelText('第 2 条规格物料名称'), '钢丝1.6');
     await fillQuantity('3', '0.6', 1);
 
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
       expect(api.createMovementsBatch).toHaveBeenCalledWith({
@@ -247,7 +278,7 @@ describe('MovementForm', () => {
     expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 2 });
   });
 
-  it('多规格可删除多余行，删除后回到单行', async () => {
+  it('多规格可添加和删除行，删除后回到单行', async () => {
     const api = createFakeApi({
       quickMaterials: vi.fn(async () => [MAT]),
       listStock: vi.fn(async () => mkPage([mkStockRow()])),
@@ -255,8 +286,11 @@ describe('MovementForm', () => {
     });
     setup({ api });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /添加一条规格/ }));
     expect(screen.getByLabelText('第 2 条规格物料名称')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /添加一条规格/ }));
+    expect(screen.getByLabelText('第 3 条规格物料名称')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('删除第 3 条规格'));
+    expect(screen.queryByLabelText('第 3 条规格物料名称')).not.toBeInTheDocument();
     await user.click(screen.getByLabelText('删除第 2 条规格'));
     expect(screen.queryByLabelText('第 2 条规格物料名称')).not.toBeInTheDocument();
     expect(screen.getByLabelText('物料名称')).toBeInTheDocument();
@@ -281,17 +315,16 @@ describe('MovementForm', () => {
     const chip = await screen.findByRole('button', { name: '钢丝2.0' });
     await user.click(chip);
     await fillQuantity('1', '0.2');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: '保存中…' })).toBeDisabled());
     expect(chip).toBeDisabled();
-    expect(screen.getByLabelText('物料名称')).toBeDisabled();
-    expect(screen.getByLabelText('出库数量')).toBeDisabled();
-    expect(screen.getByRole('button', { name: '保存并继续' })).toBeDisabled();
+    expect(screen.getByLabelText('第 1 条规格物料名称')).toBeDisabled();
+    expect(screen.getByLabelText('第 1 条出库数量')).toBeDisabled();
     expect(screen.getByRole('button', { name: /添加一条规格/ })).toBeDisabled();
 
     release(mkMovement());
-    await waitFor(() => expect(screen.getByRole('button', { name: '保存出库' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled());
   });
 
   it('超时提示「结果未知」且提供核对流水，不自动重试', async () => {
@@ -308,7 +341,7 @@ describe('MovementForm', () => {
     await fillDestination(user);
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await fillQuantity('1', '0.2');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByText('结果未知，请先刷新流水核对。')).toBeInTheDocument());
     expect(api.createMovement).toHaveBeenCalledTimes(1);
@@ -330,11 +363,11 @@ describe('MovementForm', () => {
     await fillDestination(user);
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await fillQuantity('4', '0.8');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByText('网络不可用，记录未保存')).toBeInTheDocument());
-    expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('4.000');
-    expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('0.800');
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('4.000');
+    expect((screen.getByLabelText('第 1 条出库重量') as HTMLInputElement).value).toBe('0.800');
     expect(api.createMovement).toHaveBeenCalledTimes(1);
     expect(onSaved).not.toHaveBeenCalled();
     expect(onRequireLogin).not.toHaveBeenCalled();
@@ -355,7 +388,7 @@ describe('MovementForm', () => {
     await fillDestination(user, '华东机械厂');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await fillQuantity('3', '0.6');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByText('登录已过期')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: '重新登录' }));
@@ -371,6 +404,12 @@ describe('MovementForm', () => {
           materialName: '钢丝2.0',
           quantity: '3.000',
           weightKg: '0.600'
+        },
+        {
+          material: null,
+          materialName: '',
+          quantity: '',
+          weightKg: ''
         }
       ]
     });
@@ -388,9 +427,9 @@ describe('MovementForm', () => {
     const { onSaved } = setup({ api, ensureMaterial });
     const user = userEvent.setup();
     await fillDestination(user, '华东机械厂');
-    await user.type(screen.getByLabelText('物料名称'), '镀锌钢丝4.0');
+    await user.type(screen.getByLabelText('第 1 条规格物料名称'), '镀锌钢丝4.0');
     await fillQuantity('1', '2');
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(ensureMaterial).toHaveBeenCalledWith('镀锌钢丝4.0'));
     await waitFor(() =>
@@ -406,14 +445,14 @@ describe('MovementForm', () => {
     );
   });
 
-  it('本地校验失败定位到物料框', async () => {
+  it('本地校验失败定位到第一张卡物料框', async () => {
     setup();
     const user = userEvent.setup();
     await fillDestination(user);
-    await user.click(screen.getByRole('button', { name: '保存出库' }));
-    expect(screen.getByText('请选择或输入物料名称。')).toBeInTheDocument();
-    expect(screen.getByLabelText('物料名称')).toHaveClass('is-invalid');
-    expect(document.activeElement).toBe(screen.getByLabelText('物料名称'));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(screen.getByText('请至少填写一条规格产量。')).toBeInTheDocument();
+    expect(screen.getByLabelText('第 1 条规格物料名称')).toHaveClass('is-invalid');
+    expect(document.activeElement).toBe(screen.getByLabelText('第 1 条规格物料名称'));
   });
 
   it('编辑出库：物料改名后按 materialId 命中结存行', async () => {
@@ -438,7 +477,7 @@ describe('MovementForm', () => {
     await waitFor(() => expect(screen.getByText('不含本条')).toBeInTheDocument());
     // 5 + 2 = 7，说明按 materialId 命中了改名后的结存行
     expect(screen.getByText('7.000 件')).toBeInTheDocument();
-    expect(screen.getByText('1.250 千克')).toBeInTheDocument();
+    expect(screen.getByText('1.250 吨')).toBeInTheDocument();
   });
 
   it('编辑出库显示修改人，结存标注「不含本条」并扣除本条', async () => {
@@ -457,13 +496,13 @@ describe('MovementForm', () => {
     setup({ mode: 'edit', direction: 'out', record });
     await waitFor(() => expect(screen.getByText('不含本条')).toBeInTheDocument());
     expect(screen.getByText('7.000 件')).toBeInTheDocument();
-    expect(screen.getByText('1.250 千克')).toBeInTheDocument();
+    expect(screen.getByText('1.250 吨')).toBeInTheDocument();
     expect(screen.getByText(/创建人/)).toBeInTheDocument();
     expect(screen.getByText('赵六')).toBeInTheDocument();
     expect(screen.getByText('钱七')).toBeInTheDocument();
     expect(screen.queryByText('u-other')).not.toBeInTheDocument();
     expect(screen.getByText(/最后修改人/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '保存修改' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
   });
 
   it('入库只输入姓名未点选下拉且存在多名同名工人时，提示按编号选择并聚焦工人框', async () => {
@@ -477,7 +516,7 @@ describe('MovementForm', () => {
     await user.type(screen.getByLabelText('工人姓名'), '张三');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await fillQuantity('1', '0.2');
-    await user.click(screen.getByRole('button', { name: '保存入库' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     expect(
       await screen.findByText('存在多名同名工人，请从下拉列表中按编号选择具体工人。')

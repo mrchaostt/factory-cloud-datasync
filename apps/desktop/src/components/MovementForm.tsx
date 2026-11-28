@@ -69,7 +69,7 @@ export interface MovementFormProps {
   actorLabel(id: string): string;
   ensureMaterial(name: string): Promise<Material | null>;
   onSaved(intent: 'save' | 'continue', summary: MovementSavedSummary): void;
-  onCancel(): void;
+  onCancel?(): void;
   onRequireLogin(draft: MovementDraft): void;
   onTimeout(): void;
 }
@@ -253,15 +253,12 @@ export function MovementForm({
   actorLabel,
   ensureMaterial,
   onSaved,
-  onCancel,
   onRequireLogin,
   onTimeout
 }: MovementFormProps) {
   const nextLineKey = useRef(0);
 
-  const [direction, setDirection] = useState<Direction>(
-    draft?.direction ?? record?.direction ?? directionProp
-  );
+  const direction: Direction = draft?.direction ?? record?.direction ?? directionProp;
   const [occurredOn, setOccurredOn] = useState(
     draft?.occurredOn ?? record?.occurredOn ?? dateISO(new Date())
   );
@@ -291,7 +288,7 @@ export function MovementForm({
         })
       ];
     }
-    return [makeLine(nextLineKey.current++)];
+    return [makeLine(nextLineKey.current++), makeLine(nextLineKey.current++)];
   });
   const [activeLineKey, setActiveLineKey] = useState(lines[0]?.key ?? 0);
   const [quick, setQuick] = useState<Material[]>([]);
@@ -322,6 +319,7 @@ export function MovementForm({
 
   const isIn = direction === 'in';
   const directionLabel = isIn ? '入库' : '出库';
+  const dateLabel = isIn ? '入库日期' : '出库日期';
 
   // 当前方向常用 Top10：chips 与下拉默认候选同源
   useEffect(() => {
@@ -413,7 +411,7 @@ export function MovementForm({
 
   const validate = (): LocalProblem | null => {
     if (!isOccurredOn(occurredOn)) {
-      return { target: { rowKey: null, field: 'occurredOn' }, message: '请选择入出库日期。' };
+      return { target: { rowKey: null, field: 'occurredOn' }, message: `请选择${dateLabel}。` };
     }
     if (direction === 'in') {
       if (!selectedWorker && !workerText.trim()) {
@@ -579,10 +577,10 @@ export function MovementForm({
           <div>
             <div className="stock-error__balance">
               <span>
-                可用结存 <b>{info.availableQuantity} 件</b> / <b>{info.availableWeightKg} 千克</b>
+                可用结存 <b>{info.availableQuantity} 件</b> / <b>{info.availableWeightKg} 吨</b>
               </span>
               <span>
-                {ownLabel} <b>{info.quantity} 件</b> / <b>{info.weightKg} 千克</b>
+                {ownLabel} <b>{info.quantity} 件</b> / <b>{info.weightKg} 吨</b>
               </span>
             </div>
             <ul className="stock-error__list">
@@ -595,8 +593,8 @@ export function MovementForm({
               <li className={weightBad ? 'is-bad' : 'is-ok'}>
                 <Icon name={weightBad ? 'alert' : 'check'} size={13} />
                 {weightBad
-                  ? `重量不足：可用 ${info.availableWeightKg} 千克，${ownLabel} ${info.weightKg} 千克，超出 ${info.gapWeightKg} 千克`
-                  : `重量充足：可用 ${info.availableWeightKg} 千克，${ownLabel} ${info.weightKg} 千克`}
+                  ? `重量不足：可用 ${info.availableWeightKg} 吨，${ownLabel} ${info.weightKg} 吨，超出 ${info.gapWeightKg} 吨`
+                  : `重量充足：可用 ${info.availableWeightKg} 吨，${ownLabel} ${info.weightKg} 吨`}
               </li>
             </ul>
             <div className="banner__msg" style={{ marginTop: 8 }}>
@@ -670,16 +668,7 @@ export function MovementForm({
     });
   }
 
-  const resetForContinue = () => {
-    const fresh = makeLine(nextLineKey.current++);
-    setLines([fresh]);
-    setActiveLineKey(fresh.key);
-    setError(null);
-    setInvalidTarget(null);
-    window.setTimeout(() => fresh.materialRef.current?.focus(), 0);
-  };
-
-  const submit = async (intent: 'save' | 'continue') => {
+  const submit = async () => {
     if (submitting) {
       return;
     }
@@ -801,10 +790,7 @@ export function MovementForm({
       }
 
       setSubmitting(false);
-      onSaved(intent, { direction, count: items.length });
-      if (intent === 'continue') {
-        resetForContinue();
-      }
+      onSaved('save', { direction, count: items.length });
     } catch (err) {
       setSubmitting(false);
       renderApiError(asApiError(err), collectDraft());
@@ -840,7 +826,7 @@ export function MovementForm({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void submit('save');
+        void submit();
       }}
     >
       <div className="form__error" aria-live="assertive">
@@ -858,47 +844,9 @@ export function MovementForm({
       </div>
 
       <div className="form__grid">
-        <div className="field">
-          <label className="field__label">
-            <span className="req">*</span>方向
-          </label>
-          <div className="seg">
-            <button
-              type="button"
-              className={`seg__btn${isIn ? ' is-active' : ''}`}
-              data-dir="in"
-              aria-pressed={isIn}
-              disabled={submitting}
-              onClick={() => {
-                if (!submitting && direction !== 'in') {
-                  setDirection('in');
-                }
-              }}
-            >
-              <Icon name="arrowIn" size={13} />
-              入库
-            </button>
-            <button
-              type="button"
-              className={`seg__btn${!isIn ? ' is-active' : ''}`}
-              data-dir="out"
-              aria-pressed={!isIn}
-              disabled={submitting}
-              onClick={() => {
-                if (!submitting && direction !== 'out') {
-                  setDirection('out');
-                }
-              }}
-            >
-              <Icon name="arrowOut" size={13} />
-              出库
-            </button>
-          </div>
-        </div>
-
-        <div className="field">
+        <div className="field form__row--full">
           <label className="field__label" htmlFor="movement-date">
-            <span className="req">*</span>入出库日期
+            <span className="req">*</span>{dateLabel}
           </label>
           <input
             id="movement-date"
@@ -906,7 +854,7 @@ export function MovementForm({
             className={`input${invalidTarget?.field === 'occurredOn' ? ' is-invalid' : ''}`}
             type="date"
             value={occurredOn}
-            aria-label="入出库日期"
+            aria-label={dateLabel}
             disabled={submitting}
             onChange={(event) => setOccurredOn(event.target.value)}
           />
@@ -940,13 +888,6 @@ export function MovementForm({
                 void createWorker(keyword);
               }}
             />
-            <div className="field__hint">
-              {selectedWorker
-                ? `已选工人：${selectedWorker.name} · #${selectedWorker.id.slice(0, 4)} · 创建于 ${shortDateTime(
-                    selectedWorker.createdAt
-                  )}`
-                : '输入姓名实时搜索在厂工人；没有该工人时可在下拉底部快捷新建（允许重名）。'}
-            </div>
           </div>
         ) : (
           <div className="field form__row--full">
@@ -1035,7 +976,7 @@ export function MovementForm({
                   data-line-key={line.key}
                 >
                   <div className="line-card__head">
-                    <span className="line-card__index">规格 {index + 1}</span>
+                    <span className="line-card__index">规格 #{index + 1}</span>
                     {mode === 'create' && multipleLines ? (
                       <button
                         type="button"
@@ -1164,7 +1105,7 @@ export function MovementForm({
                             }
                           }}
                         />
-                        <span className="unit-field__suffix">千克</span>
+                        <span className="unit-field__suffix">吨</span>
                       </div>
                     </div>
                   </div>
@@ -1216,25 +1157,8 @@ export function MovementForm({
               ? '同一去向可录多条规格；保存成功后自动刷新流水与结存'
               : '同一工人可录多条规格；保存成功后自动刷新流水与结存'}
         </div>
-        <button type="button" className="btn btn--ghost" disabled={submitting} onClick={onCancel}>
-          取消
-        </button>
-        {mode === 'create' ? (
-          <button
-            type="button"
-            className="btn"
-            disabled={submitting}
-            onClick={() => void submit('continue')}
-          >
-            保存并继续
-          </button>
-        ) : null}
         <button type="submit" className="btn btn--primary" disabled={submitting}>
-          {submitting
-            ? '保存中…'
-            : mode === 'edit'
-              ? '保存修改'
-              : `保存${directionLabel}`}
+          {submitting ? '保存中…' : '保存'}
         </button>
       </div>
     </form>
