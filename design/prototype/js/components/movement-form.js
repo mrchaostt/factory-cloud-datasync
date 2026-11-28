@@ -93,7 +93,7 @@ window.Proto = window.Proto || {};
       direction: draft.direction || opts.direction || base.direction || 'in',
       occurredOn: draft.occurredOn || base.occurredOn || opts.today,
       worker: initialWorker,
-      destination: draft.destination !== undefined ? draft.destination : (base.destination || '')
+      destination: draft.destination != null ? String(draft.destination) : (base.destination || '')
     };
 
     let submitting = false;
@@ -115,6 +115,8 @@ window.Proto = window.Proto || {};
       if (submitting || state.direction === next) return;
       state.direction = next;
       dirty = true;
+      P.dom.clear(errorSlot);
+      clearInvalid();
       sync();
     }
     segIn.addEventListener('click', function () { setDirection('in'); });
@@ -211,7 +213,7 @@ window.Proto = window.Proto || {};
     }
 
     /* ---------- 规格明细行 ---------- */
-    const rowsContainer = h('div', { class: 'mf-lines' });
+    const rowsContainer = h('div', { class: 'lines' });
     const addLineBtn = h('button', {
       class: 'btn btn--ghost mf-add-btn',
       type: 'button',
@@ -304,12 +306,12 @@ window.Proto = window.Proto || {};
         markChips();
       });
 
-      const balanceSlot = h('div', { class: 'mf-line__balance' });
-      const idxLabel = h('span', { class: 'mf-line__idx' }, '规格 #' + (index + 1));
+      const balanceSlot = h('div', { class: 'line-card__balance' });
+      const idxLabel = h('span', { class: 'line-card__index' }, '规格 #' + (index + 1));
       const qtyLabel = h('label', { class: 'field__label' }, '数量');
       const weightLabel = h('label', { class: 'field__label' }, '重量');
       const removeBtn = h('button', {
-        class: 'icon-btn icon-btn--danger mf-line__del',
+        class: 'icon-btn icon-btn--danger',
         type: 'button',
         title: '删除这一行',
         'aria-label': '删除这一行',
@@ -326,11 +328,11 @@ window.Proto = window.Proto || {};
         }
       }, icon('trash', 14));
 
-      const lineHead = h('div', { class: 'mf-line__head' }, [idxLabel, removeBtn]);
-      const el = h('div', { class: 'mf-line' }, [
+      const lineHead = h('div', { class: 'line-card__head' }, [idxLabel, removeBtn]);
+      const el = h('div', { class: 'line-card' }, [
         lineHead,
-        h('div', { class: 'mf-line__grid' }, [
-          h('div', { class: 'field mf-line__mat' }, [
+        h('div', { class: 'line-card__grid' }, [
+          h('div', { class: 'field' }, [
             h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '物料']),
             selector.el
           ]),
@@ -532,7 +534,7 @@ window.Proto = window.Proto || {};
         occurredOn: state.occurredOn,
         worker: state.worker ? Object.assign({}, state.worker) : null,
         workerId: state.direction === 'in' && state.worker ? state.worker.id : null,
-        destination: state.direction === 'out' ? state.destination.trim() : null,
+        destination: state.direction === 'out' ? String(state.destination || '').trim() : null,
         materialName: first.materialName,
         quantity: first.quantity,
         weightKg: first.weightKg,

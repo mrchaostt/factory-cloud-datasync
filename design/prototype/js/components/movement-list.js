@@ -35,6 +35,12 @@ window.Proto = window.Proto || {};
           h('span', { class: 'm-card__name' }, item.materialName),
           h('span', { class: 'm-card__date' }, item.occurredOn.slice(5))
         ]),
+        h('div', { class: 'm-card__party' }, [
+          icon(isIn ? 'users' : 'info', 12),
+          isIn
+            ? ('工人：' + (item.workerName || '—'))
+            : ('去向：' + (item.destination || '—'))
+        ]),
         h('div', { class: 'm-card__nums' }, [
           h('div', null, [
             h('div', { class: 'm-card__num-label' }, (isIn ? '入库' : '出库') + '数量'),
@@ -45,9 +51,6 @@ window.Proto = window.Proto || {};
             h('div', { class: 'm-card__num-value' }, [item.weightKg, ' 千克'])
           ])
         ]),
-        h('div', { class: 'm-card__party' }, isIn
-          ? ('工人：' + (item.workerName || '—'))
-          : ('去向：' + (item.destination || '—'))),
         h('div', { class: 'm-card__foot' }, [
           icon('user', 12),
           '创建人 ' + item.createdByName,

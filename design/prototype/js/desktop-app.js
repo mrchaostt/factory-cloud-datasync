@@ -348,10 +348,10 @@ window.Proto = window.Proto || {};
       { key: 'home', label: '首页', icon: 'home' },
       { key: 'movements', label: '流水', icon: 'list' },
       { key: 'stock', label: '结存', icon: 'box' },
-      { key: 'workers', label: '工人', icon: 'users' }
+      { key: 'workers', label: '工人', icon: 'user' }
     ];
     if (user.role === 'viewer') {
-      navDefs.push({ key: 'accounts', label: '账号', icon: 'shield' });
+      navDefs.push({ key: 'accounts', label: '账号', icon: 'lock' });
     }
     const navButtons = {};
 
@@ -379,14 +379,14 @@ window.Proto = window.Proto || {};
           h('span', { class: 'avatar' }, String(user.displayName).slice(0, 1)),
           h('div', null, [
             h('div', { class: 'side-user__name' }, user.displayName),
-            h('div', { class: 'side-user__role' }, (user.role === 'editor' ? '录入员' : '老板') + ' · ' + user.role)
+            h('div', { class: 'side-user__role' }, (user.role === 'editor' ? '录入员' : '查看员') + ' · ' + user.role)
           ])
         ]),
         h('button', {
-          class: 'side-pwd',
+          class: 'side-logout',
           type: 'button',
           onClick: openChangePasswordModal
-        }, [icon('key', 13), '修改密码']),
+        }, '修改密码'),
         h('button', {
           class: 'side-logout',
           type: 'button',
@@ -396,7 +396,7 @@ window.Proto = window.Proto || {};
             renderLogin();
           }
         }, '退出登录'),
-        h('div', { class: 'side-note' }, '演示数据 · 非真实业务数据')
+        h('div', { class: 'side-note' }, '数据以云端为唯一来源（演示数据）')
       ])
     ]);
 
@@ -936,9 +936,20 @@ window.Proto = window.Proto || {};
 
   /* ================= 工人管理与入库产量统计 ================= */
 
+  function shortDateTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(0, 16);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return mm + '-' + dd + ' ' + hh + ':' + mi;
+  }
+
   async function renderWorkers() {
     const ticket = ++renderTicket;
-    chrome('工人', '管理在厂/离厂工人，按工人查询纯入库产量统计（不含出库）');
+    chrome('工人', '工人主数据维护 · 按人查看成品规格产量，便于核算工资');
     dom.clear(refs.viewEl).appendChild(loadingNode());
     updateStamp();
 
@@ -955,84 +966,109 @@ window.Proto = window.Proto || {};
     }
     if (ticket !== renderTicket || app.page !== 'workers') return;
 
-    if (!workerState.selectedId || !workers.some(function (w) { return w.id === workerState.selectedId; })) {
-      workerState.selectedId = workers.length ? workers[0].id : null;
+    if (workerState.selectedId && !workers.some(function (w) { return w.id === workerState.selectedId; })) {
+      workerState.selectedId = null;
     }
-
-    const searchInput = h('input', {
-      class: 'input',
-      type: 'search',
-      value: workerState.keyword,
-      placeholder: '搜索工人姓名或编号',
-      onInput: function (ev) { workerState.keyword = ev.target.value; },
-      onKeydown: function (ev) { if (ev.key === 'Enter') renderWorkers(); }
-    });
 
     const inactiveCb = h('input', {
       type: 'checkbox',
       checked: workerState.includeInactive,
+      'aria-label': '显示已离厂',
       onChange: function (ev) {
         workerState.includeInactive = ev.target.checked;
         renderWorkers();
       }
     });
 
-    const detailHost = h('div', { class: 'card' });
+    const pageActions = h('div', { class: 'page-actions' }, [
+      h('label', { class: 'check-inline' }, [inactiveCb, '显示已离厂']),
+      h('span', { class: 'page-actions__hint' }, '共 ' + workers.length + ' 名工人'),
+      h('span', { class: 'page-actions__spacer' }),
+      h('button', {
+        class: 'btn btn--primary',
+        type: 'button',
+        onClick: openCreateWorkerModal
+      }, [icon('plus', 14), '新增工人'])
+    ]);
 
-    const listCard = h('div', { class: 'card' }, [
-      h('div', { class: 'workers-list__head' }, [
-        h('div', { class: 'workers-list__bar' }, [
-          searchInput,
-          h('button', { class: 'btn', type: 'button', onClick: function () { renderWorkers(); } }, '查'),
-          h('button', { class: 'btn btn--primary', type: 'button', onClick: openCreateWorkerModal }, [icon('plus', 13), '新增'])
-        ]),
-        h('label', { class: 'workers-list__toggle' }, [inactiveCb, '显示已离厂'])
-      ]),
-      h('div', { class: 'workers-list__items' }, workers.length
-        ? workers.map(function (w) {
-          return h('div', {
-            class: 'worker-row' + (w.id === workerState.selectedId ? ' is-active' : ''),
+    const search = C.searchBar({
+      keyword: workerState.keyword,
+      fields: ['keyword'],
+      placeholder: '搜索工人姓名',
+      onSubmit: function (values) {
+        workerState.keyword = values.keyword;
+        renderWorkers();
+      },
+      onReset: function () {
+        workerState.keyword = '';
+        renderWorkers();
+      }
+    });
+
+    const listBody = workers.length
+      ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
+        h('thead', null, h('tr', null, [
+          h('th', null, '姓名'),
+          h('th', null, '状态'),
+          h('th', null, '创建时间'),
+          h('th', { class: 'num' }, '操作')
+        ])),
+        h('tbody', null, workers.map(function (w) {
+          return h('tr', {
+            class: 'worker-row' + (w.id === workerState.selectedId ? ' is-selected' : ''),
             onClick: function () {
               workerState.selectedId = w.id;
               renderWorkers();
             }
           }, [
-            h('div', { class: 'worker-row__main' }, [
-              h('div', { class: 'worker-row__name' }, [
-                w.name,
-                w.active ? null : h('span', { class: 'tag tag--muted' }, '已离厂')
-              ]),
-              h('div', { class: 'worker-row__id' }, '#' + w.id)
-            ]),
-            h('div', { class: 'worker-row__actions' }, [
+            h('td', null, h('div', { class: 'table__person' }, [
+              h('span', { class: 'avatar-xs' }, String(w.name).slice(0, 1)),
+              h('span', { class: 'col-name', title: w.name }, w.name),
+              h('span', { class: 'worker-row__id' }, '#' + w.id)
+            ])),
+            h('td', null, h('span', { class: 'tag ' + (w.active ? 'tag--in' : 'tag--muted') }, w.active ? '在厂' : '已离厂')),
+            h('td', { class: 'col-muted' }, shortDateTime(w.createdAt)),
+            h('td', null, h('div', { class: 'table__actions' }, [
               h('button', {
-                class: 'btn btn--ghost',
+                class: 'btn btn--sm',
                 type: 'button',
                 onClick: function (ev) { ev.stopPropagation(); openRenameWorkerModal(w); }
               }, '改名'),
               h('button', {
-                class: 'btn btn--ghost',
+                class: 'btn btn--sm' + (w.active ? ' btn--ghost' : ''),
                 type: 'button',
                 onClick: function (ev) { ev.stopPropagation(); toggleWorkerActive(w); }
-              }, w.active ? '离厂' : '恢复')
-            ])
+              }, w.active ? '标记离厂' : '恢复在厂')
+            ]))
           ]);
-        })
-        : [C.emptyState({ title: '暂无工人', description: '点击「新增」添加在厂工人。' })])
-    ]);
+        }))
+      ]))
+      : C.emptyState({
+        title: workerState.keyword ? '没有匹配的工人' : '暂无在厂工人',
+        description: workerState.keyword
+          ? '试试更换关键字，或勾选「显示已离厂」查看历史工人。'
+          : '新增工人后即可在录入单据时按姓名选择。'
+      });
 
-    dom.clear(refs.viewEl).appendChild(h('div', { class: 'workers-layout' }, [listCard, detailHost]));
+    const listCard = h('div', { class: 'card' }, [search, listBody]);
+    const detailHost = h('div', { class: workerState.selectedId ? 'card worker-detail' : 'card worker-detail__placeholder' });
+
+    dom.clear(refs.viewEl);
+    refs.viewEl.appendChild(pageActions);
+    refs.viewEl.appendChild(listCard);
+    refs.viewEl.appendChild(detailHost);
     updateStamp();
 
     if (workerState.selectedId) {
       loadWorkerDetail(detailHost, workerState.selectedId, ticket);
     } else {
-      detailHost.appendChild(C.emptyState({ title: '未选择工人', description: '在左侧选择一位工人查看其入库产量统计。' }));
+      detailHost.appendChild(icon('user', 18));
+      detailHost.appendChild(document.createTextNode('点击上方任意工人，查看其名下的成品规格产量汇总与流水明细。'));
     }
   }
 
   async function loadWorkerDetail(host, workerId, ticket) {
-    dom.clear(host).appendChild(loadingNode('加载工人产量…'));
+    dom.clear(host).appendChild(loadingNode('正在按规格汇总产量…'));
     let data;
     try {
       data = await store.getWorkerProduction(workerId, { from: workerState.from, to: workerState.to });
@@ -1044,88 +1080,96 @@ window.Proto = window.Proto || {};
     if (ticket !== renderTicket || app.page !== 'workers') return;
 
     const fromInput = h('input', {
-      class: 'input', type: 'date', value: workerState.from, 'aria-label': '开始日期',
+      class: 'input', type: 'date', value: workerState.from, 'aria-label': '产量开始日期',
       onChange: function (ev) { workerState.from = ev.target.value; }
     });
     const toInput = h('input', {
-      class: 'input', type: 'date', value: workerState.to, 'aria-label': '结束日期',
+      class: 'input', type: 'date', value: workerState.to, 'aria-label': '产量结束日期',
       onChange: function (ev) { workerState.to = ev.target.value; }
     });
+
+    const rangeHint = workerState.from && workerState.to
+      ? (workerState.from + ' ~ ' + workerState.to)
+      : workerState.from
+        ? (workerState.from + ' 起')
+        : workerState.to
+          ? ('截至 ' + workerState.to)
+          : '全部日期';
 
     const summaryTable = data.summary.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
         h('thead', null, h('tr', null, [
-          h('th', null, '成品规格（物料名称）'),
-          h('th', { class: 'num' }, '入库笔数'),
+          h('th', null, '成品规格（物料）'),
+          h('th', { class: 'num' }, '笔数'),
           h('th', { class: 'num' }, '入库数量（件）'),
           h('th', { class: 'num' }, '入库重量（千克）')
         ])),
         h('tbody', null, data.summary.map(function (row) {
           return h('tr', null, [
-            h('td', { class: 'col-name' }, row.materialName),
+            h('td', { class: 'col-name', title: row.materialName }, row.materialName),
             h('td', { class: 'num' }, String(row.recordCount)),
             h('td', { class: 'num' }, row.inQuantity),
             h('td', { class: 'num' }, row.inWeightKg)
           ]);
         }))
       ]))
-      : C.emptyState({ title: '该区间暂无入库产量', description: '入库流水关联该工人后会自动计入产量。' });
+      : C.emptyState({
+        title: '该工人在此区间没有入库产量记录',
+        description: '可调整日期区间，或点击「清空筛选」查看全部历史。'
+      });
 
     const itemsTable = data.items.length
-      ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
-        h('thead', null, h('tr', null, [
-          h('th', null, '日期'),
-          h('th', null, '物料名称'),
-          h('th', { class: 'num' }, '入库数量（件）'),
-          h('th', { class: 'num' }, '入库重量（千克）')
-        ])),
-        h('tbody', null, data.items.map(function (it) {
-          return h('tr', null, [
-            h('td', { class: 'col-muted' }, it.occurredOn),
-            h('td', { class: 'col-name' }, it.materialName),
-            h('td', { class: 'num' }, it.quantity),
-            h('td', { class: 'num' }, it.weightKg)
-          ]);
-        }))
-      ]))
-      : h('div', { class: 'field__hint' }, '无入库明细');
+      ? C.movementTable({ items: data.items, readOnly: true })
+      : C.emptyState({ title: '没有对应的流水明细' });
 
     dom.clear(host);
-    host.appendChild(h('div', { class: 'worker-detail__head' }, [
-      h('div', null, [
-        h('div', { class: 'worker-detail__title' }, [
-          data.worker.name + ' (#' + data.worker.id + ')',
-          ' ',
-          h('span', { class: 'tag ' + (data.worker.active ? 'tag--in' : 'tag--muted') }, data.worker.active ? '在厂' : '已离厂')
-        ]),
-        h('div', { class: 'worker-detail__sub' },
-          '入库产量统计（仅记录入库产量，不含出库）· 合计 ' + data.totals.recordCount + ' 笔 / ' +
-          data.totals.inQuantity + ' 件 / ' + data.totals.inWeightKg + ' 千克')
-      ]),
-      h('div', { class: 'worker-detail__range' }, [
-        fromInput,
-        h('span', null, '至'),
-        toInput,
+    host.appendChild(h('div', { class: 'card__head' }, [
+      h('div', { class: 'card__title' }, '入库产量统计（仅记录入库产量，不含出库）'),
+      h('span', { class: 'card__hint' }, data.worker.name + ' · #' + data.worker.id + ' · ' + (data.worker.active ? '在厂' : '已离厂')),
+      h('span', { class: 'page-actions__spacer' }),
+      h('button', {
+        class: 'icon-btn',
+        type: 'button',
+        'aria-label': '关闭工人统计',
+        onClick: function () {
+          workerState.selectedId = null;
+          renderWorkers();
+        }
+      }, icon('close', 15))
+    ]));
+
+    host.appendChild(h('div', { class: 'worker-filters' }, [
+      h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '开始日期'), fromInput]),
+      h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '结束日期'), toInput]),
+      h('div', { class: 'worker-filters__actions' }, [
         h('button', {
-          class: 'btn btn--primary', type: 'button',
-          onClick: function () { loadWorkerDetail(host, workerId, ticket); }
-        }, '筛选'),
-        h('button', {
-          class: 'btn btn--ghost', type: 'button',
+          class: 'btn', type: 'button',
           onClick: function () {
             workerState.from = '';
             workerState.to = '';
             loadWorkerDetail(host, workerId, ticket);
           }
-        }, '清空')
+        }, '清空筛选'),
+        h('button', {
+          class: 'btn btn--primary', type: 'button',
+          onClick: function () { loadWorkerDetail(host, workerId, ticket); }
+        }, '查询')
       ])
     ]));
+
     host.appendChild(h('div', { class: 'worker-detail__section' }, [
-      h('h3', null, '按成品规格汇总'),
+      h('div', { class: 'worker-detail__title' }, [
+        '成品规格产量汇总',
+        h('span', { class: 'card__hint' }, rangeHint + ' · 仅入库 · ' + data.summary.length + ' 种规格')
+      ]),
       summaryTable
     ]));
+
     host.appendChild(h('div', { class: 'worker-detail__section' }, [
-      h('h3', null, '入库明细（' + data.items.length + ' 条）'),
+      h('div', { class: 'worker-detail__title' }, [
+        '流水明细',
+        h('span', { class: 'card__hint' }, '共 ' + data.items.length + ' 条')
+      ]),
       itemsTable
     ]));
   }
@@ -1218,7 +1262,7 @@ window.Proto = window.Proto || {};
 
   async function renderAccounts() {
     const ticket = ++renderTicket;
-    chrome('账号管理', '老板（viewer）专属：新增账号、切换角色、启停账号、重置密码');
+    chrome('账号', '账号列表 / 新增 / 角色与启停 / 重置密码（仅老板可见）');
     dom.clear(refs.viewEl).appendChild(loadingNode());
     updateStamp();
 
@@ -1233,7 +1277,7 @@ window.Proto = window.Proto || {};
     if (ticket !== renderTicket || app.page !== 'accounts') return;
 
     const actions = h('div', { class: 'page-actions' }, [
-      h('span', { class: 'page-actions__hint' }, '共 ' + list.length + ' 个账号 · 至少需保留 1 个启用中的老板（viewer）'),
+      h('span', { class: 'page-actions__hint' }, '共 ' + list.length + ' 个账号'),
       h('span', { class: 'page-actions__spacer' }),
       h('button', {
         class: 'btn btn--primary',
@@ -1248,32 +1292,42 @@ window.Proto = window.Proto || {};
         h('th', null, '显示名'),
         h('th', null, '角色'),
         h('th', null, '状态'),
+        h('th', null, '创建时间'),
         h('th', { class: 'num' }, '操作')
       ])),
       h('tbody', null, list.map(function (u) {
-        const nextRole = u.role === 'viewer' ? 'editor' : 'viewer';
+        const roleSel = h('select', {
+          class: 'select account-role',
+          'aria-label': '角色 ' + u.username,
+          onChange: async function (ev) {
+            const nextRole = ev.target.value;
+            try {
+              await store.updateUser(u.id, { role: nextRole });
+              toast('已把「' + u.username + '」设为' + (nextRole === 'viewer' ? '查看员' : '录入员'));
+              renderAccounts();
+            } catch (err) {
+              setBanner({ tone: 'warn', title: '无法切换角色', message: err.message });
+              renderAccounts();
+            }
+          }
+        }, [
+          h('option', { value: 'editor', selected: u.role === 'editor' }, '录入员'),
+          h('option', { value: 'viewer', selected: u.role === 'viewer' }, '查看员')
+        ]);
         return h('tr', null, [
           h('td', { class: 'col-name' }, u.username),
           h('td', null, u.displayName),
-          h('td', null, h('span', { class: 'tag ' + (u.role === 'viewer' ? 'tag--brand' : 'tag--muted') },
-            u.role === 'viewer' ? '老板 · viewer' : '录入员 · editor')),
-          h('td', null, h('span', { class: 'tag ' + (u.enabled ? 'tag--in' : 'tag--muted') }, u.enabled ? '启用' : '已停用')),
+          h('td', null, roleSel),
+          h('td', null, h('span', { class: 'tag ' + (u.enabled ? 'tag--in' : 'tag--muted') }, u.enabled ? '启用' : '停用')),
+          h('td', { class: 'col-muted' }, shortDateTime(u.createdAt)),
           h('td', null, h('div', { class: 'table__actions' }, [
             h('button', {
-              class: 'btn btn--ghost',
+              class: 'btn btn--sm',
               type: 'button',
-              onClick: async function () {
-                try {
-                  await store.updateUser(u.id, { role: nextRole });
-                  toast('已切换「' + u.username + '」角色为 ' + (nextRole === 'viewer' ? '老板' : '录入员'));
-                  renderAccounts();
-                } catch (err) {
-                  setBanner({ tone: 'warn', title: '无法切换角色', message: err.message });
-                }
-              }
-            }, u.role === 'viewer' ? '改为录入员' : '设为老板'),
+              onClick: function () { openResetPasswordModal(u); }
+            }, '重置密码'),
             h('button', {
-              class: 'btn btn--ghost',
+              class: 'btn btn--sm' + (u.enabled ? ' btn--ghost' : ''),
               type: 'button',
               onClick: async function () {
                 try {
@@ -1284,12 +1338,7 @@ window.Proto = window.Proto || {};
                   setBanner({ tone: 'warn', title: '无法修改状态', message: err.message });
                 }
               }
-            }, u.enabled ? '停用' : '启用'),
-            h('button', {
-              class: 'btn btn--ghost',
-              type: 'button',
-              onClick: function () { openResetPasswordModal(u); }
-            }, '重置密码')
+            }, u.enabled ? '停用' : '启用')
           ]))
         ]);
       }))
@@ -1305,26 +1354,26 @@ window.Proto = window.Proto || {};
     const usernameInput = h('input', { class: 'input', type: 'text', placeholder: '例如：editor03' });
     const displayInput = h('input', { class: 'input', type: 'text', placeholder: '例如：孙师傅' });
     const roleSelect = h('select', { class: 'select' }, [
-      h('option', { value: 'editor', selected: true }, '录入员（editor）'),
-      h('option', { value: 'viewer' }, '老板（viewer）')
+      h('option', { value: 'editor', selected: true }, '录入员（可录入/修改流水）'),
+      h('option', { value: 'viewer' }, '查看员（老板，可看全部并可登手机端）')
     ]);
-    const pwdInput = h('input', { class: 'input', type: 'password', placeholder: '至少 8 位初始密码' });
+    const pwdInput = h('input', { class: 'input', type: 'password', placeholder: '至少 8 位' });
     const errSlot = h('div', null);
 
     C.modal.open(overlay, {
       title: '新增账号',
-      width: '480px',
+      width: '460px',
       body: h('div', { class: 'form' }, [
         errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '用户名'), usernameInput]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '显示名'), displayInput]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '角色'), roleSelect]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '初始密码（≥8位）'), pwdInput])
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '用户名']), usernameInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '显示名']), displayInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '角色']), roleSelect]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '初始密码']), pwdInput])
       ]),
       actions: [
         { label: '取消', tone: 'ghost' },
         {
-          label: '创建账号',
+          label: '确认新增',
           tone: 'primary',
           onClick: async function (close) {
             dom.clear(errSlot);
@@ -1336,10 +1385,10 @@ window.Proto = window.Proto || {};
                 password: pwdInput.value
               });
               close();
-              toast('已创建账号「' + created.username + '」');
+              toast('已新增账号「' + created.username + '」');
               renderAccounts();
             } catch (err) {
-              errSlot.appendChild(C.banner({ tone: 'danger', title: '创建失败', message: err.message }));
+              errSlot.appendChild(C.banner({ tone: 'danger', title: '保存失败', message: err.message }));
             }
           }
         }
