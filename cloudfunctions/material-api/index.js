@@ -451,8 +451,8 @@ function base64UrlJson(value) {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 }
 
-function signToken(userId) {
-  const nowMs = Date.now();
+function signToken(userId, issuedAtMs = Date.now()) {
+  const nowMs = issuedAtMs;
   const now = Math.floor(nowMs / 1000);
   const encoded = [
     base64UrlJson({ alg: 'HS256', typ: 'JWT' }),
@@ -599,9 +599,9 @@ async function authenticate(req, store) {
   if (!user || user.enabled !== true) {
     throw unauthorized();
   }
+  assertTokenNotStale(payload, user);
   const clientType = requestClientType(req);
   assertMobileRole(clientType, user, '手机端仅限老板账号（viewer）访问。');
-  assertTokenNotStale(payload, user);
   return { id: user.id, displayName: user.display_name, role: user.role };
 }
 
@@ -748,8 +748,9 @@ async function handleLogin(req, res, store) {
   // 手机端只允许老板（viewer）登录；body.client 与请求头任一命中 mobile 即生效
   const clientType = requestClientType(req, body);
   assertMobileRole(clientType, user, '手机端仅限老板账号（viewer）登录。');
+  const iatMs = Math.max(Date.now(), passwordUpdatedAtMs(user.password_updated_at) ?? 0);
   sendData(res, 200, {
-    token: signToken(user.id),
+    token: signToken(user.id, iatMs),
     user: { id: user.id, displayName: user.display_name, role: user.role },
   });
 }
@@ -986,9 +987,6 @@ async function handleChangePassword(req, res, store) {
     issues.push({ field: 'newPassword', message: passwordMessage });
   }
   if (issues.length > 0) {
-    if (issues[0].field === 'newPassword') {
-      throw validationError(issues[0].message, { field: 'newPassword', issues });
-    }
     throwValidationIssues(issues);
   }
 

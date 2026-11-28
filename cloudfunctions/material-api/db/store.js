@@ -110,7 +110,11 @@ export function createStore(db) {
 
     async findActiveUser(userId) {
       const { rows } = await query(
-        `select id, display_name, role, enabled, password_updated_at
+        `select id,
+                display_name,
+                role,
+                enabled,
+                to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
           where id = ${uuidLiteral(userId)}`,
       );
@@ -119,7 +123,12 @@ export function createStore(db) {
 
     async findUserForLogin(username) {
       const { rows } = await query(
-        `select id, password_hash, display_name, role, enabled, password_updated_at
+        `select id,
+                password_hash,
+                display_name,
+                role,
+                enabled,
+                to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
           where username = ${literal(username)}`,
       );
@@ -128,7 +137,9 @@ export function createStore(db) {
 
     async findUserCredentials(userId) {
       const { rows } = await query(
-        `select id, password_hash, password_updated_at
+        `select id,
+                password_hash,
+                to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
           where id = ${uuidLiteral(userId)}`,
       );
@@ -434,15 +445,24 @@ export function createStore(db) {
       const nextRole = role === undefined ? 'null::text' : `${literal(role)}::text`;
       const nextEnabled = enabled === undefined ? 'null::boolean' : `${literal(enabled)}::boolean`;
       const { rows } = await query(
-        `with target as (
+        `with locked as materialized (
            select u.id,
                   u.role,
-                  u.enabled,
+                  u.enabled
+             from users u
+            where u.id = ${uuidLiteral(userId)}
+               or (u.role = 'viewer' and u.enabled = true)
+            order by u.id
+              for update
+         ), target as (
+           select l.id,
+                  l.role,
+                  l.enabled,
                   ${nextDisplayName} as next_display_name,
                   ${nextRole} as next_role,
                   ${nextEnabled} as next_enabled
-             from users u
-            where u.id = ${uuidLiteral(userId)}
+             from locked l
+            where l.id = ${uuidLiteral(userId)}
          ), decision as (
            select case
                     when not exists (select 1 from target) then 'not_found'
@@ -457,7 +477,7 @@ export function createStore(db) {
                          )
                          and not exists (
                            select 1
-                             from users other
+                             from locked other
                             where other.id <> t.id
                               and other.enabled = true
                               and other.role = 'viewer'

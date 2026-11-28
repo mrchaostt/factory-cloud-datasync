@@ -1342,6 +1342,39 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(inactiveCreate.status, 400);
     assert.equal(inactiveCreate.body.error.details.field, 'workerId');
 
+    // PATCH /movements/:id 修改 workerId：切换在职工人更新快照、传离厂工人 400、传 null 清除
+    const patchTarget = await createMovement(editorToken, {
+      direction: 'in',
+      occurredOn: day.m1,
+      materialId: matA.id,
+      workerId: defaultWorkerId,
+      quantity: '2',
+      weightKg: '4',
+    });
+    assert.equal(patchTarget.status, 201, patchTarget.text);
+    const switchedWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { workerId: otherWorker.id },
+    });
+    assert.equal(switchedWorker.status, 200, switchedWorker.text);
+    assert.equal(switchedWorker.body.data.workerId, otherWorker.id);
+    assert.equal(switchedWorker.body.data.workerName, '钱辅助');
+
+    const patchInactiveWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { workerId: prodWorker.id },
+    });
+    assert.equal(patchInactiveWorker.status, 400);
+    assert.equal(patchInactiveWorker.body.error.details.field, 'workerId');
+
+    const clearedWorker = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
+      token: editorToken,
+      body: { workerId: null },
+    });
+    assert.equal(clearedWorker.status, 200, clearedWorker.text);
+    assert.equal(clearedWorker.body.data.workerId, null);
+    assert.equal(clearedWorker.body.data.workerName, null);
+
     // GET /workers/:id/production：全量 + 日期/方向过滤
     const prodAll = await request('GET', `/workers/${prodWorker.id}/production`, { token: viewerToken });
     assert.equal(prodAll.status, 200, prodAll.text);
@@ -1525,6 +1558,33 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       { token: viewerToken, body: { newPassword: 'reset-pass-3' } },
     );
     assert.equal(resetMissing.status, 404);
+
+    // 停用非最后账号：旧 Token 立刻 401，且重新启用后停用前旧 Token 仍 401
+    await new Promise((ok) => setTimeout(ok, 15));
+    const disabledClerk = await request('PATCH', `/users/${clerk.id}`, {
+      token: viewerToken,
+      body: { enabled: false },
+    });
+    assert.equal(disabledClerk.status, 200, disabledClerk.text);
+    assert.equal(disabledClerk.body.data.enabled, false);
+    assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
+
+    const reenabledClerk = await request('PATCH', `/users/${clerk.id}`, {
+      token: viewerToken,
+      body: { enabled: true },
+    });
+    assert.equal(reenabledClerk.status, 200, reenabledClerk.text);
+    assert.equal(reenabledClerk.body.data.enabled, true);
+    assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
+
+    // 双 viewer 并发停用/降级：只允许成功 1 个，另 1 个 400（防 Write Skew）
+    const [r1, r2] = await Promise.all([
+      request('PATCH', `/users/${viewerRow.id}`, { token: viewerToken, body: { enabled: false } }),
+      request('PATCH', `/users/${clerk.id}`, { token: viewerToken, body: { role: 'editor' } }),
+    ]);
+    assert.deepEqual([r1.status, r2.status].sort((a, b) => a - b), [200, 400]);
+    const rejected = r1.status === 400 ? r1 : r2;
+    assert.equal(rejected.body.error.message, '至少需要保留一个启用的老板账号。');
   });
 
   await t.test('健康检查：数据库连通且不泄露环境信息', async () => {
