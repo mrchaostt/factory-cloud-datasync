@@ -7,4 +7,6 @@ export type SearchDirection = Direction | '';
 export interface SearchValues {
   keyword: string;
   direction: SearchDirection;
+  from: string;
+  to: string;
 }

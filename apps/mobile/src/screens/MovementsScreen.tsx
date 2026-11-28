@@ -26,16 +26,23 @@ function Separator() {
 }
 
 export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
-  const [filters, setFilters] = useState<SearchValues>({ keyword: '', direction: '' });
+  const [filters, setFilters] = useState<SearchValues>({
+    keyword: '',
+    direction: '',
+    from: '',
+    to: '',
+  });
   const [searchTick, setSearchTick] = useState(0);
 
   const resource = usePagedResource<Movement>({
     pageSize: PAGE_SIZE,
-    queryKey: `${filters.keyword}|${filters.direction}|${searchTick}`,
+    queryKey: `${filters.keyword}|${filters.direction}|${filters.from}|${filters.to}|${searchTick}`,
     fetchPage: (page, pageSize) =>
       apiClient.listMovements({
         keyword: filters.keyword.length > 0 ? filters.keyword : undefined,
         direction: filters.direction === '' ? undefined : filters.direction,
+        from: filters.from.length > 0 ? filters.from : undefined,
+        to: filters.to.length > 0 ? filters.to : undefined,
         page,
         pageSize,
       }),
@@ -51,7 +58,11 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
     actions.push({ label: '重试', primary: true, onPress: resource.refresh });
   }
 
-  const filtered = filters.keyword.length > 0 || filters.direction !== '';
+  const filtered =
+    filters.keyword.length > 0 ||
+    filters.direction !== '' ||
+    filters.from.length > 0 ||
+    filters.to.length > 0;
 
   const handleSearch = (values: SearchValues) => {
     setFilters(values);
@@ -68,6 +79,9 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
       <SearchBar
         appliedKeyword={filters.keyword}
         direction={filters.direction}
+        appliedFrom={filters.from}
+        appliedTo={filters.to}
+        showDateRange
         placeholder="搜索物料、工人或去向"
         onSubmit={handleSearch}
       />

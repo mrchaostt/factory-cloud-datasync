@@ -11,8 +11,8 @@ jest.mock('../src/api/client', () => ({
 jest.mock('../src/auth/tokenStore', () => ({
   loadStoredSession: jest.fn(async () => ({
     session: {
-      token: 'editor-token',
-      user: { id: 'u-editor', displayName: '张录入', role: 'editor' },
+      token: 'logger-token',
+      user: { id: 'u-logger', displayName: '张录入', role: 'logger' },
     },
     persistent: true,
   })),
@@ -42,9 +42,9 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 
-test('启动时发现缓存的 editor 会话会清除缓存并回到老板登录页', async () => {
+test('启动时发现缓存的 logger 会话会清除缓存并回到老板登录页', async () => {
   const view = await render(<App />);
-  expect(await view.findByText('手机端仅限老板账号（viewer）登录。')).toBeTruthy();
+  expect(await view.findByText('手机端仅限老板账号（admin）登录。')).toBeTruthy();
   expect(await view.findByText('老板登录')).toBeTruthy();
   await waitFor(() => expect(jest.mocked(clearStoredSession)).toHaveBeenCalledTimes(1));
   expect(jest.mocked(loadStoredSession)).toHaveBeenCalledTimes(1);

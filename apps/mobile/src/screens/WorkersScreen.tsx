@@ -11,7 +11,11 @@ import {
   View,
 } from 'react-native';
 import type { ApiError, Worker, WorkerProductionResult } from '@factory-cloud-datasnyc/shared';
-import { validateWorkerName } from '@factory-cloud-datasnyc/shared';
+import {
+  validateWorkerName,
+  validateWorkerPhone,
+  WORKER_PHONE_MAX_LENGTH,
+} from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction } from '../components/Banner';
 import { EmptyState } from '../components/EmptyState';
@@ -78,11 +82,13 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
+  const [createPhone, setCreatePhone] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState<Worker | null>(null);
   const [renameName, setRenameName] = useState('');
+  const [renamePhone, setRenamePhone] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
 
@@ -206,6 +212,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
   const openCreate = () => {
     setCreateName('');
+    setCreatePhone('');
     setCreateError(null);
     setCreateOpen(true);
   };
@@ -219,11 +226,20 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
       setCreateError(issue);
       return;
     }
+    const trimmedPhone = createPhone.trim();
+    const phoneIssue = trimmedPhone.length > 0 ? validateWorkerPhone(trimmedPhone) : null;
+    if (phoneIssue) {
+      setCreateError(phoneIssue);
+      return;
+    }
     setCreating(true);
     setCreateError(null);
     setActionError(null);
     try {
-      await apiClient.createWorker({ name: createName.trim() });
+      await apiClient.createWorker({
+        name: createName.trim(),
+        phone: trimmedPhone.length > 0 ? trimmedPhone : null,
+      });
       setCreateOpen(false);
       await loadWorkers('refresh');
     } catch (caught) {
@@ -236,6 +252,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
   const openRename = (worker: Worker) => {
     setRenameTarget(worker);
     setRenameName(worker.name);
+    setRenamePhone(worker.phone ?? '');
     setRenameError(null);
   };
 
@@ -248,11 +265,20 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
       setRenameError(issue);
       return;
     }
+    const trimmedPhone = renamePhone.trim();
+    const phoneIssue = trimmedPhone.length > 0 ? validateWorkerPhone(trimmedPhone) : null;
+    if (phoneIssue) {
+      setRenameError(phoneIssue);
+      return;
+    }
     setRenaming(true);
     setRenameError(null);
     setActionError(null);
     try {
-      await apiClient.updateWorker(renameTarget.id, { name: renameName.trim() });
+      await apiClient.updateWorker(renameTarget.id, {
+        name: renameName.trim(),
+        phone: trimmedPhone.length > 0 ? trimmedPhone : null,
+      });
       setRenameTarget(null);
       await loadWorkers('refresh');
     } catch (caught) {
@@ -303,6 +329,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
   if (selectedWorker) {
     const workerName = production?.worker.name ?? selectedWorker.name;
+    const workerPhone = production?.worker.phone ?? selectedWorker.phone;
     return (
       <View style={styles.screen}>
         <View style={styles.detailHeader}>
@@ -329,6 +356,11 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                 {workerName}
               </Text>
             </View>
+            {workerPhone ? (
+              <Text style={styles.workerMeta} testID="production-worker-phone">
+                电话：{workerPhone}
+              </Text>
+            ) : null}
             <Text style={styles.heroHint}>入库产量统计（不含出库），按成品规格汇总，可直接用于计算工资。</Text>
           </View>
 
@@ -450,6 +482,11 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                 </Text>
               </View>
             </View>
+            {item.phone ? (
+              <Text style={styles.workerMeta} testID={`worker-phone-${item.id}`}>
+                电话：{item.phone}
+              </Text>
+            ) : null}
             {item.deactivatedAt ? (
               <Text style={styles.workerMeta}>离厂时间 {item.deactivatedAt.slice(0, 10)}</Text>
             ) : null}
@@ -468,7 +505,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                 onPress={() => openRename(item)}
                 style={styles.actionButton}
               >
-                <Text style={styles.actionText}>改名</Text>
+                <Text style={styles.actionText}>编辑</Text>
               </Pressable>
               {item.active ? (
                 <Pressable
@@ -514,12 +551,12 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                   value={keywordDraft}
                   onChangeText={setKeywordDraft}
                   onSubmitEditing={submitSearch}
-                  placeholder="搜索工人姓名"
+                  placeholder="搜索工人姓名或电话"
                   placeholderTextColor={colors.ink4}
                   returnKeyType="search"
                   autoCapitalize="none"
                   autoCorrect={false}
-                  accessibilityLabel="搜索工人姓名"
+                  accessibilityLabel="搜索工人姓名或电话"
                   testID="worker-search-input"
                   style={styles.searchInput}
                 />
@@ -607,6 +644,22 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
             editable={!creating}
           />
         </View>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>电话号码（选填）</Text>
+          <TextInput
+            value={createPhone}
+            onChangeText={setCreatePhone}
+            placeholder={`选填，最多 ${WORKER_PHONE_MAX_LENGTH} 字`}
+            placeholderTextColor={colors.ink4}
+            keyboardType="phone-pad"
+            maxLength={WORKER_PHONE_MAX_LENGTH}
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="电话号码"
+            style={styles.input}
+            editable={!creating}
+          />
+        </View>
         {createError ? <Text style={styles.formError}>{createError}</Text> : null}
         <View style={styles.modalActions}>
           <Pressable
@@ -630,7 +683,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
       <ModalSheet
         visible={renameTarget !== null}
-        title="工人改名"
+        title="编辑工人"
         testID="worker-rename-modal"
         onClose={() => {
           if (!renaming) {
@@ -639,15 +692,31 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
         }}
       >
         <View style={styles.field}>
-          <Text style={styles.fieldLabel}>新姓名</Text>
+          <Text style={styles.fieldLabel}>工人姓名</Text>
           <TextInput
             value={renameName}
             onChangeText={setRenameName}
-            placeholder="请输入新姓名"
+            placeholder="请输入工人姓名"
             placeholderTextColor={colors.ink4}
             autoCapitalize="none"
             autoCorrect={false}
             accessibilityLabel="新姓名"
+            style={styles.input}
+            editable={!renaming}
+          />
+        </View>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>电话号码（选填）</Text>
+          <TextInput
+            value={renamePhone}
+            onChangeText={setRenamePhone}
+            placeholder={`选填，最多 ${WORKER_PHONE_MAX_LENGTH} 字`}
+            placeholderTextColor={colors.ink4}
+            keyboardType="phone-pad"
+            maxLength={WORKER_PHONE_MAX_LENGTH}
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="电话号码"
             style={styles.input}
             editable={!renaming}
           />

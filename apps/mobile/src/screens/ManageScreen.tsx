@@ -26,13 +26,8 @@ import { describeError, toApiError } from '../lib/apiError';
 import { colors, radius } from '../theme';
 
 const ROLE_LABELS: Record<Role, string> = {
-  editor: '录入员 editor',
-  viewer: '老板 viewer',
-};
-
-const ROLE_NAMES: Record<Role, string> = {
-  editor: '录入员',
-  viewer: '老板',
+  logger: '录入员 logger',
+  admin: '老板 admin',
 };
 
 export interface ManageScreenProps {
@@ -61,7 +56,6 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
   const [createOpen, setCreateOpen] = useState(false);
   const [createUsername, setCreateUsername] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
-  const [createRole, setCreateRole] = useState<Role>('editor');
   const [createPassword, setCreatePassword] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -70,6 +64,9 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
   const [resetPassword, setResetPassword] = useState('');
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<UserAccount | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadUsers = useCallback(async (mode: 'initial' | 'refresh' = 'initial') => {
     const ticket = ++usersTicketRef.current;
@@ -148,7 +145,6 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
   const openCreate = () => {
     setCreateUsername('');
     setCreateDisplayName('');
-    setCreateRole('editor');
     setCreatePassword('');
     setCreateError(null);
     setCreateOpen(true);
@@ -189,7 +185,7 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
       await apiClient.createUser({
         username,
         displayName,
-        role: createRole,
+        role: 'logger',
         password: createPassword,
       });
       setCreateOpen(false);
@@ -202,20 +198,35 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
     }
   };
 
-  const updateAccount = async (account: UserAccount, patch: { role?: Role; enabled?: boolean }) => {
+  const updateAccount = async (account: UserAccount, patch: { enabled: boolean }) => {
     setActionError(null);
     setSuccessNotice(null);
     try {
       await apiClient.updateUser(account.id, patch);
-      if (account.id === currentUser.id && patch.role !== undefined && patch.role !== currentUser.role) {
-        // 服务端每次请求按数据库实时角色鉴权；自己角色变了必须重新登录，避免界面身份与权限不一致
-        onSignedOut('账号角色已变更，请重新登录。');
-        return;
-      }
       await loadUsers('refresh');
     } catch (caught) {
-      // 服务端 400（如最后一个老板账号不可停用）原样展示可读文案
       setActionError(toApiError(caught).message);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (deleting || !deleteTarget) {
+      return;
+    }
+    const target = deleteTarget;
+    setDeleting(true);
+    setActionError(null);
+    setSuccessNotice(null);
+    try {
+      await apiClient.deleteUser(target.id);
+      setDeleteTarget(null);
+      setSuccessNotice(`账号 ${target.username} 已删除。`);
+      await loadUsers('refresh');
+    } catch (caught) {
+      setDeleteTarget(null);
+      setActionError(toApiError(caught).message);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -411,13 +422,13 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
                   <View
                     style={[
                       styles.roleTag,
-                      { backgroundColor: item.role === 'viewer' ? colors.brandTint : colors.surface2 },
+                      { backgroundColor: item.role === 'admin' ? colors.brandTint : colors.surface2 },
                     ]}
                   >
                     <Text
                       style={[
                         styles.roleText,
-                        { color: item.role === 'viewer' ? colors.brand : colors.ink3 },
+                        { color: item.role === 'admin' ? colors.brand : colors.ink3 },
                       ]}
                     >
                       {ROLE_LABELS[item.role]}
@@ -440,32 +451,35 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
                 <View style={styles.userActions}>
                   <Pressable
                     accessibilityRole="button"
-                    testID={`toggle-role-${item.username}`}
-                    onPress={() =>
-                      void updateAccount(item, { role: item.role === 'viewer' ? 'editor' : 'viewer' })
-                    }
-                    style={styles.actionButton}
-                  >
-                    <Text style={styles.actionText}>
-                      {item.role === 'viewer' ? '改为录入员' : '改为老板'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    testID={`toggle-enabled-${item.username}`}
-                    onPress={() => void updateAccount(item, { enabled: !item.enabled })}
-                    style={styles.actionButton}
-                  >
-                    <Text style={styles.actionText}>{item.enabled ? '停用' : '启用'}</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
                     testID={`reset-password-${item.username}`}
                     onPress={() => openReset(item)}
                     style={styles.actionButton}
                   >
                     <Text style={styles.actionText}>重置密码</Text>
                   </Pressable>
+                  {item.role === 'logger' ? (
+                    <>
+                      <Pressable
+                        accessibilityRole="button"
+                        testID={`toggle-enabled-${item.username}`}
+                        onPress={() => void updateAccount(item, { enabled: !item.enabled })}
+                        style={styles.actionButton}
+                      >
+                        <Text style={styles.actionText}>{item.enabled ? '停用' : '启用'}</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        testID={`delete-user-${item.username}`}
+                        onPress={() => {
+                          setActionError(null);
+                          setDeleteTarget(item);
+                        }}
+                        style={[styles.actionButton, styles.actionDanger]}
+                      >
+                        <Text style={[styles.actionText, styles.actionDangerText]}>删除账号</Text>
+                      </Pressable>
+                    </>
+                  ) : null}
                 </View>
               </View>
             );
@@ -475,7 +489,7 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
 
       <ModalSheet
         visible={createOpen}
-        title="新增账号"
+        title="新增录入员账号"
         testID="manage-create-modal"
         onClose={() => {
           if (!creating) {
@@ -483,6 +497,7 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
           }
         }}
       >
+        <Text style={styles.sectionHint}>仅可新增录入员账号，老板账号唯一。</Text>
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>用户名</Text>
           <TextInput
@@ -508,28 +523,6 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
             style={styles.input}
             editable={!creating}
           />
-        </View>
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>角色</Text>
-          <View style={styles.roleSegment}>
-            {(['editor', 'viewer'] as Role[]).map((role) => {
-              const active = createRole === role;
-              return (
-                <Pressable
-                  key={role}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  testID={`create-role-${role}`}
-                  onPress={() => setCreateRole(role)}
-                  style={[styles.roleButton, active ? styles.roleButtonActive : null]}
-                >
-                  <Text style={[styles.roleButtonText, active ? styles.roleButtonTextActive : null]}>
-                    {ROLE_NAMES[role]}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
         </View>
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>初始密码（至少 {PASSWORD_MIN_LENGTH} 位）</Text>
@@ -613,6 +606,41 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
             style={[styles.modalButton, styles.modalButtonPrimary, resetting ? styles.disabled : null]}
           >
             <Text style={styles.modalButtonPrimaryText}>{resetting ? '重置中…' : '确认重置'}</Text>
+          </Pressable>
+        </View>
+      </ModalSheet>
+
+      <ModalSheet
+        visible={deleteTarget !== null}
+        title="删除账号"
+        testID="manage-delete-modal"
+        onClose={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+          }
+        }}
+      >
+        <Text style={styles.sectionHint}>
+          确认删除录入员账号{' '}
+          {deleteTarget ? `${deleteTarget.displayName}（${deleteTarget.username}）` : ''} 吗？删除后该账号无法再登录，历史流水记录仍保留。
+        </Text>
+        <View style={styles.modalActions}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={deleting}
+            onPress={() => setDeleteTarget(null)}
+            style={styles.modalButton}
+          >
+            <Text style={styles.modalButtonText}>取消</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            testID="manage-confirm-delete"
+            disabled={deleting}
+            onPress={() => void confirmDelete()}
+            style={[styles.modalButton, styles.modalButtonDanger, deleting ? styles.disabled : null]}
+          >
+            <Text style={styles.modalButtonPrimaryText}>{deleting ? '删除中…' : '确认删除'}</Text>
           </Pressable>
         </View>
       </ModalSheet>
@@ -827,32 +855,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.ink,
   },
-  roleSegment: {
-    flexDirection: 'row',
-    gap: 3,
-    padding: 3,
-    borderRadius: 8,
-    backgroundColor: '#eaedf1',
+  actionDanger: {
+    borderColor: colors.dangerTint,
+    backgroundColor: colors.dangerTint,
   },
-  roleButton: {
-    flex: 1,
-    height: 30,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  roleButtonActive: {
-    backgroundColor: colors.surface,
-    elevation: 1,
-  },
-  roleButtonText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.ink2,
-  },
-  roleButtonTextActive: {
-    color: colors.ink,
-    fontWeight: '600',
+  actionDangerText: {
+    color: colors.danger,
   },
   modalActions: {
     flexDirection: 'row',
@@ -873,6 +881,10 @@ const styles = StyleSheet.create({
   modalButtonPrimary: {
     borderColor: colors.brand,
     backgroundColor: colors.brand,
+  },
+  modalButtonDanger: {
+    borderColor: colors.danger,
+    backgroundColor: colors.danger,
   },
   modalButtonText: {
     fontSize: 12.5,

@@ -1,6 +1,5 @@
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
-import { ApiError } from '@factory-cloud-datasnyc/shared';
 import type { User, UserAccount } from '@factory-cloud-datasnyc/shared';
 import { ManageScreen } from '../src/screens/ManageScreen';
 
@@ -8,6 +7,7 @@ const mockListUsers = jest.fn<() => Promise<UserAccount[]>>();
 const mockChangePassword = jest.fn<(input: unknown) => Promise<void>>();
 const mockCreateUser = jest.fn<(input: unknown) => Promise<UserAccount>>();
 const mockUpdateUser = jest.fn<(id: string, input: unknown) => Promise<UserAccount>>();
+const mockDeleteUser = jest.fn<(id: string) => Promise<void>>();
 const mockResetUserPassword = jest.fn<(id: string, input: unknown) => Promise<void>>();
 
 jest.mock('../src/api/client', () => ({
@@ -16,6 +16,7 @@ jest.mock('../src/api/client', () => ({
     changePassword: (input: unknown) => mockChangePassword(input),
     createUser: (input: unknown) => mockCreateUser(input),
     updateUser: (id: string, input: unknown) => mockUpdateUser(id, input),
+    deleteUser: (id: string) => mockDeleteUser(id),
     resetUserPassword: (id: string, input: unknown) => mockResetUserPassword(id, input),
   },
 }));
@@ -28,22 +29,22 @@ jest.mock('@expo/vector-icons/Feather', () => {
   };
 });
 
-const CURRENT_USER: User = { id: 'u-viewer', displayName: '李海燕', role: 'viewer' };
+const CURRENT_USER: User = { id: 'u-admin', displayName: '李海燕', role: 'admin' };
 
 const OWNER_ACCOUNT: UserAccount = {
-  id: 'u-viewer',
+  id: 'u-admin',
   username: 'owner',
   displayName: '李海燕',
-  role: 'viewer',
+  role: 'admin',
   enabled: true,
   createdAt: new Date(2026, 9, 1, 8, 0, 0).toISOString(),
 };
 
-const EDITOR_ACCOUNT: UserAccount = {
-  id: 'u-editor',
-  username: 'editor1',
+const LOGGER_ACCOUNT: UserAccount = {
+  id: 'u-logger',
+  username: 'logger1',
   displayName: '张录入',
-  role: 'editor',
+  role: 'logger',
   enabled: true,
   createdAt: new Date(2026, 9, 1, 8, 0, 0).toISOString(),
 };
@@ -53,18 +54,20 @@ beforeEach(() => {
   mockChangePassword.mockReset();
   mockCreateUser.mockReset();
   mockUpdateUser.mockReset();
+  mockDeleteUser.mockReset();
   mockResetUserPassword.mockReset();
-  mockListUsers.mockResolvedValue([OWNER_ACCOUNT, EDITOR_ACCOUNT]);
+  mockListUsers.mockResolvedValue([OWNER_ACCOUNT, LOGGER_ACCOUNT]);
   mockChangePassword.mockResolvedValue(undefined);
   mockCreateUser.mockResolvedValue({
-    ...OWNER_ACCOUNT,
-    id: 'u-viewer-2',
-    username: 'owner2',
-    displayName: '王老板',
+    ...LOGGER_ACCOUNT,
+    id: 'u-logger-2',
+    username: 'logger2',
+    displayName: '王录入',
   });
   mockUpdateUser.mockImplementation(async (id) => ({
-    ...(id === 'u-editor' ? EDITOR_ACCOUNT : OWNER_ACCOUNT),
+    ...(id === 'u-logger' ? LOGGER_ACCOUNT : OWNER_ACCOUNT),
   }));
+  mockDeleteUser.mockResolvedValue(undefined);
   mockResetUserPassword.mockResolvedValue(undefined);
 });
 
@@ -78,15 +81,21 @@ function renderManage(onSignedOut = jest.fn()) {
   );
 }
 
-test('管理页展示当前老板账号与全部账号的角色、启停状态', async () => {
+test('管理页展示当前老板账号与全部账号的角色、启停状态，且无切换角色按钮、老板无停用/删除按钮', async () => {
   const view = await renderManage();
   expect(await view.findByText('张录入')).toBeTruthy();
   const ownerCard = view.getByTestId('user-account-owner');
-  const editorCard = view.getByTestId('user-account-editor1');
-  expect(within(ownerCard).getByText('老板 viewer')).toBeTruthy();
-  expect(within(editorCard).getByText('录入员 editor')).toBeTruthy();
+  const loggerCard = view.getByTestId('user-account-logger1');
+  expect(within(ownerCard).getByText('老板 admin')).toBeTruthy();
+  expect(within(loggerCard).getByText('录入员 logger')).toBeTruthy();
   expect(within(ownerCard).getByText('当前登录账号')).toBeTruthy();
-  expect(within(editorCard).getAllByText('启用').length).toBeGreaterThan(0);
+  expect(within(loggerCard).getAllByText('启用').length).toBeGreaterThan(0);
+  expect(view.queryByText('改为老板')).toBeNull();
+  expect(view.queryByText('改为录入员')).toBeNull();
+  expect(within(ownerCard).queryByTestId('toggle-enabled-owner')).toBeNull();
+  expect(within(ownerCard).queryByTestId('delete-user-owner')).toBeNull();
+  expect(within(loggerCard).getByTestId('toggle-enabled-logger1')).toBeTruthy();
+  expect(within(loggerCard).getByTestId('delete-user-logger1')).toBeTruthy();
   expect(view.queryByText('密码已修改，请重新登录。')).toBeNull();
 });
 
@@ -107,15 +116,15 @@ test('修改自己密码成功后清空会话并要求重新登录', async () =>
   expect(onSignedOut).toHaveBeenCalledWith('密码已修改，请重新登录。');
 });
 
-test('新密码不足 8 位或两次不一致时不提交', async () => {
+test('新密码不足 6 位或两次不一致时不提交', async () => {
   const onSignedOut = jest.fn();
   const view = await renderManage(onSignedOut);
   await view.findByText('张录入');
   await fireEvent.changeText(view.getByLabelText('原密码'), 'oldpass123');
-  await fireEvent.changeText(view.getByLabelText('新密码'), 'short');
-  await fireEvent.changeText(view.getByLabelText('确认新密码'), 'short');
+  await fireEvent.changeText(view.getByLabelText('新密码'), '12345');
+  await fireEvent.changeText(view.getByLabelText('确认新密码'), '12345');
   await fireEvent.press(view.getByTestId('manage-change-password'));
-  expect(view.getByText('密码至少 8 位。')).toBeTruthy();
+  expect(view.getByText('密码至少 6 位。')).toBeTruthy();
 
   await fireEvent.changeText(view.getByLabelText('新密码'), 'newpass123');
   await fireEvent.changeText(view.getByLabelText('确认新密码'), 'different123');
@@ -125,15 +134,15 @@ test('新密码不足 8 位或两次不一致时不提交', async () => {
   expect(onSignedOut).not.toHaveBeenCalled();
 });
 
-test('老板可为其他角色重置密码，成功后提示对方需重新登录', async () => {
+test('老板可为录入员重置密码，成功后提示对方需重新登录', async () => {
   const onSignedOut = jest.fn();
   const view = await renderManage(onSignedOut);
   await view.findByText('张录入');
-  await fireEvent.press(view.getByTestId('reset-password-editor1'));
+  await fireEvent.press(view.getByTestId('reset-password-logger1'));
   await fireEvent.changeText(view.getByLabelText('重置后的新密码'), 'tempPass123');
   await fireEvent.press(view.getByText('确认重置'));
   await waitFor(() =>
-    expect(mockResetUserPassword).toHaveBeenCalledWith('u-editor', {
+    expect(mockResetUserPassword).toHaveBeenCalledWith('u-logger', {
       newPassword: 'tempPass123',
     }),
   );
@@ -149,67 +158,48 @@ test('重置自己的密码后直接退出并要求重新登录', async () => {
   await fireEvent.changeText(view.getByLabelText('重置后的新密码'), 'ownerPass123');
   await fireEvent.press(view.getByText('确认重置'));
   await waitFor(() =>
-    expect(mockResetUserPassword).toHaveBeenCalledWith('u-viewer', {
+    expect(mockResetUserPassword).toHaveBeenCalledWith('u-admin', {
       newPassword: 'ownerPass123',
     }),
   );
   expect(onSignedOut).toHaveBeenCalledWith('密码已重置，请重新登录。');
 });
 
-test('支持切换角色与启停账号', async () => {
+test('支持启停与二次确认删除录入员账号', async () => {
   const view = await renderManage();
   await view.findByText('张录入');
-  await fireEvent.press(view.getByTestId('toggle-role-editor1'));
+  await fireEvent.press(view.getByTestId('toggle-enabled-logger1'));
   await waitFor(() =>
-    expect(mockUpdateUser).toHaveBeenCalledWith('u-editor', { role: 'viewer' }),
+    expect(mockUpdateUser).toHaveBeenCalledWith('u-logger', { enabled: false }),
   );
-  await fireEvent.press(view.getByTestId('toggle-enabled-editor1'));
-  await waitFor(() =>
-    expect(mockUpdateUser).toHaveBeenCalledWith('u-editor', { enabled: false }),
-  );
+
+  await fireEvent.press(view.getByTestId('delete-user-logger1'));
+  const deleteModal = view.getByTestId('manage-delete-modal');
+  await fireEvent.press(within(deleteModal).getByTestId('manage-confirm-delete'));
+  await waitFor(() => expect(mockDeleteUser).toHaveBeenCalledWith('u-logger'));
+  expect(await view.findByText('账号 logger1 已删除。')).toBeTruthy();
 });
 
-test('切换自己的角色后要求重新登录，避免界面身份与服务端权限不一致', async () => {
-  const onSignedOut = jest.fn();
-  const view = await renderManage(onSignedOut);
-  await view.findByText('张录入');
-  await fireEvent.press(view.getByTestId('toggle-role-owner'));
-  await waitFor(() =>
-    expect(mockUpdateUser).toHaveBeenCalledWith('u-viewer', { role: 'editor' }),
-  );
-  expect(onSignedOut).toHaveBeenCalledWith('账号角色已变更，请重新登录。');
-});
-
-test('服务端 400 拒绝停用最后一个老板账号时展示服务端文案', async () => {
-  mockUpdateUser.mockReset();
-  mockUpdateUser.mockRejectedValueOnce(
-    new ApiError('VALIDATION_ERROR', '不能停用最后一个老板账号。'),
-  );
-  const view = await renderManage();
-  await view.findByText('张录入');
-  await fireEvent.press(view.getByTestId('toggle-enabled-owner'));
-  expect(await view.findByText('不能停用最后一个老板账号。')).toBeTruthy();
-  expect(view.getByText('操作失败')).toBeTruthy();
-});
-
-test('新增账号支持选择角色并调用 createUser', async () => {
+test('新增账号固定为录入员 logger，不提供老板选项', async () => {
   const view = await renderManage();
   await view.findByText('张录入');
   await fireEvent.press(view.getByTestId('manage-add-user'));
-  await fireEvent.changeText(view.getByLabelText('用户名'), 'owner2');
-  await fireEvent.changeText(view.getByLabelText('显示名'), '王老板');
-  await fireEvent.changeText(view.getByLabelText('初始密码'), 'password123');
-  await fireEvent.press(view.getByTestId('create-role-viewer'));
+  const modal = view.getByTestId('manage-create-modal');
+  expect(within(modal).getByText('仅可新增录入员账号，老板账号唯一。')).toBeTruthy();
+  expect(within(modal).queryByTestId('create-role-admin')).toBeNull();
+  await fireEvent.changeText(view.getByLabelText('用户名'), 'logger2');
+  await fireEvent.changeText(view.getByLabelText('显示名'), '王录入');
+  await fireEvent.changeText(view.getByLabelText('初始密码'), 'pass12');
   await fireEvent.press(view.getByText('创建账号'));
   await waitFor(() =>
     expect(mockCreateUser).toHaveBeenCalledWith({
-      username: 'owner2',
-      displayName: '王老板',
-      role: 'viewer',
-      password: 'password123',
+      username: 'logger2',
+      displayName: '王录入',
+      role: 'logger',
+      password: 'pass12',
     }),
   );
-  expect(await view.findByText('账号 owner2 已创建。')).toBeTruthy();
+  expect(await view.findByText('账号 logger2 已创建。')).toBeTruthy();
 });
 
 test('退出登录清空当前会话', async () => {
