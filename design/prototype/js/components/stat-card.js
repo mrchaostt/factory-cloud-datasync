@@ -18,6 +18,7 @@ window.Proto = window.Proto || {};
   'use strict';
   const h = P.dom.h;
   const icon = P.dom.icon;
+  const formatInt = P.dec.formatInt;
 
   P.components = P.components || {};
 
@@ -38,7 +39,7 @@ window.Proto = window.Proto || {};
         h('div', { class: 'm-stat__grid' }, [
           h('div', null, [
             h('div', { class: 'm-stat__label' }, '总数量'),
-            h('div', { class: 'm-stat__value num' }, [(opts.quantity || '0.000'), h('span', { class: 'm-stat__unit' }, '件')])
+            h('div', { class: 'm-stat__value num' }, [formatInt(opts.quantity || '0'), h('span', { class: 'm-stat__unit' }, '件')])
           ]),
           h('div', null, [
             h('div', { class: 'm-stat__label' }, '总重量'),
@@ -63,7 +64,7 @@ window.Proto = window.Proto || {};
         ]),
         h('div', { class: 'stat-card__item' }, [
           h('div', { class: 'stat-card__label' }, '总数量'),
-          h('div', { class: 'stat-card__value num' }, [opts.quantity || '0.000', h('span', { class: 'stat-card__unit' }, '件')])
+          h('div', { class: 'stat-card__value num' }, [formatInt(opts.quantity || '0'), h('span', { class: 'stat-card__unit' }, '件')])
         ]),
         h('div', { class: 'stat-card__item' }, [
           h('div', { class: 'stat-card__label' }, '总重量'),

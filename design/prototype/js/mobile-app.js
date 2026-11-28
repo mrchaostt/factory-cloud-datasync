@@ -756,7 +756,7 @@ window.Proto = window.Proto || {};
         h('span', { class: 'tag ' + (d.worker.active ? 'tag--in' : 'tag--muted') }, d.worker.active ? '在厂' : '已离厂')
       ]),
       h('div', { style: { fontSize: '12px', color: 'var(--ink-2)' } },
-        '入库产量统计（不含出库）：共 ' + d.totals.recordCount + ' 笔 · ' + d.totals.inQuantity + ' 件 · ' + d.totals.inWeightKg + ' 吨')
+        '入库产量统计（不含出库）：共 ' + d.totals.recordCount + ' 笔 · ' + P.dec.formatInt(d.totals.inQuantity) + ' 件 · ' + d.totals.inWeightKg + ' 吨')
     ]));
 
     refs.pageEl.appendChild(h('div', { class: 'm-section' }, [
@@ -769,7 +769,7 @@ window.Proto = window.Proto || {};
               h('span', { style: { fontSize: '12px', color: 'var(--ink-3)' } }, s.recordCount + ' 笔')
             ]),
             h('div', { style: { fontSize: '12px', color: 'var(--ink-2)', marginTop: '4px' } },
-              '入库 ' + s.inQuantity + ' 件 / ' + s.inWeightKg + ' 吨')
+              '入库 ' + P.dec.formatInt(s.inQuantity) + ' 件 / ' + s.inWeightKg + ' 吨')
           ]);
         }))
         : C.emptyState({ title: '暂无入库产量', description: '该时间区间内没有该工人的入库记录。' })
@@ -784,7 +784,7 @@ window.Proto = window.Proto || {};
               h('strong', null, it.materialName),
               h('span', { style: { color: 'var(--ink-3)' } }, it.occurredOn)
             ]),
-            h('div', { style: { color: 'var(--ink-2)', marginTop: '2px' } }, it.quantity + ' 件 · ' + it.weightKg + ' 吨')
+            h('div', { style: { color: 'var(--ink-2)', marginTop: '2px' } }, P.dec.formatInt(it.quantity) + ' 件 · ' + it.weightKg + ' 吨')
           ]);
         }))
         : h('div', { style: { fontSize: '12px', color: 'var(--ink-3)' } }, '无明细')

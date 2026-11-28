@@ -125,11 +125,11 @@ window.Proto = window.Proto || {};
       });
       details.push({
         label: '可用结存',
-        value: err.details.quantityBalance + ' 件 / ' + err.details.weightBalance + ' 吨'
+        value: P.dec.formatInt(err.details.quantityBalance) + ' 件 / ' + err.details.weightBalance + ' 吨'
       });
       details.push({
         label: '预计结存',
-        value: err.details.attemptedQuantityBalance + ' 件 / ' + err.details.attemptedWeightBalance + ' 吨'
+        value: P.dec.formatInt(err.details.attemptedQuantityBalance) + ' 件 / ' + err.details.attemptedWeightBalance + ' 吨'
       });
     }
 
@@ -395,8 +395,7 @@ window.Proto = window.Proto || {};
             app.user = null;
             renderLogin();
           }
-        }, '退出登录'),
-        h('div', { class: 'side-note' }, '数据以云端为唯一来源（演示数据）')
+        }, '退出登录')
       ])
     ]);
 
@@ -461,7 +460,7 @@ window.Proto = window.Proto || {};
 
   async function renderHome() {
     const ticket = ++renderTicket;
-    chrome('首页', '今日入库 / 出库汇总 · 按 Asia/Shanghai 日期统计');
+    chrome('首页', '今日入库 / 出库汇总 · 按北京时间统计');
     dom.clear(refs.viewEl).appendChild(loadingNode());
     updateStamp();
 
@@ -549,15 +548,7 @@ window.Proto = window.Proto || {};
 
     const actions = h('div', { class: 'page-actions' }, [
       hintEl,
-      h('span', { class: 'page-actions__spacer' }),
-      h('button', {
-        class: 'btn btn--in', type: 'button',
-        onClick: function () { openForm({ mode: 'create', direction: 'in' }); }
-      }, [icon('plus', 14), '新增入库']),
-      h('button', {
-        class: 'btn btn--out', type: 'button',
-        onClick: function () { openForm({ mode: 'create', direction: 'out' }); }
-      }, [icon('plus', 14), '新增出库'])
+      h('span', { class: 'page-actions__spacer' })
     ]);
 
     listShells.movements = {
@@ -571,7 +562,7 @@ window.Proto = window.Proto || {};
   }
 
   async function renderMovements() {
-    chrome('流水', '新增 / 查询 / 修改 / 删除全厂出入库流水');
+    chrome('流水', '查询全厂出入库流水（只读）');
     updateStamp();
     if (!listShells.movements) {
       const shell = movementsShell();
@@ -615,22 +606,7 @@ window.Proto = window.Proto || {};
     } else {
       shell.bodySlot.appendChild(C.movementTable({
         items: data.items,
-        onEdit: function (id) {
-          const record = store.movementById(id);
-          if (!record) {
-            setBanner({ tone: 'danger', title: '记录不存在', message: '该记录可能已被删除，请刷新流水后重试。' });
-            return;
-          }
-          openForm({ mode: 'edit', record: record });
-        },
-        onDelete: function (id) {
-          const record = store.movementById(id);
-          if (!record) {
-            setBanner({ tone: 'danger', title: '记录不存在', message: '该记录可能已被删除，请刷新流水后重试。' });
-            return;
-          }
-          confirmDelete(record);
-        }
+        showActions: false
       }));
     }
 
@@ -902,10 +878,10 @@ window.Proto = window.Proto || {};
       details: [
         { label: '物料', value: record.materialName },
         { label: '日期', value: record.occurredOn },
-        { label: isIn ? '入库数量' : '出库数量', value: record.quantity + ' 件' },
+        { label: isIn ? '入库数量' : '出库数量', value: P.dec.formatInt(record.quantity) + ' 件' },
         { label: isIn ? '入库重量' : '出库重量', value: record.weightKg + ' 吨' },
         { label: '创建人', value: record.createdByName },
-        { label: '删除后结存', value: after.quantity + ' 件 / ' + after.weightKg + ' 吨' }
+        { label: '删除后结存', value: P.dec.formatInt(after.quantity) + ' 件 / ' + after.weightKg + ' 吨' }
       ],
       note: '若删除会导致任一结存为负，服务端会整体回滚并提示。',
       actions: [
@@ -1120,7 +1096,7 @@ window.Proto = window.Proto || {};
           return h('tr', null, [
             h('td', { class: 'col-name', title: row.materialName }, row.materialName),
             h('td', { class: 'num' }, String(row.recordCount)),
-            h('td', { class: 'num' }, row.inQuantity),
+            h('td', { class: 'num' }, P.dec.formatInt(row.inQuantity)),
             h('td', { class: 'num' }, row.inWeightKg)
           ]);
         }))

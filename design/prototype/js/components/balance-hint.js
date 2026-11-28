@@ -56,7 +56,7 @@ window.Proto = window.Proto || {};
       h('div', { class: 'balance__grid' }, [
         h('div', null, [
           h('div', { class: 'balance__label' }, '数量结存'),
-          h('div', { class: 'balance__value' }, [quantity, ' 件'])
+          h('div', { class: 'balance__value' }, [dec.formatInt(quantity), ' 件'])
         ]),
         h('div', null, [
           h('div', { class: 'balance__label' }, '重量结存'),

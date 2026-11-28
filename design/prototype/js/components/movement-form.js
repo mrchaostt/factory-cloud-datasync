@@ -39,6 +39,13 @@ window.Proto = window.Proto || {};
     INTERNAL_ERROR: '服务异常，记录未保存'
   };
 
+  const POS_INT = /^[1-9]\d{0,14}$/;
+
+  function initialQty(raw) {
+    if (raw === null || raw === undefined || raw === '') return '';
+    return dec.formatInt(raw);
+  }
+
   function shortTime(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
@@ -80,14 +87,14 @@ window.Proto = window.Proto || {};
       initialItems = draft.items.map(function (it) {
         return {
           materialName: it.materialName || '',
-          quantity: it.quantity || '',
+          quantity: initialQty(it.quantity),
           weightKg: it.weightKg || ''
         };
       });
     } else {
       initialItems = [{
         materialName: draft.materialName || base.materialName || '',
-        quantity: draft.quantity || base.quantity || '',
+        quantity: initialQty(draft.quantity || base.quantity),
         weightKg: draft.weightKg || base.weightKg || ''
       }];
     }
@@ -232,19 +239,12 @@ window.Proto = window.Proto || {};
       const qtyInput = h('input', {
         class: 'input num',
         type: 'text',
-        inputmode: 'decimal',
+        inputmode: 'numeric',
         value: data.quantity,
-        placeholder: '0.000',
+        placeholder: '0',
         'aria-label': '数量',
         onFocus: function () { activeRowIndex = rowCtrls.indexOf(ctrl); markChips(); },
-        onInput: function (ev) { data.quantity = ev.target.value; dirty = true; syncRowBalance(); },
-        onBlur: function (ev) {
-          const normalized = dec.normalize(ev.target.value);
-          if (normalized) {
-            ev.target.value = normalized;
-            data.quantity = normalized;
-          }
-        }
+        onInput: function (ev) { data.quantity = ev.target.value; dirty = true; syncRowBalance(); }
       });
 
       const weightInput = h('input', {
@@ -327,7 +327,8 @@ window.Proto = window.Proto || {};
           ]),
           h('div', { class: 'field' }, [
             qtyLabel,
-            h('div', { class: 'unit-field' }, [qtyInput, h('span', { class: 'unit-field__suffix' }, '件')])
+            h('div', { class: 'unit-field' }, [qtyInput, h('span', { class: 'unit-field__suffix' }, '件')]),
+            h('div', { class: 'field__hint' }, '正整数')
           ]),
           h('div', { class: 'field' }, [
             weightLabel,
@@ -544,8 +545,8 @@ window.Proto = window.Proto || {};
         const ctrl = entry.ctrl;
         const prefix = rowCtrls.length > 1 ? '规格 #' + (entry.rowIndex + 1) + '：' : '';
         if (!it.materialName) return { el: ctrl.selector.inputEl, message: prefix + '请选择或输入物料名称。' };
-        if (!dec.isValid(it.quantity) || !dec.isPositive(it.quantity)) {
-          return { el: ctrl.qtyInput, message: prefix + '数量必须大于 0，且最多 3 位小数。' };
+        if (!POS_INT.test(it.quantity)) {
+          return { el: ctrl.qtyInput, message: prefix + '数量必须为正整数。' };
         }
         if (!dec.isValid(it.weightKg) || !dec.isPositive(it.weightKg)) {
           return { el: ctrl.weightInput, message: prefix + '重量必须大于 0，且最多 3 位小数。' };
@@ -563,9 +564,9 @@ window.Proto = window.Proto || {};
       const ownLabel = state.direction === 'in' ? '本次入库' : '本次出库';
       const name = d.materialName || '';
 
-      const availQ = d.quantityBalance || '0.000';
+      const availQ = dec.formatInt(d.quantityBalance || '0');
       const availW = d.weightBalance || '0.000';
-      const changeQ = d.changeQuantity || '0.000';
+      const changeQ = dec.formatInt(d.changeQuantity || '0');
       const changeW = d.changeWeight || '0.000';
 
       function gap(change, available) {
@@ -573,11 +574,15 @@ window.Proto = window.Proto || {};
         return dec.format(diff > 0n ? diff : 0n);
       }
 
+      function gapInt(change, available) {
+        return dec.formatInt(gap(change, available));
+      }
+
       const rows = [
         h('li', { class: qtyBad ? 'is-bad' : 'is-ok' }, [
           icon(qtyBad ? 'alert' : 'check', 13),
           qtyBad
-            ? '数量不足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件，超出 ' + gap(changeQ, availQ) + ' 件'
+            ? '数量不足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件，超出 ' + gapInt(d.changeQuantity || '0', d.quantityBalance || '0') + ' 件'
             : '数量充足：可用 ' + availQ + ' 件，' + ownLabel + ' ' + changeQ + ' 件'
         ]),
         h('li', { class: weightBad ? 'is-bad' : 'is-ok' }, [

@@ -24,7 +24,7 @@ window.Proto = window.Proto || {};
 
   function pair(qty, weight) {
     return h('div', { class: 'cell-pair' }, [
-      h('span', { class: 'num' }, qty + ' 件'),
+      h('span', { class: 'num' }, P.dec.formatInt(qty) + ' 件'),
       h('span', { class: 'num sub' }, weight + ' 吨')
     ]);
   }
@@ -42,7 +42,7 @@ window.Proto = window.Proto || {};
         h('td', { class: 'num' }, pair(item.inQuantity, item.inWeightKg)),
         h('td', { class: 'num' }, pair(item.outQuantity, item.outWeightKg)),
         h('td', { class: 'num' }, h('div', { class: 'cell-pair cell-pair--strong' }, [
-          h('span', { class: 'num' }, item.quantityBalance + ' 件'),
+          h('span', { class: 'num' }, P.dec.formatInt(item.quantityBalance) + ' 件'),
           h('span', { class: 'num sub' }, item.weightBalance + ' 吨')
         ]))
       ]);
@@ -58,15 +58,15 @@ window.Proto = window.Proto || {};
         h('div', { class: 'm-stock__name' }, item.name),
         h('div', { class: 'm-stock__grid' }, [
           h('span', { class: 'm-stock__row-label' }, '累计入库'),
-          h('span', { class: 'm-stock__val m-stock__row--in' }, item.inQuantity + ' 件'),
+          h('span', { class: 'm-stock__val m-stock__row--in' }, P.dec.formatInt(item.inQuantity) + ' 件'),
           h('span', { class: 'm-stock__val' }, item.inWeightKg + ' 吨'),
 
           h('span', { class: 'm-stock__row-label' }, '累计出库'),
-          h('span', { class: 'm-stock__val m-stock__row--out' }, item.outQuantity + ' 件'),
+          h('span', { class: 'm-stock__val m-stock__row--out' }, P.dec.formatInt(item.outQuantity) + ' 件'),
           h('span', { class: 'm-stock__val' }, item.outWeightKg + ' 吨'),
 
           h('span', { class: 'm-stock__row--bal' }, '当前结存'),
-          h('span', { class: 'm-stock__val m-stock__row--bal' }, item.quantityBalance + ' 件'),
+          h('span', { class: 'm-stock__val m-stock__row--bal' }, P.dec.formatInt(item.quantityBalance) + ' 件'),
           h('span', { class: 'm-stock__val m-stock__row--bal' }, item.weightBalance + ' 吨')
         ])
       ]);
