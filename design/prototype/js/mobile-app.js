@@ -980,6 +980,12 @@ window.Proto = window.Proto || {};
               onClick: async function () {
                 try {
                   await store.updateUser(acc.id, { role: nextRole });
+                  if (isSelf && nextRole !== u.role) {
+                    store.logout();
+                    app.user = null;
+                    renderLogin('账号角色已变更，请重新登录。');
+                    return;
+                  }
                   toast('已切换角色');
                   loadManage();
                 } catch (err) {
@@ -992,7 +998,14 @@ window.Proto = window.Proto || {};
               type: 'button',
               onClick: async function () {
                 try {
-                  await store.updateUser(acc.id, { enabled: !acc.enabled });
+                  const nextEnabled = !acc.enabled;
+                  await store.updateUser(acc.id, { enabled: nextEnabled });
+                  if (isSelf && !nextEnabled) {
+                    store.logout();
+                    app.user = null;
+                    renderLogin('当前账号已停用，请重新登录。');
+                    return;
+                  }
                   toast(acc.enabled ? '已停用' : '已启用');
                   loadManage();
                 } catch (err) {
@@ -1011,45 +1024,6 @@ window.Proto = window.Proto || {};
     }
 
     refs.pageEl.appendChild(usersBox);
-  }
-
-  function openMobileChangePassword() {
-    const curInput = h('input', { class: 'input', type: 'password', placeholder: '当前密码' });
-    const newInput = h('input', { class: 'input', type: 'password', placeholder: '新密码（≥8位）' });
-    const cfmInput = h('input', { class: 'input', type: 'password', placeholder: '确认新密码' });
-    const errSlot = h('div', null);
-    C.modal.open(overlay, {
-      title: '修改自己密码',
-      width: '320px',
-      body: h('div', { class: 'form' }, [
-        errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '当前密码'), curInput]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '新密码'), newInput]),
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '确认新密码'), cfmInput])
-      ]),
-      actions: [
-        { label: '取消', tone: 'ghost' },
-        {
-          label: '确认修改',
-          tone: 'primary',
-          onClick: async function (close) {
-            dom.clear(errSlot);
-            if (newInput.value !== cfmInput.value) {
-              errSlot.appendChild(C.banner({ tone: 'warn', title: '不一致', message: '两次输入的新密码不一致。' }));
-              return;
-            }
-            try {
-              await store.changePassword(curInput.value, newInput.value);
-              close();
-              app.user = null;
-              renderLogin('密码已修改，请使用新密码重新登录。');
-            } catch (err) {
-              errSlot.appendChild(C.banner({ tone: 'danger', title: '修改失败', message: err.message }));
-            }
-          }
-        }
-      ]
-    });
   }
 
   function openMobileCreateUser() {

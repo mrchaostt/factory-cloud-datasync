@@ -1119,7 +1119,7 @@ window.Proto = window.Proto || {};
       });
 
     const itemsTable = data.items.length
-      ? C.movementTable({ items: data.items, readOnly: true })
+      ? C.movementTable({ items: data.items, showActions: false })
       : C.emptyState({ title: '没有对应的流水明细' });
 
     dom.clear(host);
