@@ -17,8 +17,8 @@
         <div>
           <h1 class="entry__title">工厂物料入出库管理 · 可点击原型</h1>
           <p class="entry__desc">
-            Windows 桌面端与 Android 手机端共 8 个页面的静态原型，内置演示数据，浏览器直接打开即可走查。
-            页面与字段依据《工厂物料入出库管理_最小实现文档》§3 / §7，不含文档外功能。
+            Windows 桌面端与 Android 手机端第二期最新静态原型，内置演示数据（含工人、出库去向与多角色账号），浏览器直接打开即可走查。
+            覆盖入库工人与多规格录入、出库去向、工人管理与纯入库产量统计、老板账号管理与自助改密等全部二期交互。
           </p>
         </div>
         <div class="entry__tags">
@@ -46,9 +46,9 @@
             </div>
           </div>
           <div class="entry-card__body">
-            <div class="entry-card__kind">Windows · 录入员</div>
-            <div class="entry-card__title">桌面端：登录 / 首页 / 流水 / 结存</div>
-            <div class="entry-card__text">新增、查询、修改、删除流水；出库前显示当前结存；删除二次确认。</div>
+            <div class="entry-card__kind">Windows · 录入员 / 老板</div>
+            <div class="entry-card__title">桌面端：首页 / 流水 / 结存 / 工人 / 账号</div>
+            <div class="entry-card__text">入库选工人 + 多规格增行；出库填去向；工人与纯入库产量统计；老板可见账号管理；左侧支持自助改密。</div>
             <div class="entry-card__go">进入桌面端 →</div>
           </div>
         </a>
@@ -67,9 +67,9 @@
             </div>
           </div>
           <div class="entry-card__body">
-            <div class="entry-card__kind">Android · 查看员</div>
-            <div class="entry-card__title">手机端：登录 / 首页 / 流水 / 结存</div>
-            <div class="entry-card__text">只读，无任何写入口；常驻最后刷新时间、下拉刷新、加载更多。</div>
+            <div class="entry-card__kind">Android · 老板端（viewer）</div>
+            <div class="entry-card__title">手机端：首页 / 流水 / 结存 / 工人 / 管理</div>
+            <div class="entry-card__text">仅限老板账号登录（拦截 editor）；流水只读；支持工人管理与入库产量、自助改密及账号管理。</div>
             <div class="entry-card__go">进入手机端 →</div>
           </div>
         </a>
@@ -167,6 +167,27 @@
               <td>—</td>
               <td><a href="mobile.html?page=home" target="_blank">手机首页</a><a href="mobile.html?page=movements" target="_blank">手机流水</a></td>
               <td>头部常驻「最后刷新 HH:mm:ss」；下拉刷新时变「刷新中…」。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">12</td>
+              <td class="entry-table__state">二期：入库工人与多规格 / 出库去向</td>
+              <td><a href="desktop.html?page=movements&open=create-in" target="_blank">入库选工人</a><a href="desktop.html?page=movements&open=create-out" target="_blank">出库填去向</a></td>
+              <td><a href="mobile.html?page=movements" target="_blank">手机流水卡片</a></td>
+              <td>入库必填工人（同名按 <code>#w-01/#w-02</code> 区分）且可多行增删；出库必填去向；流水表显示「工人 / 去向」。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">13</td>
+              <td class="entry-table__state">二期：工人管理与纯入库产量统计</td>
+              <td><a href="desktop.html?page=workers" target="_blank">桌面工人页</a></td>
+              <td><a href="mobile.html?page=workers" target="_blank">手机工人页</a></td>
+              <td>支持搜索、显示已离厂、新增/改名/离厂/恢复；详情展示「仅记录入库产量，不含出库」按规格汇总与明细。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">14</td>
+              <td class="entry-table__state">二期：老板账号管理 / 手机拦截 / 改密</td>
+              <td><a href="desktop.html?page=accounts" target="_blank">桌面账号页(需viewer)</a></td>
+              <td><a href="mobile.html?page=manage" target="_blank">手机管理页</a><a href="mobile.html?page=login" target="_blank">editor拦截测试</a></td>
+              <td>手机端用 <code>editor01</code> 登录触发拦截；老板登录后可管理账号（防停用/降级最后一个老板）并自助改密。</td>
             </tr>
           </tbody>
         </table>

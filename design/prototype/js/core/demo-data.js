@@ -36,25 +36,40 @@ window.Proto = window.Proto || {};
     in: ['钢丝2.2', '钢丝1.95', '钢丝1.6', '钢丝4.8', '钢丝3.8（82B)', '钢丝1.4', '钢丝2.1', '钢丝1.75', '钢丝3.2', '钢丝4.0']
   };
 
+  const WORKERS = [
+    { id: 'w-01', name: '张伟', active: true },
+    { id: 'w-02', name: '张伟', active: true },
+    { id: 'w-03', name: '李强', active: true },
+    { id: 'w-04', name: '王芳', active: true },
+    { id: 'w-05', name: '陈磊', active: true },
+    { id: 'w-06', name: '刘洋', active: false }
+  ];
+
+  const USERS = [
+    { id: 'u-editor01', username: 'editor01', displayName: '王建国', role: 'editor', password: 'demo1234', enabled: true },
+    { id: 'u-editor02', username: 'editor02', displayName: '赵明', role: 'editor', password: 'demo1234', enabled: true },
+    { id: 'u-viewer01', username: 'viewer01', displayName: '李海燕', role: 'viewer', password: 'demo1234', enabled: true }
+  ];
+
   const LINES = [
-    // [天前, 时, 分, 方向, 物料名称, 数量, 重量, 创建人]
-    [7, 8, 20, 'in', '钢丝1.5', '12.000', '1440.000', '王建国'],
-    [7, 9, 5, 'in', '围甲1.8', '300.000', '54.000', '王建国'],
-    [7, 10, 30, 'in', '钢丝5.0', '24.000', '480.000', '王建国'],
-    [7, 14, 10, 'in', '铁丝4.0', '200.000', '30.000', '王建国'],
-    [5, 8, 40, 'in', '钢丝1.6', '20.000', '3160.000', '赵明'],
-    [5, 9, 20, 'in', '镀锌铁3.0', '6.000', '900.000', '赵明'],
-    [5, 15, 0, 'out', '钢丝1.6', '6.000', '948.000', '赵明'],
-    [2, 8, 15, 'in', '钢丝2.0', '64.000', '9.600', '王建国'],
-    [2, 10, 40, 'out', '钢丝2.0', '55.000', '8.250', '赵明'],
-    [2, 13, 25, 'out', '围甲1.8', '120.000', '21.600', '赵明'],
-    [2, 16, 5, 'out', '铁丝4.0', '40.000', '6.000', '赵明'],
-    [0, 7, 52, 'in', '钢丝1.5', '5.000', '600.000', '王建国'],
-    [0, 8, 12, 'in', '镀锌铁2.8', '8.000', '960.000', '王建国'],
-    [0, 8, 31, 'in', '钢丝3.0', '500.000', '12.500', '王建国'],
-    [0, 9, 48, 'out', '钢丝2.0', '4.000', '0.600', '赵明'],
-    [0, 10, 20, 'out', '镀锌铁2.8', '2.000', '240.000', '赵明'],
-    [0, 11, 5, 'out', '钢丝3.0', '120.000', '3.000', '赵明']
+    // [天前, 时, 分, 方向, 物料名称, 数量, 重量, 创建人, workerId, destination]
+    [7, 8, 20, 'in', '钢丝1.5', '12.000', '1440.000', '王建国', null, null],
+    [7, 9, 5, 'in', '围甲1.8', '300.000', '54.000', '王建国', 'w-01', null],
+    [7, 10, 30, 'in', '钢丝5.0', '24.000', '480.000', '王建国', 'w-02', null],
+    [7, 14, 10, 'in', '铁丝4.0', '200.000', '30.000', '王建国', 'w-03', null],
+    [5, 8, 40, 'in', '钢丝1.6', '20.000', '3160.000', '赵明', 'w-04', null],
+    [5, 9, 20, 'in', '镀锌铁3.0', '6.000', '900.000', '赵明', 'w-05', null],
+    [5, 15, 0, 'out', '钢丝1.6', '6.000', '948.000', '赵明', null, '华东金属有限公司'],
+    [2, 8, 15, 'in', '钢丝2.0', '64.000', '9.600', '王建国', 'w-01', null],
+    [2, 10, 40, 'out', '钢丝2.0', '55.000', '8.250', '赵明', null, '宏达五金厂'],
+    [2, 13, 25, 'out', '围甲1.8', '120.000', '21.600', '赵明', null, '李经理'],
+    [2, 16, 5, 'out', '铁丝4.0', '40.000', '6.000', '赵明', null, '恒信建材'],
+    [0, 7, 52, 'in', '钢丝1.5', '5.000', '600.000', '王建国', 'w-01', null],
+    [0, 8, 12, 'in', '镀锌铁2.8', '8.000', '960.000', '王建国', 'w-03', null],
+    [0, 8, 31, 'in', '钢丝3.0', '500.000', '12.500', '王建国', 'w-04', null],
+    [0, 9, 48, 'out', '钢丝2.0', '4.000', '0.600', '赵明', null, '华东金属有限公司'],
+    [0, 10, 20, 'out', '镀锌铁2.8', '2.000', '240.000', '赵明', null, '宏达五金厂'],
+    [0, 11, 5, 'out', '钢丝3.0', '120.000', '3.000', '赵明', null, '张总']
   ];
 
   // 已被修改过的流水（演示「编辑视图显示最后修改人」）
@@ -65,27 +80,82 @@ window.Proto = window.Proto || {};
 
   function build() {
     const materials = MATERIALS.slice();
+    const workerMap = {};
+    const workers = WORKERS.map(function (w, idx) {
+      const t = stamp(30 - idx * 3, 9, 0);
+      const item = {
+        id: w.id,
+        name: w.name,
+        active: w.active,
+        createdAt: t.at,
+        updatedAt: t.at
+      };
+      workerMap[w.id] = item;
+      return item;
+    });
+    const users = USERS.map(function (u, idx) {
+      const t = stamp(40 - idx * 2, 9, 0);
+      return {
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        role: u.role,
+        password: u.password,
+        enabled: u.enabled,
+        createdAt: t.at,
+        updatedAt: t.at
+      };
+    });
+    const workerProductions = [];
     const movements = LINES.map(function (line, index) {
       const t = stamp(line[0], line[1], line[2]);
       const ord = index + 1;
       const edit = EDITED[ord];
       const edited = edit ? stamp(edit.daysAgo, edit.hour, edit.minute) : null;
-      return {
-        id: 'mv-' + String(ord).padStart(3, '0'),
+      const wId = line[8] || null;
+      const wObj = wId ? workerMap[wId] : null;
+      const mvId = 'mv-' + String(ord).padStart(3, '0');
+      const mv = {
+        id: mvId,
         ord: ord,
         direction: line[3],
         occurredOn: t.on,
         materialName: line[4],
         quantity: line[5],
         weightKg: line[6],
+        workerId: line[3] === 'in' ? wId : null,
+        workerName: line[3] === 'in' && wObj ? wObj.name : null,
+        destination: line[3] === 'out' ? (line[9] || null) : null,
         createdByName: line[7],
         updatedByName: edit ? edit.by : line[7],
         createdAt: t.at,
         updatedAt: edited ? edited.at : t.at,
         deletedAt: null
       };
+      if (mv.direction === 'in' && mv.workerId) {
+        workerProductions.push({
+          id: 'wp-' + mvId,
+          movementId: mvId,
+          workerId: mv.workerId,
+          workerName: mv.workerName,
+          occurredOn: mv.occurredOn,
+          materialName: mv.materialName,
+          quantity: mv.quantity,
+          weightKg: mv.weightKg,
+          createdAt: mv.createdAt,
+          updatedAt: mv.updatedAt,
+          deletedAt: null
+        });
+      }
+      return mv;
     });
-    return { materials: materials, movements: movements };
+    return {
+      materials: materials,
+      workers: workers,
+      users: users,
+      movements: movements,
+      workerProductions: workerProductions
+    };
   }
 
   P.demoData = {

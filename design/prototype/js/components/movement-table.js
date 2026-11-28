@@ -30,6 +30,7 @@ window.Proto = window.Proto || {};
       h('th', null, '日期'),
       h('th', null, '方向'),
       h('th', null, '物料名称'),
+      h('th', null, '工人 / 去向'),
       h('th', { class: 'num' }, '数量（件）'),
       h('th', { class: 'num' }, '重量（千克）'),
       h('th', null, '创建人'),
@@ -38,6 +39,7 @@ window.Proto = window.Proto || {};
 
     const body = h('tbody', null, items.map(function (item) {
       const isIn = item.direction === 'in';
+      const party = isIn ? (item.workerName || '—') : (item.destination || '—');
       return h('tr', { dataset: { id: item.id } }, [
         h('td', { class: 'col-muted' }, item.occurredOn),
         h('td', null, h('span', { class: 'tag tag--' + (isIn ? 'in' : 'out') }, [
@@ -45,6 +47,7 @@ window.Proto = window.Proto || {};
           isIn ? '入库' : '出库'
         ])),
         h('td', { class: 'col-name', title: item.materialName }, item.materialName),
+        h('td', { class: 'col-party', title: party }, party),
         h('td', { class: 'num' }, item.quantity),
         h('td', { class: 'num' }, item.weightKg),
         h('td', null, h('div', { class: 'table__person' }, [

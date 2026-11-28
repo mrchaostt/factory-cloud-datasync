@@ -1,5 +1,5 @@
 /**
- * store —— 原型内存数据层（模拟 HTTPS API：延迟、鉴权、错误码、库存校验）
+ * store —— 原型内存数据层（模拟 HTTPS API：延迟、鉴权、错误码、库存校验、工人与账号管理）
  * 职责：一个可替换的「数据网关」；页面与组件只通过它取数，不直接读演示数据。
  * 说明：真实实现中这里对应 packages/shared 的 api client；汇总一律在服务端 numeric 完成，
  *       本文件用 dec（BigInt 定点）模拟同样口径，绝不使用浮点数。
@@ -9,11 +9,6 @@ window.Proto = window.Proto || {};
   'use strict';
 
   const dec = P.dec;
-  const ACCOUNTS = {
-    editor01: { password: 'demo1234', displayName: '王建国', role: 'editor' },
-    editor02: { password: 'demo1234', displayName: '赵明', role: 'editor' },
-    viewer01: { password: 'demo1234', displayName: '李海燕', role: 'viewer' }
-  };
 
   function fail(code, message, details) {
     const err = new Error(message);
@@ -35,15 +30,25 @@ window.Proto = window.Proto || {};
     const demo = { empty: false, offline: false, tokenExpired: false, timeout: false };
     let master = [];
     let rows = [];
+    let workers = [];
+    let users = [];
+    let workerProductions = [];
     let user = null;
     let lastUpdatedAt = null;
     let seq = 0;
+    let workerSeq = 0;
+    let userSeq = 0;
 
     function reset() {
       const data = P.demoData.build();
       master = data.materials;
       rows = data.movements;
+      workers = data.workers;
+      users = data.users;
+      workerProductions = data.workerProductions;
       seq = rows.length;
+      workerSeq = workers.length;
+      userSeq = users.length;
       user = null;
       lastUpdatedAt = null;
       demo.empty = false;
@@ -57,7 +62,7 @@ window.Proto = window.Proto || {};
 
     async function guardRead() {
       if (demo.offline) throw fail('NETWORK_ERROR', '网络不可用，请检查网络后重试。');
-      await delay(260);
+      await delay(200);
       if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录。');
       if (!user) throw fail('UNAUTHORIZED', '请先登录。');
     }
@@ -68,11 +73,17 @@ window.Proto = window.Proto || {};
       }
       if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录后再保存。');
       if (!user) throw fail('UNAUTHORIZED', '请先登录。');
-      await delay(680);
+      await delay(360);
       if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录后再保存。');
       if (demo.timeout) {
         demo.timeout = false;
         throw fail('TIMEOUT', '请求超时，结果未知，请先刷新流水核对是否保存成功。');
+      }
+    }
+
+    function requireViewer() {
+      if (!user || user.role !== 'viewer') {
+        throw fail('FORBIDDEN', '仅老板账号（viewer）可执行此操作。');
       }
     }
 
@@ -96,7 +107,6 @@ window.Proto = window.Proto || {};
       return { q: q, w: w };
     }
 
-    /* 结存分组键 = 物料名称（单键，与工厂 Excel 一致） */
     function groups(source) {
       const map = new Map();
       source.forEach(function (r) {
@@ -123,7 +133,6 @@ window.Proto = window.Proto || {};
           g.outQuantity += q;
           g.outWeightKg += w;
         }
-        // 名称取该分组最新一条未删除流水的写法（保留用户输入的大小写）
         if (r.ord >= g.ord) {
           g.ord = r.ord;
           g.name = r.materialName;
@@ -148,13 +157,24 @@ window.Proto = window.Proto || {};
       });
     }
 
+    function findMaterial(name) {
+      const key = String(name || '').trim().toLowerCase();
+      return master.find(function (m) { return m.trim().toLowerCase() === key; }) || null;
+    }
+
+    function findWorker(id) {
+      return workers.find(function (w) { return w.id === id; }) || null;
+    }
+
     function validateWrite(input) {
       const payload = {
         direction: String(input.direction || '').trim(),
         occurredOn: String(input.occurredOn || '').trim(),
         materialName: String(input.materialName || '').trim(),
         quantity: String(input.quantity || '').trim(),
-        weightKg: String(input.weightKg || '').trim()
+        weightKg: String(input.weightKg || '').trim(),
+        workerId: input.workerId ? String(input.workerId).trim() : null,
+        destination: input.destination ? String(input.destination).trim() : null
       };
       if (payload.direction !== 'in' && payload.direction !== 'out') {
         throw fail('VALIDATION_ERROR', '方向必须为入库或出库。', { field: 'direction' });
@@ -165,7 +185,6 @@ window.Proto = window.Proto || {};
       if (!payload.materialName) {
         throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
       }
-      /* 主数据只经 createMaterial 写入；流水写接口不接受未知名称，避免绕过新建确认 */
       if (!findMaterial(payload.materialName)) {
         throw fail('VALIDATION_ERROR',
           '物料「' + payload.materialName + '」不在物料主数据里，请先在物料框里确认新建。',
@@ -179,27 +198,82 @@ window.Proto = window.Proto || {};
       }
       payload.quantity = dec.normalize(payload.quantity);
       payload.weightKg = dec.normalize(payload.weightKg);
+
+      if (payload.direction === 'in') {
+        if (!payload.workerId) {
+          throw fail('VALIDATION_ERROR', '入库必须选择工人。', { field: 'workerId' });
+        }
+        const worker = findWorker(payload.workerId);
+        if (!worker) {
+          throw fail('VALIDATION_ERROR', '所选工人不存在。', { field: 'workerId' });
+        }
+        payload.workerName = worker.name;
+        payload.destination = null;
+      } else {
+        payload.workerId = null;
+        payload.workerName = null;
+        if (!payload.destination || payload.destination.length < 1 || payload.destination.length > 100) {
+          throw fail('VALIDATION_ERROR', '出库必须填写出库去向（1~100 字）。', { field: 'destination' });
+        }
+      }
       return payload;
     }
 
-    function findMaterial(name) {
-      const key = String(name || '').trim().toLowerCase();
-      return master.find(function (m) { return m.trim().toLowerCase() === key; }) || null;
+    function syncWorkerProduction(mv, nowIso) {
+      const existing = workerProductions.find(function (wp) { return wp.movementId === mv.id; });
+      if (mv.deletedAt || mv.direction !== 'in' || !mv.workerId) {
+        if (existing && !existing.deletedAt) {
+          existing.deletedAt = mv.deletedAt || nowIso;
+          existing.updatedAt = nowIso;
+        }
+        return;
+      }
+      if (existing) {
+        existing.workerId = mv.workerId;
+        existing.workerName = mv.workerName;
+        existing.occurredOn = mv.occurredOn;
+        existing.materialName = mv.materialName;
+        existing.quantity = mv.quantity;
+        existing.weightKg = mv.weightKg;
+        existing.updatedAt = nowIso;
+        existing.deletedAt = null;
+      } else {
+        workerProductions.push({
+          id: 'wp-' + mv.id,
+          movementId: mv.id,
+          workerId: mv.workerId,
+          workerName: mv.workerName,
+          occurredOn: mv.occurredOn,
+          materialName: mv.materialName,
+          quantity: mv.quantity,
+          weightKg: mv.weightKg,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null
+        });
+      }
     }
 
     /* ---------- 鉴权 ---------- */
 
-    async function login(username, password) {
+    async function login(username, password, opts) {
       if (demo.offline) throw fail('NETWORK_ERROR', '网络不可用，无法登录。');
-      await delay(420);
-      const account = ACCOUNTS[String(username || '').trim()];
+      await delay(300);
+      const uname = String(username || '').trim();
+      const account = users.find(function (u) { return u.username === uname; });
       if (!account || account.password !== String(password || '')) {
         throw fail('UNAUTHORIZED', '用户名或密码不正确。');
       }
+      if (!account.enabled) {
+        throw fail('UNAUTHORIZED', '该账号已被停用，请联系老板处理。');
+      }
+      if (opts && opts.clientType === 'mobile' && account.role !== 'viewer') {
+        throw fail('FORBIDDEN', '手机端仅限老板账号（viewer）登录。');
+      }
       demo.tokenExpired = false;
       user = {
-        id: 'u-' + String(username).trim(),
-        username: String(username).trim(),
+        id: account.id,
+        username: account.username,
         displayName: account.displayName,
         role: account.role
       };
@@ -211,14 +285,279 @@ window.Proto = window.Proto || {};
       lastUpdatedAt = null;
     }
 
-    /* ---------- 流水查询 ----------
-       按页取数（对齐 GET /movements?page&pageSize）：默认 page=1、pageSize=20，上限 100，
-       只返回当页 items 与 total，调用方不整表重算。 */
+    async function changePassword(currentPassword, newPassword) {
+      await guardWrite();
+      const account = users.find(function (u) { return u.id === user.id; });
+      if (!account) throw fail('UNAUTHORIZED', '当前账号不存在，请重新登录。');
+      if (account.password !== String(currentPassword || '')) {
+        throw fail('VALIDATION_ERROR', '当前密码不正确。', { field: 'currentPassword' });
+      }
+      const nextPwd = String(newPassword || '');
+      if (nextPwd.length < 8) {
+        throw fail('VALIDATION_ERROR', '新密码长度至少为 8 位。', { field: 'newPassword' });
+      }
+      account.password = nextPwd;
+      account.updatedAt = new Date().toISOString();
+      logout();
+      return { ok: true };
+    }
+
+    /* ---------- 工人管理与产量 ---------- */
+
+    async function listWorkers(query) {
+      const q = query || {};
+      const keyword = String(q.keyword || '').trim().toLowerCase();
+      const includeInactive = !!q.includeInactive;
+      await guardRead();
+      lastUpdatedAt = new Date();
+      if (demo.empty) return [];
+      return clone(workers.filter(function (w) {
+        if (!includeInactive && !w.active) return false;
+        if (keyword && w.name.toLowerCase().indexOf(keyword) < 0 && w.id.toLowerCase().indexOf(keyword) < 0) {
+          return false;
+        }
+        return true;
+      }));
+    }
+
+    async function createWorker(input) {
+      await guardWrite();
+      const name = String((input && input.name) || '').trim();
+      if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
+      if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
+      workerSeq += 1;
+      const now = new Date();
+      const record = {
+        id: 'w-' + String(workerSeq).padStart(2, '0'),
+        name: name,
+        active: true,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString()
+      };
+      workers.push(record);
+      lastUpdatedAt = now;
+      return clone(record);
+    }
+
+    async function updateWorker(id, patch) {
+      await guardWrite();
+      const target = findWorker(id);
+      if (!target) throw fail('NOT_FOUND', '工人不存在。');
+      const p = patch || {};
+      if (p.name !== undefined) {
+        const name = String(p.name || '').trim();
+        if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
+        if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
+        target.name = name;
+      }
+      if (p.active !== undefined) {
+        target.active = !!p.active;
+      }
+      target.updatedAt = new Date().toISOString();
+      lastUpdatedAt = new Date();
+      return clone(target);
+    }
+
+    async function deleteWorker(id) {
+      await guardWrite();
+      const target = findWorker(id);
+      if (!target) throw fail('NOT_FOUND', '工人不存在。');
+      target.active = false;
+      target.updatedAt = new Date().toISOString();
+      lastUpdatedAt = new Date();
+      return clone(target);
+    }
+
+    async function getWorkerProduction(workerId, query) {
+      const q = query || {};
+      const from = String(q.from || '').trim();
+      const to = String(q.to || '').trim();
+      await guardRead();
+      lastUpdatedAt = new Date();
+      const worker = findWorker(workerId);
+      if (!worker) throw fail('NOT_FOUND', '工人不存在。');
+
+      const records = demo.empty ? [] : workerProductions.filter(function (wp) {
+        if (wp.deletedAt) return false;
+        if (wp.workerId !== workerId) return false;
+        if (from && wp.occurredOn < from) return false;
+        if (to && wp.occurredOn > to) return false;
+        return true;
+      });
+
+      const byMat = new Map();
+      let totalQ = dec.ZERO;
+      let totalW = dec.ZERO;
+      records.forEach(function (wp) {
+        const qVal = dec.parse(wp.quantity) || dec.ZERO;
+        const wVal = dec.parse(wp.weightKg) || dec.ZERO;
+        totalQ += qVal;
+        totalW += wVal;
+        const key = wp.materialName.trim().toLowerCase();
+        let agg = byMat.get(key);
+        if (!agg) {
+          agg = { materialName: wp.materialName, recordCount: 0, inQuantity: dec.ZERO, inWeightKg: dec.ZERO };
+          byMat.set(key, agg);
+        }
+        agg.recordCount += 1;
+        agg.inQuantity += qVal;
+        agg.inWeightKg += wVal;
+      });
+
+      const summary = Array.from(byMat.values()).sort(function (a, b) {
+        return a.materialName.localeCompare(b.materialName, 'zh-Hans-CN');
+      }).map(function (agg) {
+        return {
+          materialName: agg.materialName,
+          recordCount: agg.recordCount,
+          inQuantity: dec.format(agg.inQuantity),
+          inWeightKg: dec.format(agg.inWeightKg)
+        };
+      });
+
+      const sortedItems = records.slice().sort(function (a, b) {
+        if (a.occurredOn !== b.occurredOn) return a.occurredOn < b.occurredOn ? 1 : -1;
+        return a.createdAt < b.createdAt ? 1 : -1;
+      });
+
+      return {
+        worker: clone(worker),
+        range: { from: from || null, to: to || null },
+        totals: {
+          recordCount: records.length,
+          inQuantity: dec.format(totalQ),
+          inWeightKg: dec.format(totalW)
+        },
+        summary: summary,
+        items: clone(sortedItems)
+      };
+    }
+
+    function allWorkers(includeInactive) {
+      return clone(workers.filter(function (w) { return includeInactive ? true : w.active; }));
+    }
+
+    function searchWorkers(keyword) {
+      const key = String(keyword || '').trim().toLowerCase();
+      return clone(workers.filter(function (w) {
+        if (!w.active) return false;
+        if (!key) return true;
+        return w.name.toLowerCase().indexOf(key) >= 0 || w.id.toLowerCase().indexOf(key) >= 0;
+      }));
+    }
+
+    /* ---------- 账号管理（仅 viewer） ---------- */
+
+    function sanitizeUser(u) {
+      return {
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        role: u.role,
+        enabled: u.enabled,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt
+      };
+    }
+
+    async function listUsers() {
+      await guardRead();
+      requireViewer();
+      lastUpdatedAt = new Date();
+      return users.map(sanitizeUser);
+    }
+
+    async function createUser(input) {
+      await guardWrite();
+      requireViewer();
+      const username = String((input && input.username) || '').trim();
+      const displayName = String((input && input.displayName) || '').trim();
+      const role = String((input && input.role) || '').trim();
+      const password = String((input && input.password) || '');
+      if (!username || username.length > 32) {
+        throw fail('VALIDATION_ERROR', '用户名不能为空且不超过 32 字。', { field: 'username' });
+      }
+      if (users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); })) {
+        throw fail('VALIDATION_ERROR', '用户名「' + username + '」已存在。', { field: 'username' });
+      }
+      if (!displayName || displayName.length > 30) {
+        throw fail('VALIDATION_ERROR', '显示名不能为空且不超过 30 字。', { field: 'displayName' });
+      }
+      if (role !== 'editor' && role !== 'viewer') {
+        throw fail('VALIDATION_ERROR', '角色必须为录入员或老板。', { field: 'role' });
+      }
+      if (password.length < 8) {
+        throw fail('VALIDATION_ERROR', '初始密码长度至少为 8 位。', { field: 'password' });
+      }
+      userSeq += 1;
+      const now = new Date().toISOString();
+      const record = {
+        id: 'u-' + username + '-' + userSeq,
+        username: username,
+        displayName: displayName,
+        role: role,
+        password: password,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now
+      };
+      users.push(record);
+      lastUpdatedAt = new Date();
+      return sanitizeUser(record);
+    }
+
+    async function updateUser(id, patch) {
+      await guardWrite();
+      requireViewer();
+      const target = users.find(function (u) { return u.id === id; });
+      if (!target) throw fail('NOT_FOUND', '账号不存在。');
+      const p = patch || {};
+      const nextRole = p.role !== undefined ? String(p.role) : target.role;
+      const nextEnabled = p.enabled !== undefined ? !!p.enabled : target.enabled;
+      if (nextRole !== 'editor' && nextRole !== 'viewer') {
+        throw fail('VALIDATION_ERROR', '角色必须为录入员或老板。', { field: 'role' });
+      }
+      const isLastActiveViewer = target.role === 'viewer' && target.enabled &&
+        users.filter(function (u) { return u.role === 'viewer' && u.enabled; }).length <= 1;
+      if (isLastActiveViewer && (!nextEnabled || nextRole !== 'viewer')) {
+        throw fail('VALIDATION_ERROR', '至少需保留一个启用中的老板账号（viewer），不能停用或降级最后一个老板。');
+      }
+      if (p.displayName !== undefined) {
+        const dn = String(p.displayName || '').trim();
+        if (!dn || dn.length > 30) {
+          throw fail('VALIDATION_ERROR', '显示名不能为空且不超过 30 字。', { field: 'displayName' });
+        }
+        target.displayName = dn;
+      }
+      target.role = nextRole;
+      target.enabled = nextEnabled;
+      target.updatedAt = new Date().toISOString();
+      lastUpdatedAt = new Date();
+      return sanitizeUser(target);
+    }
+
+    async function resetUserPassword(id, newPassword) {
+      await guardWrite();
+      requireViewer();
+      const target = users.find(function (u) { return u.id === id; });
+      if (!target) throw fail('NOT_FOUND', '账号不存在。');
+      const pwd = String(newPassword || '');
+      if (pwd.length < 8) {
+        throw fail('VALIDATION_ERROR', '新密码长度至少为 8 位。', { field: 'newPassword' });
+      }
+      target.password = pwd;
+      target.updatedAt = new Date().toISOString();
+      lastUpdatedAt = new Date();
+      return { ok: true };
+    }
+
+    /* ---------- 流水查询 ---------- */
 
     async function listMovements(query) {
       const q = query || {};
       const keyword = String(q.keyword || '').trim().toLowerCase();
       const direction = q.direction || '';
+      const workerId = String(q.workerId || '').trim();
       const from = q.from || '';
       const to = q.to || '';
       const page = Math.max(1, Number(q.page) || 1);
@@ -234,10 +573,14 @@ window.Proto = window.Proto || {};
       let list = activeRows();
       if (keyword) {
         list = list.filter(function (r) {
-          return r.materialName.toLowerCase().indexOf(keyword) >= 0;
+          const mat = (r.materialName || '').toLowerCase();
+          const wName = (r.workerName || '').toLowerCase();
+          const dest = (r.destination || '').toLowerCase();
+          return mat.indexOf(keyword) >= 0 || wName.indexOf(keyword) >= 0 || dest.indexOf(keyword) >= 0;
         });
       }
       if (direction) list = list.filter(function (r) { return r.direction === direction; });
+      if (workerId) list = list.filter(function (r) { return r.workerId === workerId; });
       if (from) list = list.filter(function (r) { return r.occurredOn >= from; });
       if (to) list = list.filter(function (r) { return r.occurredOn <= to; });
 
@@ -256,8 +599,6 @@ window.Proto = window.Proto || {};
       };
     }
 
-    /* 按页取数（对齐 GET /stock?page&pageSize）：默认 page=1、pageSize=20，上限 100，
-       只返回当页分组与 total。 */
     async function listStock(query) {
       const q = query || {};
       const keyword = String(q.keyword || '').trim().toLowerCase();
@@ -340,6 +681,7 @@ window.Proto = window.Proto || {};
       }
       seq += 1;
       const now = new Date();
+      const nowIso = now.toISOString();
       const record = {
         id: 'mv-' + String(seq).padStart(3, '0'),
         ord: seq,
@@ -348,15 +690,87 @@ window.Proto = window.Proto || {};
         materialName: payload.materialName,
         quantity: payload.quantity,
         weightKg: payload.weightKg,
+        workerId: payload.workerId,
+        workerName: payload.workerName,
+        destination: payload.destination,
         createdByName: user.displayName,
         updatedByName: user.displayName,
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
         deletedAt: null
       };
       rows.push(record);
+      syncWorkerProduction(record, nowIso);
       lastUpdatedAt = now;
       return clone(record);
+    }
+
+    async function createMovementsBatch(input) {
+      await guardWrite();
+      const batch = input || {};
+      const lines = Array.isArray(batch.items) ? batch.items : [];
+      if (!lines.length) {
+        throw fail('VALIDATION_ERROR', '至少需要录入一条物料明细。', { field: 'items' });
+      }
+      const validated = lines.map(function (line) {
+        return validateWrite({
+          direction: batch.direction,
+          occurredOn: batch.occurredOn,
+          workerId: batch.workerId,
+          destination: batch.destination,
+          materialName: line.materialName,
+          quantity: line.quantity,
+          weightKg: line.weightKg
+        });
+      });
+
+      const simulated = activeRows().slice();
+      validated.forEach(function (payload) {
+        const before = groupState(simulated, payload.materialName);
+        const sign = payload.direction === 'in' ? 1n : -1n;
+        const after = {
+          q: before.q + sign * dec.parse(payload.quantity),
+          w: before.w + sign * dec.parse(payload.weightKg)
+        };
+        if (after.q < 0n || after.w < 0n) {
+          throw stockError(payload.materialName, before, payload, after);
+        }
+        simulated.push({
+          direction: payload.direction,
+          materialName: payload.materialName,
+          quantity: payload.quantity,
+          weightKg: payload.weightKg,
+          deletedAt: null
+        });
+      });
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const created = validated.map(function (payload) {
+        seq += 1;
+        const record = {
+          id: 'mv-' + String(seq).padStart(3, '0'),
+          ord: seq,
+          direction: payload.direction,
+          occurredOn: payload.occurredOn,
+          materialName: payload.materialName,
+          quantity: payload.quantity,
+          weightKg: payload.weightKg,
+          workerId: payload.workerId,
+          workerName: payload.workerName,
+          destination: payload.destination,
+          createdByName: user.displayName,
+          updatedByName: user.displayName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null
+        };
+        rows.push(record);
+        syncWorkerProduction(record, nowIso);
+        return clone(record);
+      });
+      lastUpdatedAt = now;
+      return created;
     }
 
     async function updateMovement(id, patch) {
@@ -367,18 +781,21 @@ window.Proto = window.Proto || {};
         throw fail('VALIDATION_ERROR', '至少需要修改一个业务字段。');
       }
       const merged = validateWrite(Object.assign({}, current, patch));
+      const nowIso = new Date().toISOString();
       const next = Object.assign({}, current, {
         direction: merged.direction,
         occurredOn: merged.occurredOn,
         materialName: merged.materialName,
         quantity: merged.quantity,
         weightKg: merged.weightKg,
+        workerId: merged.workerId,
+        workerName: merged.workerName,
+        destination: merged.destination,
         updatedByName: user.displayName,
-        updatedAt: new Date().toISOString()
+        updatedAt: nowIso
       });
       const nextRows = rows.map(function (r) { return r.id === id ? next : r; });
       const names = [current.materialName, next.materialName];
-      // 编辑态的可出库量必须扣除本条，否则 409 明细会拿「含本条」的结存当可用量
       const others = activeRows().filter(function (r) { return r.id !== id; });
       names.forEach(function (name) {
         const before = groupState(others, name);
@@ -388,6 +805,7 @@ window.Proto = window.Proto || {};
         }
       });
       rows = nextRows;
+      syncWorkerProduction(next, nowIso);
       lastUpdatedAt = new Date();
       return clone(next);
     }
@@ -396,26 +814,26 @@ window.Proto = window.Proto || {};
       await guardWrite();
       const current = rows.find(function (r) { return r.id === id && !r.deletedAt; });
       if (!current) throw fail('NOT_FOUND', '流水不存在或已删除。');
-      const nextRows = rows.map(function (r) {
-        if (r.id !== id) return r;
-        return Object.assign({}, r, {
-          deletedAt: new Date().toISOString(),
-          deletedByName: user.displayName,
-          updatedByName: user.displayName,
-          updatedAt: new Date().toISOString()
-        });
+      const nowIso = new Date().toISOString();
+      const deleted = Object.assign({}, current, {
+        deletedAt: nowIso,
+        deletedByName: user.displayName,
+        updatedByName: user.displayName,
+        updatedAt: nowIso
       });
+      const nextRows = rows.map(function (r) { return r.id === id ? deleted : r; });
       const before = groupState(activeRows(), current.materialName);
       const after = groupState(nextRows, current.materialName);
       if (after.q < 0n || after.w < 0n) {
         throw stockError(current.materialName, before, current, after);
       }
       rows = nextRows;
+      syncWorkerProduction(deleted, nowIso);
       lastUpdatedAt = new Date();
       return clone(current);
     }
 
-    /* ---------- 同步只读查询（表单内展示，真实实现走 GET /stock） ---------- */
+    /* ---------- 同步只读查询 ---------- */
 
     function balanceFor(name, excludeId) {
       const key = String(name || '').trim();
@@ -440,7 +858,6 @@ window.Proto = window.Proto || {};
       return found ? clone(found) : null;
     }
 
-    /* 候选池：物料主数据（Excel 种子）+ 已有流水的名称，按名称去重 */
     function materialPool() {
       const pool = [];
       const seen = {};
@@ -455,7 +872,6 @@ window.Proto = window.Proto || {};
       return pool;
     }
 
-    /* 搜索候选：精确 > 前缀 > 包含，其次名称短者优先；调用方不再分组或置顶 */
     function searchMaterials(keyword) {
       const key = String(keyword || '').trim().toLowerCase();
       if (!key) return [];
@@ -479,7 +895,6 @@ window.Proto = window.Proto || {};
         .map(function (item) { return item.name; });
     }
 
-    /* 当前方向的常用物料 Top10（演示期静态清单；实现阶段由服务端按方向聚合计次提供） */
     function quickMaterials(direction) {
       const list = (P.demoData.quick || {})[direction === 'out' ? 'out' : 'in'] || [];
       return list.slice();
@@ -491,7 +906,6 @@ window.Proto = window.Proto || {};
       return activeRows().some(function (r) { return r.materialName.trim().toLowerCase() === key; });
     }
 
-    /* 新建物料：仅 editor；名称唯一（主数据里已有则拒绝） */
     async function createMaterial(name) {
       await guardWrite();
       if (!user || user.role !== 'editor') {
@@ -518,8 +932,21 @@ window.Proto = window.Proto || {};
     return {
       login: login,
       logout: logout,
+      changePassword: changePassword,
+      listWorkers: listWorkers,
+      createWorker: createWorker,
+      updateWorker: updateWorker,
+      deleteWorker: deleteWorker,
+      getWorkerProduction: getWorkerProduction,
+      allWorkers: allWorkers,
+      searchWorkers: searchWorkers,
+      listUsers: listUsers,
+      createUser: createUser,
+      updateUser: updateUser,
+      resetUserPassword: resetUserPassword,
       listMovements: listMovements,
       createMovement: createMovement,
+      createMovementsBatch: createMovementsBatch,
       updateMovement: updateMovement,
       deleteMovement: deleteMovement,
       listStock: listStock,
