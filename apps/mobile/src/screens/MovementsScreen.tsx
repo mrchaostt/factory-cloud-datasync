@@ -68,7 +68,7 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
       <SearchBar
         appliedKeyword={filters.keyword}
         direction={filters.direction}
-        placeholder="搜索物料或工人名称"
+        placeholder="搜索物料、工人或去向"
         onSubmit={handleSearch}
       />
     </View>

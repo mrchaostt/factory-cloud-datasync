@@ -25,10 +25,15 @@ export function MovementCard({ item }: MovementCardProps) {
         <Text style={styles.date}>{formatShortDate(item.occurredOn)}</Text>
       </View>
       <View style={styles.workerRow}>
-        <Feather name="users" size={12} color={colors.ink3} />
-        <Text style={styles.workerLabel}>工人</Text>
-        <Text style={styles.workerName} numberOfLines={1} testID="movement-worker-name">
-          {item.workerName?.trim() || '未关联工人'}
+        <Feather name={isIn ? 'users' : 'map-pin'} size={12} color={colors.ink3} />
+        <Text
+          style={styles.workerName}
+          numberOfLines={1}
+          testID={isIn ? 'movement-worker-name' : 'movement-destination'}
+        >
+          {isIn
+            ? `工人：${item.workerName?.trim() || '—'}`
+            : `去向：${item.destination?.trim() || '—'}`}
         </Text>
       </View>
       <View style={styles.numbers}>
@@ -95,10 +100,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     marginBottom: 7,
-  },
-  workerLabel: {
-    fontSize: 11,
-    color: colors.ink3,
   },
   workerName: {
     flexShrink: 1,

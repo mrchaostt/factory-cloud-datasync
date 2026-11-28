@@ -21,12 +21,13 @@ jest.mock('react-native-safe-area-context', () => ({
 
 const MOVEMENT: Movement = {
   id: 'mv-1',
-  direction: 'out',
+  direction: 'in',
   occurredOn: '2026-11-27',
   materialId: 'mat-1',
   materialName: '钢丝2.0',
   workerId: 'wk-1',
   workerName: '王师傅',
+  destination: null,
   quantity: '12.500',
   weightKg: '1440.000',
   createdBy: 'u-viewer',
@@ -48,24 +49,41 @@ const STOCK: StockRow = {
   balanceWeight: '96.500',
 };
 
-test('流水卡片原样展示十进制数量与重量，且无编辑/删除入口', async () => {
+test('入库流水卡片展示工人与十进制数量重量，且无编辑/删除入口', async () => {
   const view = await render(<MovementCard item={MOVEMENT} />);
   expect(view.getByText('钢丝2.0')).toBeTruthy();
-  expect(view.getByText('出库')).toBeTruthy();
+  expect(view.getByText('入库')).toBeTruthy();
   expect(view.getByText('12.500 件')).toBeTruthy();
   expect(view.getByText('1440.000 千克')).toBeTruthy();
   expect(view.getByText('创建人 李海燕')).toBeTruthy();
-  expect(view.getByText('王师傅')).toBeTruthy();
+  expect(view.getByText('工人：王师傅')).toBeTruthy();
   expect(view.getByText('11-27')).toBeTruthy();
   expect(view.queryByText('编辑')).toBeNull();
   expect(view.queryByText('删除')).toBeNull();
 });
 
-test('历史流水 workerName 为 null 时显示未关联工人', async () => {
-  const historical: Movement = { ...MOVEMENT, workerId: null, workerName: null };
-  const view = await render(<MovementCard item={historical} />);
-  expect(view.getByText('未关联工人')).toBeTruthy();
-  expect(view.getByTestId('movement-worker-name').props.children).toBe('未关联工人');
+test('入库流水缺少工人时回退为 —，出库流水展示去向且缺失时回退为 —', async () => {
+  const inMissing: Movement = { ...MOVEMENT, direction: 'in', workerId: null, workerName: null };
+  const inView = await render(<MovementCard item={inMissing} />);
+  expect(inView.getByText('工人：—')).toBeTruthy();
+  expect(inView.getByTestId('movement-worker-name').props.children).toBe('工人：—');
+
+  const outWithDest: Movement = {
+    ...MOVEMENT,
+    direction: 'out',
+    workerId: null,
+    workerName: null,
+    destination: '宏达五金',
+  };
+  const outView = await render(<MovementCard item={outWithDest} />);
+  expect(outView.getByText('去向：宏达五金')).toBeTruthy();
+  expect(outView.getByTestId('movement-destination').props.children).toBe('去向：宏达五金');
+  expect(outView.queryByText('未关联工人')).toBeNull();
+
+  const outMissing: Movement = { ...outWithDest, destination: null };
+  const outMissingView = await render(<MovementCard item={outMissing} />);
+  expect(outMissingView.getByText('去向：—')).toBeTruthy();
+  expect(outMissingView.queryByText('未关联工人')).toBeNull();
 });
 
 test('底部导航提供首页、流水、结存、工人、管理五个入口', async () => {
