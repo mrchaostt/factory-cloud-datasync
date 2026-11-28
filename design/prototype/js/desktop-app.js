@@ -125,11 +125,11 @@ window.Proto = window.Proto || {};
       });
       details.push({
         label: '可用结存',
-        value: err.details.quantityBalance + ' 件 / ' + err.details.weightBalance + ' 千克'
+        value: err.details.quantityBalance + ' 件 / ' + err.details.weightBalance + ' 吨'
       });
       details.push({
         label: '预计结存',
-        value: err.details.attemptedQuantityBalance + ' 件 / ' + err.details.attemptedWeightBalance + ' 千克'
+        value: err.details.attemptedQuantityBalance + ' 件 / ' + err.details.attemptedWeightBalance + ' 吨'
       });
     }
 
@@ -479,7 +479,7 @@ window.Proto = window.Proto || {};
       h('div', { class: 'home-head' }, [
         h('div', null, [
           h('div', { class: 'home-date' }, dom.dateFullCN(new Date())),
-          h('p', { class: 'home-note' }, '数量单位固定为件，重量单位固定为千克；合计由服务端按 numeric 汇总，客户端不做浮点计算。')
+          h('p', { class: 'home-note' }, '数量单位固定为件，重量单位固定为吨；合计由服务端按 numeric 汇总，客户端不做浮点计算。')
         ]),
         h('div', { class: 'home-actions' }, [
           h('button', {
@@ -903,9 +903,9 @@ window.Proto = window.Proto || {};
         { label: '物料', value: record.materialName },
         { label: '日期', value: record.occurredOn },
         { label: isIn ? '入库数量' : '出库数量', value: record.quantity + ' 件' },
-        { label: isIn ? '入库重量' : '出库重量', value: record.weightKg + ' 千克' },
+        { label: isIn ? '入库重量' : '出库重量', value: record.weightKg + ' 吨' },
         { label: '创建人', value: record.createdByName },
-        { label: '删除后结存', value: after.quantity + ' 件 / ' + after.weightKg + ' 千克' }
+        { label: '删除后结存', value: after.quantity + ' 件 / ' + after.weightKg + ' 吨' }
       ],
       note: '若删除会导致任一结存为负，服务端会整体回滚并提示。',
       actions: [
@@ -1102,7 +1102,7 @@ window.Proto = window.Proto || {};
           h('th', null, '成品规格（物料）'),
           h('th', { class: 'num' }, '笔数'),
           h('th', { class: 'num' }, '入库数量（件）'),
-          h('th', { class: 'num' }, '入库重量（千克）')
+          h('th', { class: 'num' }, '入库重量（吨）')
         ])),
         h('tbody', null, data.summary.map(function (row) {
           return h('tr', null, [

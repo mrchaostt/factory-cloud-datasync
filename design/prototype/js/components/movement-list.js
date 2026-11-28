@@ -48,7 +48,7 @@ window.Proto = window.Proto || {};
           ]),
           h('div', null, [
             h('div', { class: 'm-card__num-label' }, (isIn ? '入库' : '出库') + '重量'),
-            h('div', { class: 'm-card__num-value' }, [item.weightKg, ' 千克'])
+            h('div', { class: 'm-card__num-value' }, [item.weightKg, ' 吨'])
           ])
         ]),
         h('div', { class: 'm-card__foot' }, [
