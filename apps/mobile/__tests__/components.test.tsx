@@ -54,7 +54,7 @@ test('入库流水卡片展示工人与十进制数量重量，且无编辑/删�
   expect(view.getByText('钢丝2.0')).toBeTruthy();
   expect(view.getByText('入库')).toBeTruthy();
   expect(view.getByText('12.500 件')).toBeTruthy();
-  expect(view.getByText('1440.000 千克')).toBeTruthy();
+  expect(view.getByText('1440.000 吨')).toBeTruthy();
   expect(view.getByText('创建人 李海燕')).toBeTruthy();
   expect(view.getByText('工人：王师傅')).toBeTruthy();
   expect(view.getByText('11-27')).toBeTruthy();
@@ -105,13 +105,13 @@ test('结存卡片按物料名称展示累计入库/出库/当前结存的数量
   expect(view.getByText('钢丝2.0')).toBeTruthy();
   expect(view.getByText('累计入库')).toBeTruthy();
   expect(view.getByText('10.000 件')).toBeTruthy();
-  expect(view.getByText('120.500 千克')).toBeTruthy();
+  expect(view.getByText('120.500 吨')).toBeTruthy();
   expect(view.getByText('累计出库')).toBeTruthy();
   expect(view.getByText('2.000 件')).toBeTruthy();
-  expect(view.getByText('24.000 千克')).toBeTruthy();
+  expect(view.getByText('24.000 吨')).toBeTruthy();
   expect(view.getByText('当前结存')).toBeTruthy();
   expect(view.getByText('8.000 件')).toBeTruthy();
-  expect(view.getByText('96.500 千克')).toBeTruthy();
+  expect(view.getByText('96.500 吨')).toBeTruthy();
 });
 
 test('统计卡展示记录数、数量与重量，不经过浮点换算', async () => {

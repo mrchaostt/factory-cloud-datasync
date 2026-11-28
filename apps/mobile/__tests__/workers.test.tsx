@@ -160,7 +160,7 @@ test('工人详情仅展示纯入库产量汇总与明细，无出库方向切�
   expect(within(itemCard).getByText('入库数量')).toBeTruthy();
   expect(within(itemCard).getByText('12.500 件')).toBeTruthy();
   expect(within(itemCard).getByText('入库重量')).toBeTruthy();
-  expect(within(itemCard).getByText('1440.000 千克')).toBeTruthy();
+  expect(within(itemCard).getByText('1440.000 吨')).toBeTruthy();
   expect(within(itemCard).queryByText('出库数量')).toBeNull();
   expect(within(itemCard).queryByText('出库重量')).toBeNull();
   expect(view.getByText('入库明细')).toBeTruthy();

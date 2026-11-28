@@ -21,7 +21,7 @@ function StockRowLine({ label, quantity, weight, tone, strong = false }: RowProp
       <Text style={[styles.value, strong ? styles.valueStrong : null, tone ? { color: tone } : null]}>
         {quantity} 件
       </Text>
-      <Text style={[styles.value, strong ? styles.valueStrong : null]}>{weight} 千克</Text>
+      <Text style={[styles.value, strong ? styles.valueStrong : null]}>{weight} 吨</Text>
     </View>
   );
 }

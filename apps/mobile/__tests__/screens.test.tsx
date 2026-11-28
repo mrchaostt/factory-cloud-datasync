@@ -175,9 +175,9 @@ test('结存页按物料名称展示数量与重量', async () => {
   expect(view.getByText('按物料名称汇总')).toBeTruthy();
   expect(view.getByText('钢丝2.0')).toBeTruthy();
   expect(view.getByText('10.000 件')).toBeTruthy();
-  expect(view.getByText('120.500 千克')).toBeTruthy();
+  expect(view.getByText('120.500 吨')).toBeTruthy();
   expect(view.getByText('8.000 件')).toBeTruthy();
-  expect(view.getByText('96.500 千克')).toBeTruthy();
+  expect(view.getByText('96.500 吨')).toBeTruthy();
 });
 
 test('登录页不预填账号，空表单不发请求', async () => {

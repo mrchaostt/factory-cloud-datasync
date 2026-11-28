@@ -34,7 +34,7 @@ export function StatCard({ direction, recordCount, quantity, weightKg }: StatCar
           <Text style={styles.label}>总重量</Text>
           <Text style={styles.value}>
             {weightKg}
-            <Text style={styles.unit}> 千克</Text>
+            <Text style={styles.unit}> 吨</Text>
           </Text>
         </View>
       </View>

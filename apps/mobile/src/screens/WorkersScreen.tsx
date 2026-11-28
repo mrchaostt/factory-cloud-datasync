@@ -385,7 +385,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                   </View>
                   <View style={styles.productionCell}>
                     <Text style={styles.productionLabel}>入库重量</Text>
-                    <Text style={styles.productionValue}>{item.inWeight} 千克</Text>
+                    <Text style={styles.productionValue}>{item.inWeight} 吨</Text>
                   </View>
                 </View>
               </View>
