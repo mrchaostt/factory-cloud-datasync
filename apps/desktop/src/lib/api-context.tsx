@@ -1,16 +1,26 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type {
+  ChangePasswordInput,
+  CreateUserInput,
   Direction,
   LoginResult,
   Material,
   Movement,
+  MovementBatchInput,
   MovementInput,
   MovementPatch,
   MovementQuery,
   Paginated,
+  ResetPasswordInput,
   StockQuery,
   StockRow,
-  StatsToday
+  StatsToday,
+  UpdateUserInput,
+  UserAccount,
+  Worker,
+  WorkerInput,
+  WorkerPatch,
+  WorkerProductionResult
 } from '@factory-cloud-datasnyc/shared';
 
 /** 页面依赖的取数面：结构上等价 shared ApiClient，测试可注入假实现 */
@@ -20,12 +30,26 @@ export interface DesktopApi {
   statsToday(): Promise<StatsToday>;
   listMovements(query?: MovementQuery): Promise<Paginated<Movement>>;
   createMovement(input: MovementInput): Promise<Movement>;
+  createMovementsBatch(input: MovementBatchInput): Promise<Movement[]>;
   updateMovement(id: string, patch: MovementPatch): Promise<Movement>;
   deleteMovement(id: string): Promise<void>;
   listStock(query?: StockQuery): Promise<Paginated<StockRow>>;
   listMaterials(keyword?: string): Promise<Material[]>;
   quickMaterials(direction: Direction): Promise<Material[]>;
   createMaterial(name: string): Promise<Material>;
+  listWorkers(query?: { keyword?: string; includeInactive?: boolean }): Promise<Worker[]>;
+  createWorker(input: WorkerInput): Promise<Worker>;
+  updateWorker(id: string, patch: WorkerPatch): Promise<Worker>;
+  deleteWorker(id: string): Promise<void>;
+  getWorkerProduction(
+    id: string,
+    query?: { from?: string; to?: string; direction?: Direction }
+  ): Promise<WorkerProductionResult>;
+  changePassword(input: ChangePasswordInput): Promise<void>;
+  listUsers(): Promise<UserAccount[]>;
+  createUser(input: CreateUserInput): Promise<UserAccount>;
+  updateUser(id: string, input: UpdateUserInput): Promise<UserAccount>;
+  resetUserPassword(id: string, input: ResetPasswordInput): Promise<void>;
 }
 
 const ApiContext = createContext<DesktopApi | null>(null);

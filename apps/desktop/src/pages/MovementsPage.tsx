@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Direction, Movement, Paginated } from '@factory-cloud-datasnyc/shared';
+import type { Direction, Movement, Paginated, Worker } from '@factory-cloud-datasnyc/shared';
 import { useApi } from '../lib/api-context';
 import { PAGE_SIZE } from '../lib/constants';
 import { asApiError } from '../lib/errors';
@@ -18,7 +18,13 @@ export interface MovementsPageProps extends PageDataProps {
   onDelete(record: Movement): void;
 }
 
-const EMPTY_FILTERS: SearchValues = { keyword: '', direction: '', from: '', to: '' };
+const EMPTY_FILTERS: SearchValues = {
+  keyword: '',
+  direction: '',
+  from: '',
+  to: '',
+  workerId: ''
+};
 
 export function MovementsPage({
   version,
@@ -33,10 +39,31 @@ export function MovementsPage({
 }: MovementsPageProps) {
   const api = useApi();
   const [filters, setFilters] = useState<SearchValues>(EMPTY_FILTERS);
+  const [workers, setWorkers] = useState<Worker[]>([]);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Paginated<Movement> | null>(null);
   const [error, setError] = useState<{ title: string; message: string; unauthorized: boolean } | null>(null);
   const [retry, setRetry] = useState(0);
+
+  // 工人筛选下拉：包含已离厂工人，便于按历史 workerId 回溯
+  useEffect(() => {
+    let active = true;
+    api
+      .listWorkers({ includeInactive: true })
+      .then((list) => {
+        if (active) {
+          setWorkers(list);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setWorkers([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, version, refreshNonce]);
 
   useEffect(() => {
     let active = true;
@@ -48,6 +75,7 @@ export function MovementsPage({
         direction: filters.direction || undefined,
         from: filters.from || undefined,
         to: filters.to || undefined,
+        workerId: filters.workerId || undefined,
         page,
         pageSize: PAGE_SIZE
       })
@@ -84,7 +112,11 @@ export function MovementsPage({
   }, [api, version, refreshNonce, page, filters, retry, onLoaded, onFetchState]);
 
   const filtered =
-    filters.keyword !== '' || filters.direction !== '' || filters.from !== '' || filters.to !== '';
+    filters.keyword !== '' ||
+    filters.direction !== '' ||
+    filters.from !== '' ||
+    filters.to !== '' ||
+    filters.workerId !== '';
 
   return (
     <>
@@ -105,6 +137,9 @@ export function MovementsPage({
 
       <div className="card">
         <SearchBar
+          fields={['keyword', 'worker', 'direction', 'from', 'to']}
+          placeholder="搜索物料名称或工人姓名"
+          workerOptions={workers}
           onSubmit={(values) => {
             setFilters(values);
             setPage(1);

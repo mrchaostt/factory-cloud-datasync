@@ -19,6 +19,7 @@ export interface MaterialSelectorProps {
   invalid?: boolean;
   placeholder?: string;
   hintText?: string;
+  ariaLabel?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
   search(keyword: string): Promise<Material[]>;
   onChangeText(text: string): void;
@@ -36,6 +37,7 @@ export function MaterialSelector({
   invalid,
   placeholder = '输入名称搜索，或从常用物料中选',
   hintText,
+  ariaLabel = '物料名称',
   inputRef,
   search,
   onChangeText,
@@ -208,7 +210,7 @@ export function MaterialSelector({
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
-        aria-label="物料名称"
+        aria-label={ariaLabel}
         disabled={disabled}
         onChange={(event) => {
           onChangeText(event.target.value);

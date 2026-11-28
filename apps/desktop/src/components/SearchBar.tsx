@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Direction } from '@factory-cloud-datasnyc/shared';
+import type { Direction, Worker } from '@factory-cloud-datasnyc/shared';
 import { Icon } from './Icon';
 
 export interface SearchValues {
@@ -7,24 +7,34 @@ export interface SearchValues {
   direction: '' | Direction;
   from: string;
   to: string;
+  workerId: string;
 }
 
-export type SearchField = 'keyword' | 'direction' | 'from' | 'to';
+export type SearchField = 'keyword' | 'direction' | 'from' | 'to' | 'worker';
 
 export interface SearchBarProps {
   fields?: SearchField[];
   placeholder?: string;
   disabled?: boolean;
+  /** 「工人」筛选下拉项；为空时仍渲染“全部工人” */
+  workerOptions?: Worker[];
   onSubmit(values: SearchValues): void;
   onReset?(): void;
 }
 
-const DEFAULT_VALUES: SearchValues = { keyword: '', direction: '', from: '', to: '' };
+const DEFAULT_VALUES: SearchValues = {
+  keyword: '',
+  direction: '',
+  from: '',
+  to: '',
+  workerId: ''
+};
 
 export function SearchBar({
   fields = ['keyword', 'direction', 'from', 'to'],
   placeholder = '搜索物料名称',
   disabled,
+  workerOptions = [],
   onSubmit,
   onReset
 }: SearchBarProps) {
@@ -85,6 +95,32 @@ export function SearchBar({
             <option value="">全部方向</option>
             <option value="in">入库</option>
             <option value="out">出库</option>
+          </select>
+        </div>
+      ) : null}
+
+      {fields.includes('worker') ? (
+        <div className="field searchbar__worker">
+          <label className="field__label" htmlFor="search-worker">
+            工人
+          </label>
+          <select
+            id="search-worker"
+            className="select"
+            aria-label="工人筛选"
+            value={values.workerId}
+            disabled={disabled}
+            onChange={(event) =>
+              setValues((current) => ({ ...current, workerId: event.target.value }))
+            }
+          >
+            <option value="">全部工人</option>
+            {workerOptions.map((worker) => (
+              <option key={worker.id} value={worker.id}>
+                {worker.name}
+                {worker.active ? '' : '（已离厂）'}
+              </option>
+            ))}
           </select>
         </div>
       ) : null}

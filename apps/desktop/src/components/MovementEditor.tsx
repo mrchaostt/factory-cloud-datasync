@@ -3,13 +3,16 @@ import {
   ApiError,
   type Material,
   type Movement,
-  type MovementInput,
   type Role
 } from '@factory-cloud-datasnyc/shared';
 import type { DesktopApi } from '../lib/api-context';
 import { asApiError } from '../lib/errors';
 import { Modal } from './Modal';
-import { MovementForm, type MovementDraft } from './MovementForm';
+import {
+  MovementForm,
+  type MovementDraft,
+  type MovementSavedSummary
+} from './MovementForm';
 import { useToast } from './Toast';
 
 export interface EditorRequest {
@@ -27,7 +30,7 @@ export interface MovementEditorProps {
   role: Role;
   actorLabel(id: string): string;
   onClose(): void;
-  onSaved(intent: 'save' | 'continue', payload: MovementInput): void;
+  onSaved(intent: 'save' | 'continue', summary: MovementSavedSummary): void;
   onRequireLogin(draft: MovementDraft): void;
   onTimeout(): void;
 }
