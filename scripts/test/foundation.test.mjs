@@ -117,7 +117,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128120000_apply_movement.sql',
       '20261128121500_revoke_apply_movement_execute.sql',
       '20261128140000_material_quick_seed.sql',
-      '20261128160000_phase2_workers_and_accounts.sql',
+      '20261128160000_workers_and_accounts.sql',
       '20261128170000_worker_productions_and_destination.sql',
     ]);
 
