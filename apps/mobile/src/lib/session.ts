@@ -5,7 +5,7 @@ export interface StoredSession {
   user: User;
 }
 
-const ROLES: readonly string[] = ['editor', 'viewer'];
+const ROLES: readonly string[] = ['admin', 'logger'];
 
 function isUser(value: unknown): value is User {
   if (typeof value !== 'object' || value === null) {

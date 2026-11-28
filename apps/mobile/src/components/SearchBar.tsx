@@ -7,7 +7,10 @@ import { colors, radius } from '../theme';
 export interface SearchBarProps {
   appliedKeyword: string;
   direction: SearchDirection;
+  appliedFrom?: string;
+  appliedTo?: string;
   showDirection?: boolean;
+  showDateRange?: boolean;
   placeholder?: string;
   onSubmit: (values: SearchValues) => void;
 }
@@ -21,23 +24,44 @@ const DIRECTIONS: Array<{ value: SearchDirection; label: string }> = [
 export function SearchBar({
   appliedKeyword,
   direction,
+  appliedFrom = '',
+  appliedTo = '',
   showDirection = true,
+  showDateRange = false,
   placeholder = '搜索物料名称',
   onSubmit,
 }: SearchBarProps) {
   const [keyword, setKeyword] = useState(appliedKeyword);
+  const [from, setFrom] = useState(appliedFrom);
+  const [to, setTo] = useState(appliedTo);
 
   useEffect(() => {
     setKeyword(appliedKeyword);
   }, [appliedKeyword]);
 
+  useEffect(() => {
+    setFrom(appliedFrom);
+  }, [appliedFrom]);
+
+  useEffect(() => {
+    setTo(appliedTo);
+  }, [appliedTo]);
+
   const submit = () => {
-    onSubmit({ keyword: keyword.trim(), direction });
+    onSubmit({ keyword: keyword.trim(), direction, from: from.trim(), to: to.trim() });
   };
 
   const changeDirection = (next: SearchDirection) => {
-    onSubmit({ keyword: keyword.trim(), direction: next });
+    onSubmit({ keyword: keyword.trim(), direction: next, from: from.trim(), to: to.trim() });
   };
+
+  const clearDates = () => {
+    setFrom('');
+    setTo('');
+    onSubmit({ keyword: keyword.trim(), direction, from: '', to: '' });
+  };
+
+  const hasDate = from.trim().length > 0 || to.trim().length > 0;
 
   return (
     <View style={styles.container}>
@@ -61,6 +85,50 @@ export function SearchBar({
           <Text style={styles.queryText}>查询</Text>
         </Pressable>
       </View>
+      {showDateRange ? (
+        <View style={styles.dateRow}>
+          <TextInput
+            value={from}
+            onChangeText={setFrom}
+            onSubmitEditing={submit}
+            placeholder="开始 YYYY-MM-DD"
+            placeholderTextColor={colors.ink4}
+            returnKeyType="search"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={10}
+            style={styles.dateInput}
+            accessibilityLabel="开始日期"
+            testID="search-from-input"
+          />
+          <Text style={styles.dateSeparator}>至</Text>
+          <TextInput
+            value={to}
+            onChangeText={setTo}
+            onSubmitEditing={submit}
+            placeholder="结束 YYYY-MM-DD"
+            placeholderTextColor={colors.ink4}
+            returnKeyType="search"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={10}
+            style={styles.dateInput}
+            accessibilityLabel="结束日期"
+            testID="search-to-input"
+          />
+          {hasDate ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清空日期"
+              testID="search-date-clear"
+              onPress={clearDates}
+              style={styles.clearButton}
+            >
+              <Text style={styles.clearText}>清空</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       {showDirection ? (
         <View style={styles.segment}>
           {DIRECTIONS.map((option) => {
@@ -130,6 +198,42 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: colors.ink,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dateInput: {
+    flex: 1,
+    height: 34,
+    paddingHorizontal: 9,
+    paddingVertical: 0,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    color: colors.ink,
+    fontSize: 12.5,
+    textAlignVertical: 'center',
+  },
+  dateSeparator: {
+    fontSize: 12,
+    color: colors.ink3,
+  },
+  clearButton: {
+    height: 34,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearText: {
+    fontSize: 12,
+    color: colors.ink2,
   },
   segment: {
     flexDirection: 'row',

@@ -26,15 +26,22 @@ function Separator() {
 }
 
 export function StockScreen({ onSessionExpired }: StockScreenProps) {
-  const [filters, setFilters] = useState<SearchValues>({ keyword: '', direction: '' });
+  const [filters, setFilters] = useState<SearchValues>({
+    keyword: '',
+    direction: '',
+    from: '',
+    to: '',
+  });
   const [searchTick, setSearchTick] = useState(0);
 
   const resource = usePagedResource<StockRow>({
     pageSize: PAGE_SIZE,
-    queryKey: `${filters.keyword}|${searchTick}`,
+    queryKey: `${filters.keyword}|${filters.from}|${filters.to}|${searchTick}`,
     fetchPage: (page, pageSize) =>
       apiClient.listStock({
         keyword: filters.keyword.length > 0 ? filters.keyword : undefined,
+        from: filters.from.length > 0 ? filters.from : undefined,
+        to: filters.to.length > 0 ? filters.to : undefined,
         page,
         pageSize,
       }),
@@ -50,8 +57,11 @@ export function StockScreen({ onSessionExpired }: StockScreenProps) {
     actions.push({ label: '重试', primary: true, onPress: resource.refresh });
   }
 
+  const filtered =
+    filters.keyword.length > 0 || filters.from.length > 0 || filters.to.length > 0;
+
   const handleSearch = (values: SearchValues) => {
-    setFilters({ keyword: values.keyword, direction: '' });
+    setFilters({ keyword: values.keyword, direction: '', from: values.from, to: values.to });
     setSearchTick((tick) => tick + 1);
   };
 
@@ -65,7 +75,10 @@ export function StockScreen({ onSessionExpired }: StockScreenProps) {
       <SearchBar
         appliedKeyword={filters.keyword}
         direction=""
+        appliedFrom={filters.from}
+        appliedTo={filters.to}
         showDirection={false}
+        showDateRange
         onSubmit={handleSearch}
       />
     </View>
@@ -91,12 +104,12 @@ export function StockScreen({ onSessionExpired }: StockScreenProps) {
             <LoadingBlock />
           ) : (
             <EmptyState
-              title={state.error ? '加载失败' : filters.keyword.length > 0 ? '没有匹配的物料结存' : '暂无结存数据'}
+              title={state.error ? '加载失败' : filtered ? '没有匹配的物料结存' : '暂无结存数据'}
               description={
                 state.error
                   ? '请点击上方「重试」或下拉刷新。'
-                  : filters.keyword.length > 0
-                    ? '试试更换关键字。'
+                  : filtered
+                    ? '试试更换关键字或清空日期范围。'
                     : '电脑端录入入库流水后，这里按物料名称显示结存。'
               }
             />

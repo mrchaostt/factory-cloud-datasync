@@ -1,4 +1,3 @@
-import Feather from '@expo/vector-icons/Feather';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -16,7 +15,7 @@ import { apiClient } from '../api/client';
 import { saveStoredSession } from '../auth/tokenStore';
 import { Banner } from '../components/Banner';
 import { describeError, toApiError } from '../lib/apiError';
-import { isViewerRole, MOBILE_ROLE_DENIED_MESSAGE, MOBILE_ROLE_DENIED_TITLE } from '../lib/roleAccess';
+import { isAdminRole, MOBILE_ROLE_DENIED_MESSAGE, MOBILE_ROLE_DENIED_TITLE } from '../lib/roleAccess';
 import { colors } from '../theme';
 
 export interface LoginScreenProps {
@@ -49,8 +48,8 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
     setError(null);
     try {
       const result = await apiClient.login(name, password);
-      if (!isViewerRole(result.user.role)) {
-        // 后端已按 client 类型返回 403；这里再校验角色，绝不落盘 editor 会话
+      if (!isAdminRole(result.user.role)) {
+        // 后端已按 client 类型返回 403；这里再校验角色，绝不落盘 logger 会话
         setError({ title: MOBILE_ROLE_DENIED_TITLE, message: MOBILE_ROLE_DENIED_MESSAGE });
         setSubmitting(false);
         return;
@@ -157,18 +156,6 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
           {error ? <Banner tone="danger" title={error.title} message={error.message} /> : null}
           {notice ? <Banner tone="warn" title="请重新登录" message={notice} /> : null}
         </View>
-
-        <View style={styles.hint}>
-          <Text style={styles.hintText}>
-            手机端仅限老板账号（viewer）登录；录入员账号只能登录工厂电脑，手机端不提供流水与物料的新增、编辑、删除。
-          </Text>
-        </View>
-        <View style={styles.notice}>
-          <Feather name="info" size={13} color={colors.ink4} style={styles.noticeIcon} />
-          <Text style={styles.noticeText}>
-            手机端不缓存数据，断网时显示错误，恢复网络后需重新刷新。
-          </Text>
-        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -269,35 +256,5 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: colors.surface,
-  },
-  hint: {
-    marginTop: 18,
-    paddingVertical: 9,
-    paddingHorizontal: 11,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.line2,
-    backgroundColor: colors.surface2,
-  },
-  hintText: {
-    fontSize: 11,
-    lineHeight: 19,
-    color: colors.ink3,
-  },
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 7,
-    marginTop: 14,
-  },
-  noticeIcon: {
-    marginTop: 2,
-  },
-  noticeText: {
-    flex: 1,
-    fontSize: 11,
-    lineHeight: 18,
-    color: colors.ink3,
   },
 });

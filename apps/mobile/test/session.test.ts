@@ -4,7 +4,7 @@ import { parseStoredSession, serializeSession } from '../src/lib/session';
 
 const SESSION = {
   token: 'jwt-token',
-  user: { id: 'u1', displayName: '李海燕', role: 'viewer' as const },
+  user: { id: 'u1', displayName: '李海燕', role: 'admin' as const },
 };
 
 test('解析合法会话', () => {
@@ -30,10 +30,10 @@ test('拒绝缺 token 或用户结构不合法的数据', () => {
 test('序列化只保留契约字段', () => {
   const raw = serializeSession({
     token: 't',
-    user: { id: 'u1', displayName: '李海燕', role: 'viewer', password: 'leak' } as never,
+    user: { id: 'u1', displayName: '李海燕', role: 'admin', password: 'leak' } as never,
   });
   assert.deepEqual(JSON.parse(raw), {
     token: 't',
-    user: { id: 'u1', displayName: '李海燕', role: 'viewer' },
+    user: { id: 'u1', displayName: '李海燕', role: 'admin' },
   });
 });
