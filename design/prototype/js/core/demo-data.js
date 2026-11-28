@@ -37,18 +37,18 @@ window.Proto = window.Proto || {};
   };
 
   const WORKERS = [
-    { id: 'w-01', name: '张伟', active: true },
-    { id: 'w-02', name: '张伟', active: true },
-    { id: 'w-03', name: '李强', active: true },
-    { id: 'w-04', name: '王芳', active: true },
-    { id: 'w-05', name: '陈磊', active: true },
-    { id: 'w-06', name: '刘洋', active: false }
+    { id: 'w-01', name: '张伟', phone: '13800138001', active: true },
+    { id: 'w-02', name: '张伟', phone: '13800138002', active: true },
+    { id: 'w-03', name: '李强', phone: '13800138003', active: true },
+    { id: 'w-04', name: '王芳', phone: '13800138004', active: true },
+    { id: 'w-05', name: '陈磊', phone: '13800138005', active: true },
+    { id: 'w-06', name: '刘洋', phone: null, active: false }
   ];
 
   const USERS = [
-    { id: 'u-editor01', username: 'editor01', displayName: '王建国', role: 'editor', password: 'demo1234', enabled: true },
-    { id: 'u-editor02', username: 'editor02', displayName: '赵明', role: 'editor', password: 'demo1234', enabled: true },
-    { id: 'u-viewer01', username: 'viewer01', displayName: '李海燕', role: 'viewer', password: 'demo1234', enabled: true }
+    { id: 'u-admin', username: 'admin', displayName: '李海燕', role: 'admin', password: '123456', enabled: true },
+    { id: 'u-logger', username: 'logger', displayName: '王建国', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger02', username: 'logger02', displayName: '赵明', role: 'logger', password: '123456', enabled: true }
   ];
 
   const LINES = [
@@ -86,6 +86,7 @@ window.Proto = window.Proto || {};
       const item = {
         id: w.id,
         name: w.name,
+        phone: w.phone || null,
         active: w.active,
         createdAt: t.at,
         updatedAt: t.at
@@ -102,6 +103,7 @@ window.Proto = window.Proto || {};
         role: u.role,
         password: u.password,
         enabled: u.enabled,
+        deletedAt: null,
         createdAt: t.at,
         updatedAt: t.at
       };

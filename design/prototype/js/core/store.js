@@ -81,9 +81,9 @@ window.Proto = window.Proto || {};
       }
     }
 
-    function requireViewer() {
-      if (!user || user.role !== 'viewer') {
-        throw fail('FORBIDDEN', '仅老板账号（viewer）可执行此操作。');
+    function requireAdmin() {
+      if (!user || user.role !== 'admin') {
+        throw fail('FORBIDDEN', '仅老板账号（admin）可执行此操作。');
       }
     }
 
@@ -260,15 +260,15 @@ window.Proto = window.Proto || {};
       if (demo.offline) throw fail('NETWORK_ERROR', '网络不可用，无法登录。');
       await delay(300);
       const uname = String(username || '').trim();
-      const account = users.find(function (u) { return u.username === uname; });
+      const account = users.find(function (u) { return !u.deletedAt && u.username === uname; });
       if (!account || account.password !== String(password || '')) {
         throw fail('UNAUTHORIZED', '用户名或密码不正确。');
       }
       if (!account.enabled) {
         throw fail('UNAUTHORIZED', '该账号已被停用，请联系老板处理。');
       }
-      if (opts && opts.clientType === 'mobile' && account.role !== 'viewer') {
-        throw fail('FORBIDDEN', '手机端仅限老板账号（viewer）登录。');
+      if (opts && opts.clientType === 'mobile' && account.role !== 'admin') {
+        throw fail('FORBIDDEN', '手机端仅限老板账号（admin）登录。');
       }
       demo.tokenExpired = false;
       user = {
@@ -287,14 +287,14 @@ window.Proto = window.Proto || {};
 
     async function changePassword(currentPassword, newPassword) {
       await guardWrite();
-      const account = users.find(function (u) { return u.id === user.id; });
+      const account = users.find(function (u) { return !u.deletedAt && u.id === user.id; });
       if (!account) throw fail('UNAUTHORIZED', '当前账号不存在，请重新登录。');
       if (account.password !== String(currentPassword || '')) {
         throw fail('VALIDATION_ERROR', '当前密码不正确。', { field: 'currentPassword' });
       }
       const nextPwd = String(newPassword || '');
-      if (nextPwd.length < 8) {
-        throw fail('VALIDATION_ERROR', '新密码长度至少为 8 位。', { field: 'newPassword' });
+      if (nextPwd.length < 6) {
+        throw fail('VALIDATION_ERROR', '新密码长度至少为 6 位。', { field: 'newPassword' });
       }
       account.password = nextPwd;
       account.updatedAt = new Date().toISOString();
@@ -313,8 +313,13 @@ window.Proto = window.Proto || {};
       if (demo.empty) return [];
       return clone(workers.filter(function (w) {
         if (!includeInactive && !w.active) return false;
-        if (keyword && w.name.toLowerCase().indexOf(keyword) < 0 && w.id.toLowerCase().indexOf(keyword) < 0) {
-          return false;
+        if (keyword) {
+          const phone = String(w.phone || '').toLowerCase();
+          if (w.name.toLowerCase().indexOf(keyword) < 0 &&
+              w.id.toLowerCase().indexOf(keyword) < 0 &&
+              phone.indexOf(keyword) < 0) {
+            return false;
+          }
         }
         return true;
       }));
@@ -323,13 +328,16 @@ window.Proto = window.Proto || {};
     async function createWorker(input) {
       await guardWrite();
       const name = String((input && input.name) || '').trim();
+      const rawPhone = input && input.phone !== undefined && input.phone !== null ? String(input.phone).trim() : '';
       if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
       if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
+      if (rawPhone.length > 30) throw fail('VALIDATION_ERROR', '电话号码最多 30 个字符。', { field: 'phone' });
       workerSeq += 1;
       const now = new Date();
       const record = {
         id: 'w-' + String(workerSeq).padStart(2, '0'),
         name: name,
+        phone: rawPhone || null,
         active: true,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString()
@@ -349,6 +357,11 @@ window.Proto = window.Proto || {};
         if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
         if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
         target.name = name;
+      }
+      if (p.phone !== undefined) {
+        const rawPhone = p.phone === null ? '' : String(p.phone).trim();
+        if (rawPhone.length > 30) throw fail('VALIDATION_ERROR', '电话号码最多 30 个字符。', { field: 'phone' });
+        target.phone = rawPhone || null;
       }
       if (p.active !== undefined) {
         target.active = !!p.active;
@@ -442,11 +455,12 @@ window.Proto = window.Proto || {};
       return clone(workers.filter(function (w) {
         if (!w.active) return false;
         if (!key) return true;
-        return w.name.toLowerCase().indexOf(key) >= 0 || w.id.toLowerCase().indexOf(key) >= 0;
+        const phone = String(w.phone || '').toLowerCase();
+        return w.name.toLowerCase().indexOf(key) >= 0 || w.id.toLowerCase().indexOf(key) >= 0 || phone.indexOf(key) >= 0;
       }));
     }
 
-    /* ---------- 账号管理（仅 viewer） ---------- */
+    /* ---------- 账号管理（仅 admin） ---------- */
 
     function sanitizeUser(u) {
       return {
@@ -462,32 +476,32 @@ window.Proto = window.Proto || {};
 
     async function listUsers() {
       await guardRead();
-      requireViewer();
+      requireAdmin();
       lastUpdatedAt = new Date();
-      return users.map(sanitizeUser);
+      return users.filter(function (u) { return !u.deletedAt; }).map(sanitizeUser);
     }
 
     async function createUser(input) {
       await guardWrite();
-      requireViewer();
+      requireAdmin();
       const username = String((input && input.username) || '').trim();
       const displayName = String((input && input.displayName) || '').trim();
-      const role = String((input && input.role) || '').trim();
+      const role = input && input.role !== undefined ? String(input.role).trim() : 'logger';
       const password = String((input && input.password) || '');
       if (!username || username.length > 32) {
         throw fail('VALIDATION_ERROR', '用户名不能为空且不超过 32 字。', { field: 'username' });
       }
-      if (users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); })) {
+      if (users.some(function (u) { return !u.deletedAt && u.username.toLowerCase() === username.toLowerCase(); })) {
         throw fail('VALIDATION_ERROR', '用户名「' + username + '」已存在。', { field: 'username' });
       }
       if (!displayName || displayName.length > 30) {
         throw fail('VALIDATION_ERROR', '显示名不能为空且不超过 30 字。', { field: 'displayName' });
       }
-      if (role !== 'editor' && role !== 'viewer') {
-        throw fail('VALIDATION_ERROR', '角色必须为录入员或老板。', { field: 'role' });
+      if (role !== 'logger') {
+        throw fail('VALIDATION_ERROR', '仅允许新增录入员（logger）账号，老板账号全局唯一。', { field: 'role' });
       }
-      if (password.length < 8) {
-        throw fail('VALIDATION_ERROR', '初始密码长度至少为 8 位。', { field: 'password' });
+      if (password.length < 6) {
+        throw fail('VALIDATION_ERROR', '初始密码长度至少为 6 位。', { field: 'password' });
       }
       userSeq += 1;
       const now = new Date().toISOString();
@@ -495,9 +509,10 @@ window.Proto = window.Proto || {};
         id: 'u-' + username + '-' + userSeq,
         username: username,
         displayName: displayName,
-        role: role,
+        role: 'logger',
         password: password,
         enabled: true,
+        deletedAt: null,
         createdAt: now,
         updatedAt: now
       };
@@ -508,19 +523,16 @@ window.Proto = window.Proto || {};
 
     async function updateUser(id, patch) {
       await guardWrite();
-      requireViewer();
-      const target = users.find(function (u) { return u.id === id; });
+      requireAdmin();
+      const target = users.find(function (u) { return !u.deletedAt && u.id === id; });
       if (!target) throw fail('NOT_FOUND', '账号不存在。');
       const p = patch || {};
-      const nextRole = p.role !== undefined ? String(p.role) : target.role;
-      const nextEnabled = p.enabled !== undefined ? !!p.enabled : target.enabled;
-      if (nextRole !== 'editor' && nextRole !== 'viewer') {
-        throw fail('VALIDATION_ERROR', '角色必须为录入员或老板。', { field: 'role' });
+      if (p.role !== undefined && String(p.role) !== target.role) {
+        throw fail('VALIDATION_ERROR', '不支持修改账号角色。', { field: 'role' });
       }
-      const isLastActiveViewer = target.role === 'viewer' && target.enabled &&
-        users.filter(function (u) { return u.role === 'viewer' && u.enabled; }).length <= 1;
-      if (isLastActiveViewer && (!nextEnabled || nextRole !== 'viewer')) {
-        throw fail('VALIDATION_ERROR', '至少需保留一个启用中的老板账号（viewer），不能停用或降级最后一个老板。');
+      const nextEnabled = p.enabled !== undefined ? !!p.enabled : target.enabled;
+      if (target.role === 'admin' && !nextEnabled) {
+        throw fail('VALIDATION_ERROR', '老板账号（admin）不可停用。');
       }
       if (p.displayName !== undefined) {
         const dn = String(p.displayName || '').trim();
@@ -529,21 +541,36 @@ window.Proto = window.Proto || {};
         }
         target.displayName = dn;
       }
-      target.role = nextRole;
       target.enabled = nextEnabled;
       target.updatedAt = new Date().toISOString();
       lastUpdatedAt = new Date();
       return sanitizeUser(target);
     }
 
+    async function deleteUser(id) {
+      await guardWrite();
+      requireAdmin();
+      const target = users.find(function (u) { return !u.deletedAt && u.id === id; });
+      if (!target) throw fail('NOT_FOUND', '账号不存在。');
+      if (target.role === 'admin') {
+        throw fail('VALIDATION_ERROR', '老板账号（admin）不可删除。');
+      }
+      const now = new Date().toISOString();
+      target.deletedAt = now;
+      target.enabled = false;
+      target.updatedAt = now;
+      lastUpdatedAt = new Date();
+      return { ok: true, id: target.id };
+    }
+
     async function resetUserPassword(id, newPassword) {
       await guardWrite();
-      requireViewer();
-      const target = users.find(function (u) { return u.id === id; });
+      requireAdmin();
+      const target = users.find(function (u) { return !u.deletedAt && u.id === id; });
       if (!target) throw fail('NOT_FOUND', '账号不存在。');
       const pwd = String(newPassword || '');
-      if (pwd.length < 8) {
-        throw fail('VALIDATION_ERROR', '新密码长度至少为 8 位。', { field: 'newPassword' });
+      if (pwd.length < 6) {
+        throw fail('VALIDATION_ERROR', '新密码长度至少为 6 位。', { field: 'newPassword' });
       }
       target.password = pwd;
       target.updatedAt = new Date().toISOString();
@@ -602,6 +629,8 @@ window.Proto = window.Proto || {};
     async function listStock(query) {
       const q = query || {};
       const keyword = String(q.keyword || '').trim().toLowerCase();
+      const from = String(q.from || '').trim();
+      const to = String(q.to || '').trim();
       const page = Math.max(1, Number(q.page) || 1);
       const pageSize = Math.min(100, Math.max(1, Number(q.pageSize) || 20));
 
@@ -610,7 +639,11 @@ window.Proto = window.Proto || {};
 
       if (demo.empty) return { items: [], total: 0, page: 1, pageSize: pageSize };
 
-      let list = groups(activeRows());
+      let source = activeRows();
+      if (from) source = source.filter(function (r) { return r.occurredOn >= from; });
+      if (to) source = source.filter(function (r) { return r.occurredOn <= to; });
+
+      let list = groups(source);
       if (keyword) {
         list = list.filter(function (g) {
           return g.name.toLowerCase().indexOf(keyword) >= 0;
@@ -908,8 +941,8 @@ window.Proto = window.Proto || {};
 
     async function createMaterial(name) {
       await guardWrite();
-      if (!user || user.role !== 'editor') {
-        throw fail('FORBIDDEN', '查看员账号不能新建物料。');
+      if (!user || user.role !== 'logger') {
+        throw fail('FORBIDDEN', '仅录入员账号（logger）可新建物料。');
       }
       const value = String(name || '').trim();
       if (!value) throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
@@ -943,6 +976,7 @@ window.Proto = window.Proto || {};
       listUsers: listUsers,
       createUser: createUser,
       updateUser: updateUser,
+      deleteUser: deleteUser,
       resetUserPassword: resetUserPassword,
       listMovements: listMovements,
       createMovement: createMovement,
