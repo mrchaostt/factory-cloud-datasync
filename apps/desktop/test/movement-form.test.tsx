@@ -135,7 +135,7 @@ describe('MovementForm', () => {
     setup();
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await waitFor(() => expect(screen.getByText(/^当前结存/)).toBeInTheDocument());
-    expect(screen.getByText('5.000 件')).toBeInTheDocument();
+    expect(screen.getByText('5 件')).toBeInTheDocument();
     expect(screen.getByText('0.750 吨')).toBeInTheDocument();
   });
 
@@ -166,10 +166,10 @@ describe('MovementForm', () => {
     await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByText('「钢丝2.0」数量不足，保存已取消')).toBeInTheDocument());
-    expect(screen.getByText(/可用 5\.000 件/)).toBeInTheDocument();
-    expect(screen.getByText(/超出 5\.000 件/)).toBeInTheDocument();
+    expect(screen.getByText(/可用 5 件/)).toBeInTheDocument();
+    expect(screen.getByText(/超出 5 件/)).toBeInTheDocument();
     expect(screen.getByText(/重量充足：可用 1\.250 吨/)).toBeInTheDocument();
-    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('10.000');
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('10');
     expect((screen.getByLabelText('第 1 条出库重量') as HTMLInputElement).value).toBe('0.500');
     expect(onSaved).not.toHaveBeenCalled();
   });
@@ -194,7 +194,7 @@ describe('MovementForm', () => {
       occurredOn: dateBefore,
       destination: '华东机械厂',
       materialId: 'm-1',
-      quantity: '2.000',
+      quantity: '2',
       weightKg: '0.400'
     });
     expect(api.createMovementsBatch).not.toHaveBeenCalled();
@@ -220,7 +220,7 @@ describe('MovementForm', () => {
       occurredOn: dateBefore,
       workerId: 'w-1',
       materialId: 'm-1',
-      quantity: '2.000',
+      quantity: '2',
       weightKg: '0.400'
     });
   });
@@ -235,7 +235,7 @@ describe('MovementForm', () => {
     await user.type(screen.getByLabelText('第 2 条规格物料名称'), '钢丝1.6');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
-    expect(screen.getByText('第 2 条规格：数量必须大于 0，且最多 3 位小数。')).toBeInTheDocument();
+    expect(screen.getByText('第 2 条规格：数量必须为正整数。')).toBeInTheDocument();
     expect(screen.getByLabelText('第 2 条出库数量')).toHaveClass('is-invalid');
     expect(document.activeElement).toBe(screen.getByLabelText('第 2 条出库数量'));
     expect(api.createMovement).not.toHaveBeenCalled();
@@ -269,8 +269,8 @@ describe('MovementForm', () => {
         occurredOn: expect.any(String),
         destination: '华东机械厂',
         items: [
-          { materialId: 'm-1', quantity: '2.000', weightKg: '0.400' },
-          { materialId: 'm-2', quantity: '3.000', weightKg: '0.600' }
+          { materialId: 'm-1', quantity: '2', weightKg: '0.400' },
+          { materialId: 'm-2', quantity: '3', weightKg: '0.600' }
         ]
       })
     );
@@ -366,7 +366,7 @@ describe('MovementForm', () => {
     await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(screen.getByText('网络不可用，记录未保存')).toBeInTheDocument());
-    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('4.000');
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('4');
     expect((screen.getByLabelText('第 1 条出库重量') as HTMLInputElement).value).toBe('0.800');
     expect(api.createMovement).toHaveBeenCalledTimes(1);
     expect(onSaved).not.toHaveBeenCalled();
@@ -402,7 +402,7 @@ describe('MovementForm', () => {
         {
           material: MAT,
           materialName: '钢丝2.0',
-          quantity: '3.000',
+          quantity: '3',
           weightKg: '0.600'
         },
         {
@@ -439,7 +439,7 @@ describe('MovementForm', () => {
       expect.objectContaining({
         materialId: 'm-new',
         destination: '华东机械厂',
-        quantity: '1.000',
+        quantity: '1',
         weightKg: '2.000'
       })
     );
@@ -476,7 +476,7 @@ describe('MovementForm', () => {
     setup({ mode: 'edit', direction: 'out', record, api });
     await waitFor(() => expect(screen.getByText('不含本条')).toBeInTheDocument());
     // 5 + 2 = 7，说明按 materialId 命中了改名后的结存行
-    expect(screen.getByText('7.000 件')).toBeInTheDocument();
+    expect(screen.getByText('7 件')).toBeInTheDocument();
     expect(screen.getByText('1.250 吨')).toBeInTheDocument();
   });
 
@@ -495,7 +495,7 @@ describe('MovementForm', () => {
     });
     setup({ mode: 'edit', direction: 'out', record });
     await waitFor(() => expect(screen.getByText('不含本条')).toBeInTheDocument());
-    expect(screen.getByText('7.000 件')).toBeInTheDocument();
+    expect(screen.getByText('7 件')).toBeInTheDocument();
     expect(screen.getByText('1.250 吨')).toBeInTheDocument();
     expect(screen.getByText(/创建人/)).toBeInTheDocument();
     expect(screen.getByText('赵六')).toBeInTheDocument();
@@ -526,5 +526,41 @@ describe('MovementForm', () => {
       expect(document.activeElement).toBe(screen.getByLabelText('工人姓名'))
     );
     expect(api.createMovement).not.toHaveBeenCalled();
+  });
+
+  it('数量框拒绝小数（如 1.5），接受正整数（如 120）且不补 .000', async () => {
+    const { api, onSaved } = setup({ direction: 'out' });
+    const user = userEvent.setup();
+    await fillDestination(user, '华东机械厂');
+    await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
+    await fillQuantity('1.5', '0.4', 0);
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(screen.getByText('数量必须为正整数。')).toBeInTheDocument();
+    expect(api.createMovement).not.toHaveBeenCalled();
+
+    await fillQuantity('120', '0.4', 0);
+    expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('120');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 1 }));
+    expect(api.createMovement).toHaveBeenCalledWith(
+      expect.objectContaining({
+        quantity: '120',
+        weightKg: '0.400'
+      })
+    );
+  });
+
+  it('编辑模式旧数据 120.000 回填为整数 120', () => {
+    const record = mkMovement({
+      id: 'mv-edit-int',
+      direction: 'in',
+      quantity: '120.000',
+      weightKg: '2.500'
+    });
+    setup({ mode: 'edit', direction: 'in', record });
+    expect((screen.getByLabelText('入库数量') as HTMLInputElement).value).toBe('120');
+    expect((screen.getByLabelText('入库重量') as HTMLInputElement).value).toBe('2.500');
   });
 });

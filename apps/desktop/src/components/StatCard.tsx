@@ -1,4 +1,5 @@
 import type { Direction } from '@factory-cloud-datasnyc/shared';
+import { formatQuantity } from '../lib/format';
 import { Icon } from './Icon';
 
 export interface StatCardProps {
@@ -42,7 +43,7 @@ export function StatCard({
         <div className="stat-card__item">
           <div className="stat-card__label">总数量</div>
           <div className="stat-card__value num">
-            {quantity}
+            {formatQuantity(quantity)}
             <span className="stat-card__unit">件</span>
           </div>
         </div>

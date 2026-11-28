@@ -45,3 +45,18 @@ export function actorLabel(id: string | null | undefined, currentUserId: string,
   }
   return id === currentUserId ? currentUserName : id;
 }
+
+/** 数量展示格式化：纯整数/带 .000 输出整数串；若遇意外非零小数仅去末尾多余 0，不静默截断 */
+export function formatQuantity(value: string): string {
+  const trimmed = value.trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return trimmed;
+  }
+  const negative = trimmed.startsWith('-');
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const [integerRaw = '0', fractionRaw = ''] = unsigned.split('.');
+  const integer = integerRaw.replace(/^0+(?=\d)/, '');
+  const fraction = fractionRaw.replace(/0+$/, '');
+  const formatted = fraction ? `${integer}.${fraction}` : integer;
+  return negative && formatted !== '0' ? `-${formatted}` : formatted;
+}

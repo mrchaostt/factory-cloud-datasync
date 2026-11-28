@@ -1,15 +1,17 @@
 import type { Movement } from '@factory-cloud-datasnyc/shared';
+import { formatQuantity } from '../lib/format';
 import { Icon } from './Icon';
 
 export interface MovementTableProps {
   items: Movement[];
   actorLabel(id: string): string;
+  showActions?: boolean;
   onEdit?(id: string): void;
   onDelete?(id: string): void;
 }
 
-export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementTableProps) {
-  const hasActions = Boolean(onEdit || onDelete);
+export function MovementTable({ items, actorLabel, showActions, onEdit, onDelete }: MovementTableProps) {
+  const hasActions = showActions === false ? false : Boolean(onEdit || onDelete);
   return (
     <div className="table-wrap">
       <table className="table">
@@ -46,7 +48,7 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
                 <td className="col-worker">
                   {isIn ? item.workerName?.trim() || '—' : item.destination?.trim() || '—'}
                 </td>
-                <td className="num">{item.quantity}</td>
+                <td className="num">{formatQuantity(item.quantity)}</td>
                 <td className="num">{item.weightKg}</td>
                 <td>
                   <div className="table__person">

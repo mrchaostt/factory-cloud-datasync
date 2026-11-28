@@ -6,7 +6,7 @@ import {
 } from '@factory-cloud-datasnyc/shared';
 import { useApi } from '../lib/api-context';
 import { asApiError } from '../lib/errors';
-import { dateISO, shortDateTime } from '../lib/format';
+import { dateISO, formatQuantity, shortDateTime } from '../lib/format';
 import { Banner } from '../components/Banner';
 import { EmptyState, Loading } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
@@ -550,7 +550,7 @@ export function WorkersPage({
                                 {item.materialName}
                               </td>
                               <td className="num">{item.recordCount}</td>
-                              <td className="num">{item.inQty}</td>
+                              <td className="num">{formatQuantity(item.inQty)}</td>
                               <td className="num">{item.inWeight}</td>
                             </tr>
                           ))}

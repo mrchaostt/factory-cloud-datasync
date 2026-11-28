@@ -19,13 +19,21 @@ describe('HomePage', () => {
       <HomePage {...pageProps} onCreate={onCreate} />,
       createFakeApi({ statsToday: vi.fn(async () => mkStats()) })
     );
-    expect(await screen.findByText('513.000')).toBeInTheDocument();
+    expect(await screen.findByText('513')).toBeInTheDocument();
+    expect(screen.queryByText('513.000')).not.toBeInTheDocument();
     expect(screen.getByText('2026年11月27日 星期五')).toBeInTheDocument();
+    expect(screen.getByText(/数量为整数（件），重量保留 3 位小数（吨）/)).toBeInTheDocument();
     expect(screen.getByText('1572.500')).toBeInTheDocument();
-    expect(screen.getByText('126.000')).toBeInTheDocument();
+    expect(screen.getByText('126')).toBeInTheDocument();
+    expect(screen.queryByText('126.000')).not.toBeInTheDocument();
     expect(screen.getByText('243.600')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
+    // 入库箭头朝下、出库箭头朝上
+    const inTag = document.querySelector('.tag--in svg path');
+    const outTag = document.querySelector('.tag--out svg path');
+    expect(inTag?.getAttribute('d')).toBe('M12 5v14M6 13l6 6 6-6');
+    expect(outTag?.getAttribute('d')).toBe('M12 19V5M6 11l6-6 6 6');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /新增出库/ }));
     expect(onCreate).toHaveBeenCalledWith('out');
@@ -57,9 +65,10 @@ describe('StockPage', () => {
     });
     renderWithApi(<StockPage {...pageProps} />, api);
     await screen.findByText('钢丝2.0');
-    expect(screen.getByText('20.000 件')).toBeInTheDocument();
-    expect(screen.getByText('15.000 件')).toBeInTheDocument();
-    expect(screen.getByText('5.000 件')).toBeInTheDocument();
+    expect(screen.getByText('20 件')).toBeInTheDocument();
+    expect(screen.getByText('15 件')).toBeInTheDocument();
+    expect(screen.getByText('5 件')).toBeInTheDocument();
+    expect(screen.queryByText('20.000 件')).not.toBeInTheDocument();
     expect(screen.getByText('共 1 条 · 每页 20 条')).toBeInTheDocument();
 
     const user = userEvent.setup();

@@ -15,22 +15,16 @@ const PAGE_2 = Array.from({ length: 5 }, (_, index) =>
 );
 
 function setup(api = createFakeApi()) {
-  const onCreate = vi.fn();
-  const onEdit = vi.fn();
-  const onDelete = vi.fn();
   const onRequireLogin = vi.fn();
   renderWithApi(
     <MovementsPage
       {...pageProps}
       onRequireLogin={onRequireLogin}
       actorLabel={(id) => (id === 'u-editor' ? '王建国' : id)}
-      onCreate={onCreate}
-      onEdit={onEdit}
-      onDelete={onDelete}
     />,
     api
   );
-  return { api, onCreate, onEdit, onDelete, onRequireLogin };
+  return { api, onRequireLogin };
 }
 
 describe('MovementsPage', () => {
@@ -48,6 +42,12 @@ describe('MovementsPage', () => {
     expect(screen.getAllByRole('row')).toHaveLength(21);
     expect(screen.getAllByText('王建国').length).toBe(20);
     expect(screen.getByText('共 25 条流水 · 每页 20 条')).toBeInTheDocument();
+    // 流水页只读：无新增按钮、无操作列、数量展示为整数
+    expect(screen.queryByRole('button', { name: /新增入库/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /新增出库/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: '操作' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('5').length).toBe(20);
+    expect(screen.queryByText('5.000')).not.toBeInTheDocument();
   });
 
   it('创建人优先展示接口返回的展示名而非 UUID', async () => {
@@ -215,7 +215,8 @@ describe('MovementsPage', () => {
   it('空结果显示空态', async () => {
     setup(createFakeApi({ listMovements: vi.fn(async () => mkPage([], 1, 20, 0)) }));
     await screen.findByText('暂无流水记录');
-    expect(screen.getByText('新增入库')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /新增入库/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /新增出库/ })).not.toBeInTheDocument();
   });
 
   it('401 给出重新登录动作', async () => {

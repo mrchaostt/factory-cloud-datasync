@@ -51,8 +51,8 @@ function isValidBaseUrl(value: string): boolean {
 }
 
 const PAGE_META: Record<Route, { title: string; sub: string }> = {
-  home: { title: '首页', sub: '今日入库 / 出库汇总 · 按 Asia/Shanghai 日期统计' },
-  movements: { title: '流水', sub: '新增 / 查询 / 修改 / 删除全厂出入库流水' },
+  home: { title: '首页', sub: '今日入库 / 出库汇总 · 按北京时间统计' },
+  movements: { title: '流水', sub: '查询全厂出入库流水（只读）' },
   stock: { title: '结存', sub: '按物料名称汇总累计入库 / 累计出库 / 当前结存' },
   workers: { title: '工人', sub: '工人主数据维护 · 按人查看成品规格产量，便于核算工资' },
   accounts: { title: '账号', sub: '账号列表 / 新增 / 角色与启停 / 重置密码（仅老板可见）' }
@@ -284,17 +284,6 @@ function AppInner({ bridge, createApi }: AppProps) {
     setEditor({ mode: 'create', direction, record: null, draft: null, nonce: (nonceRef.current += 1) });
   };
 
-  const openEdit = (record: Movement) => {
-    setPageBanner(null);
-    setEditor({
-      mode: 'edit',
-      direction: record.direction,
-      record,
-      draft: null,
-      nonce: (nonceRef.current += 1)
-    });
-  };
-
   const handleSaved = (intent: 'save' | 'continue', payload: MovementSavedSummary) => {
     const wasEdit = editor?.mode === 'edit';
     setVersion((value) => value + 1);
@@ -423,7 +412,6 @@ function AppInner({ bridge, createApi }: AppProps) {
               <button type="button" className="side-logout" onClick={handleLogout}>
                 退出登录
               </button>
-              <div className="side-note">数据以云端为唯一来源</div>
             </div>
           </aside>
 
@@ -488,9 +476,6 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onFetchState={handleFetchState}
                     onRequireLogin={() => handleRequireLogin()}
                     actorLabel={actorLabel}
-                    onCreate={openCreate}
-                    onEdit={openEdit}
-                    onDelete={setDeleteTarget}
                   />
                 ) : null}
                 {route === 'stock' ? (

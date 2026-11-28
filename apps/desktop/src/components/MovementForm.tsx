@@ -30,7 +30,7 @@ import {
 } from '../lib/errors';
 import { addDecimal, clampBalance, normalizeDecimal } from '../lib/decimal';
 import { sortMaterialsByRelevance } from '../lib/materials';
-import { dateISO, shortDateTime } from '../lib/format';
+import { dateISO, formatQuantity, shortDateTime } from '../lib/format';
 import { BalanceHint } from './BalanceHint';
 import { Banner, type BannerAction, type BannerTone } from './Banner';
 import { MaterialSelector } from './MaterialSelector';
@@ -106,6 +106,8 @@ interface LineState {
   quantityRef: RefObject<HTMLInputElement | null>;
   weightRef: RefObject<HTMLInputElement | null>;
 }
+
+const POSITIVE_INTEGER_PATTERN = /^[1-9]\d{0,14}$/;
 
 function workerFromRecord(record: Movement | null | undefined): Worker | null {
   if (!record?.workerId || !record.workerName) {
@@ -283,7 +285,7 @@ export function MovementForm({
         makeLine(nextLineKey.current++, {
           materialText: record.materialName,
           selected: { id: record.materialId, name: record.materialName },
-          quantity: record.quantity,
+          quantity: formatQuantity(record.quantity),
           weightKg: record.weightKg
         })
       ];
@@ -447,10 +449,10 @@ export function MovementForm({
           message: `${prefix}请选择或输入物料名称。`
         };
       }
-      if (!isPositiveDecimal(line.quantity.trim())) {
+      if (!POSITIVE_INTEGER_PATTERN.test(line.quantity.trim())) {
         return {
           target: { rowKey: line.key, field: 'quantity' },
-          message: `${prefix}数量必须大于 0，且最多 3 位小数。`
+          message: `${prefix}数量必须为正整数。`
         };
       }
       if (!isPositiveDecimal(line.weightKg.trim())) {
@@ -577,18 +579,18 @@ export function MovementForm({
           <div>
             <div className="stock-error__balance">
               <span>
-                可用结存 <b>{info.availableQuantity} 件</b> / <b>{info.availableWeightKg} 吨</b>
+                可用结存 <b>{formatQuantity(info.availableQuantity)} 件</b> / <b>{info.availableWeightKg} 吨</b>
               </span>
               <span>
-                {ownLabel} <b>{info.quantity} 件</b> / <b>{info.weightKg} 吨</b>
+                {ownLabel} <b>{formatQuantity(info.quantity)} 件</b> / <b>{info.weightKg} 吨</b>
               </span>
             </div>
             <ul className="stock-error__list">
               <li className={qtyBad ? 'is-bad' : 'is-ok'}>
                 <Icon name={qtyBad ? 'alert' : 'check'} size={13} />
                 {qtyBad
-                  ? `数量不足：可用 ${info.availableQuantity} 件，${ownLabel} ${info.quantity} 件，超出 ${info.gapQuantity} 件`
-                  : `数量充足：可用 ${info.availableQuantity} 件，${ownLabel} ${info.quantity} 件`}
+                  ? `数量不足：可用 ${formatQuantity(info.availableQuantity)} 件，${ownLabel} ${formatQuantity(info.quantity)} 件，超出 ${formatQuantity(info.gapQuantity)} 件`
+                  : `数量充足：可用 ${formatQuantity(info.availableQuantity)} 件，${ownLabel} ${formatQuantity(info.quantity)} 件`}
               </li>
               <li className={weightBad ? 'is-bad' : 'is-ok'}>
                 <Icon name={weightBad ? 'alert' : 'check'} size={13} />
@@ -712,9 +714,9 @@ export function MovementForm({
       }
 
       const items = resolved.map(({ line, material }) => {
-        const quantity = normalizeDecimal(line.quantity.trim());
+        const quantity = line.quantity.trim();
         const weightKg = normalizeDecimal(line.weightKg.trim());
-        if (quantity === null || weightKg === null) {
+        if (!POSITIVE_INTEGER_PATTERN.test(quantity) || weightKg === null) {
           throw new Error('数量或重量格式不正确。');
         }
         return { materialId: material.id, quantity, weightKg };
@@ -1039,8 +1041,8 @@ export function MovementForm({
                             lineInvalid && invalidTarget?.field === 'quantity' ? ' is-invalid' : ''
                           }`}
                           type="text"
-                          inputMode="decimal"
-                          placeholder="0.000"
+                          inputMode="numeric"
+                          placeholder="0"
                           value={line.quantity}
                           aria-label={quantityLabel}
                           disabled={submitting}
@@ -1053,21 +1055,10 @@ export function MovementForm({
                               )
                             )
                           }
-                          onBlur={() => {
-                            const normalized = normalizeDecimal(line.quantity);
-                            if (normalized) {
-                              setLines((current) =>
-                                current.map((item) =>
-                                  item.key === line.key
-                                    ? { ...item, quantity: normalized }
-                                    : item
-                                )
-                              );
-                            }
-                          }}
                         />
                         <span className="unit-field__suffix">件</span>
                       </div>
+                      <div className="field__hint">正整数</div>
                     </div>
                     <div className="field">
                       <label className="field__label">{directionLabel}重量</label>

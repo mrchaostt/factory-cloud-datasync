@@ -1,5 +1,6 @@
 import { Icon } from './Icon';
 import { compareDecimal } from '../lib/decimal';
+import { formatQuantity } from '../lib/format';
 
 export interface BalanceHintProps {
   name: string;
@@ -40,7 +41,7 @@ export function BalanceHint({ name, quantity, weightKg, excludingSelf, compare }
       <div className="balance__grid">
         <div>
           <div className="balance__label">数量结存</div>
-          <div className="balance__value">{quantity} 件</div>
+          <div className="balance__value">{formatQuantity(quantity)} 件</div>
         </div>
         <div>
           <div className="balance__label">重量结存</div>
