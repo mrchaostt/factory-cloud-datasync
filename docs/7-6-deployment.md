@@ -146,7 +146,17 @@ cd cloudfunctions/material-api && npm install --omit=dev --no-package-lock   # �
 `scf_bootstrap` 已由 #7-2 的测试守护（LF 换行 + 执行位 + `/var/lang/node24/bin/node index.js`），
 `cloudbaserc.json` 声明 `type: HTTP`、`runtime: Nodejs24.11`、`timeout: 30`、`installDependency: false`。
 
-### 2.4 桌面端安装包（macOS arm64 交叉构建）
+### 2.4 桌面端安装包（Windows 原生构建 / macOS 交叉构建）
+
+Windows 原生构建（推荐，2026-11-28 #7-8 实测）：
+
+```powershell
+cd apps\desktop
+npm run dist          # = npm run build && electron-builder --win nsis --x64
+# → release\FactoryMaterial-Desktop-0.1.0-setup.exe（116.5 MB，未签名）
+```
+
+macOS arm64 交叉构建：
 
 ```bash
 cd apps/desktop && npm run build
@@ -164,6 +174,35 @@ asar 校验：`/dist/electron/main.js`、`/dist/electron/preload.js`、`/dist/re
 npm run test:unit  -w @factory-cloud-datasnyc/mobile   # → 32 passed（含只读源码审计：无业务写请求/无写入口）
 npm run export:android -w @factory-cloud-datasnyc/mobile  # → Android Bundled 658 modules，index-*.hbc 1.6MB
 ```
+
+Android release APK（Windows 原生，2026-11-28 #7-8 实测）：
+
+```powershell
+# 依赖 JDK 17 + Android SDK（platform-tools / platforms;android-36 / build-tools;36.0.0）
+$env:EXPO_PUBLIC_API_BASE_URL = 'https://handsome-coral-d3gfzgcs3fa4cb26c-1542663628.ap-shanghai.app.tcloudbase.com/material-api'
+cd apps\mobile
+npx expo prebuild --platform android --no-install
+cd android
+.\gradlew.bat assembleRelease --init-script <aliyun-mirror.init.gradle>
+# → app\build\outputs\apk\release\app-release.apk
+#   64.5 MB，debug keystore 签名，minSdk 24 / targetSdk 36，ABI：arm64-v8a + armeabi-v7a + x86 + x86_64
+```
+
+`EXPO_PUBLIC_API_BASE_URL` 在 Metro 打包时内联进 `assets/index.android.bundle`（实测该 URL 出现 1 次），
+优先级高于 `app.json` 的 `extra.apiBaseUrl`，release 走 HTTPS 满足 Android 明文流量限制。
+
+实测构建机（Windows 11 Pro 10.0.26200，x64）：Node 24.14.1 / npm 11.11.0 / Temurin JDK 17.0.21 /
+Android SDK 36（`D:\Android\Sdk`，platform-tools 37.0.3、build-tools 36.0.0）/ CMake 3.22.1 /
+Gradle 9.4.1（wrapper）／electron-builder 26.18.0。
+
+Windows 原生构建的两个环境前提（本机构建环境的坑，不涉及仓库代码）：
+
+- **Maven 仓库**：本机 JVM 到 `plugins.gradle.org`（及偶发 `repo.maven.apache.org`）的 TLS 握手会被网络中断，
+  需用 init 脚本把 `pluginManagement` / `buildscript` / `allprojects` / `dependencyResolutionManagement`
+  的仓库前置为阿里云镜像（`https://maven.aliyun.com/repository/{public,google,gradle-plugin}`），原仓库留兜底。
+- **长路径**：RN 新架构 codegen 的 ninja 对象路径在本仓库布局下最短也有 ~307 字符，SDK 自带 ninja 1.10.2 会报
+  `Filename longer than 260 characters`；把 `cmake\<ver>\bin\ninja.exe` 换成 ≥ 1.12（实测 1.13.1 通过）即可，
+  仅开 `LongPathsEnabled` 不够（ninja 1.10 仍用 ANSI API 判长）。
 
 ### 2.6 验收工具
 
