@@ -216,7 +216,6 @@ export function WorkersPage({
       if (dialog.mode === 'create') {
         const created = await api.createWorker({ name });
         toast.show(`已新增工人「${created.name}」`, 'success');
-        setSelectedId(created.id);
       } else if (dialog.workerId) {
         const updated = await api.updateWorker(dialog.workerId, { name });
         toast.show(`已改名为「${updated.name}」`, 'success');
@@ -380,6 +379,17 @@ export function WorkersPage({
                         <button
                           type="button"
                           className="btn btn--sm"
+                          aria-label={`查看产量 ${worker.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedId(worker.id);
+                          }}
+                        >
+                          查看产量
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
                           aria-label={`改名 ${worker.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -424,156 +434,148 @@ export function WorkersPage({
         )}
       </div>
 
-      {selectedWorker ? (
-        <div className="card worker-detail">
-          <div className="card__head">
-            <div className="card__title">入库产量统计（仅记录入库产量，不含出库）</div>
-            <span className="card__hint">
-              {selectedWorker.name} · #{selectedWorker.id.slice(0, 4)} ·{' '}
-              {selectedWorker.active ? '在厂' : '已离厂'}
-            </span>
-            <span className="page-actions__spacer" />
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="关闭工人统计"
-              onClick={() => setSelectedId(null)}
-            >
-              <Icon name="close" size={15} />
-            </button>
-          </div>
+      <Modal
+        open={selectedWorker !== null}
+        title={
+          selectedWorker
+            ? `${selectedWorker.name} · #${selectedWorker.id.slice(0, 4)} · ${
+                selectedWorker.active ? '在厂' : '已离厂'
+              } — 入库产量统计`
+            : '入库产量统计'
+        }
+        headIcon="user"
+        width="820px"
+        formMode
+        dismissible
+        onClose={() => setSelectedId(null)}
+      >
+        {selectedWorker ? (
+          <div className="worker-detail">
+            <div className="worker-filters">
+              <div className="field">
+                <label className="field__label" htmlFor="worker-from">
+                  开始日期
+                </label>
+                <input
+                  id="worker-from"
+                  className="input"
+                  type="date"
+                  value={rangeFrom}
+                  aria-label="产量开始日期"
+                  onChange={(event) => setRangeFrom(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="worker-to">
+                  结束日期
+                </label>
+                <input
+                  id="worker-to"
+                  className="input"
+                  type="date"
+                  value={rangeTo}
+                  aria-label="产量结束日期"
+                  onChange={(event) => setRangeTo(event.target.value)}
+                />
+              </div>
+              <div className="worker-filters__actions">
+                <button type="button" className="btn" onClick={clearRange}>
+                  清空筛选
+                </button>
+                <button type="button" className="btn btn--primary" onClick={applyRange}>
+                  查询
+                </button>
+              </div>
+            </div>
 
-          <div className="worker-filters">
-            <div className="field">
-              <label className="field__label" htmlFor="worker-from">
-                开始日期
-              </label>
-              <input
-                id="worker-from"
-                className="input"
-                type="date"
-                value={rangeFrom}
-                aria-label="产量开始日期"
-                onChange={(event) => setRangeFrom(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label className="field__label" htmlFor="worker-to">
-                结束日期
-              </label>
-              <input
-                id="worker-to"
-                className="input"
-                type="date"
-                value={rangeTo}
-                aria-label="产量结束日期"
-                onChange={(event) => setRangeTo(event.target.value)}
-              />
-            </div>
-            <div className="worker-filters__actions">
-              <button type="button" className="btn" onClick={clearRange}>
-                清空筛选
-              </button>
-              <button type="button" className="btn btn--primary" onClick={applyRange}>
-                查询
-              </button>
-            </div>
-          </div>
-
-          {detailError ? (
-            <div style={{ padding: 14 }}>
-              <Banner
-                tone="danger"
-                title={detailError.title}
-                message={detailError.message}
-                actions={
-                  detailError.unauthorized
-                    ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
-                    : [
-                        {
-                          label: '重试',
-                          onClick: () =>
-                            setApplied((current) => ({ ...current })
-                            )
-                        }
-                      ]
-                }
-              />
-            </div>
-          ) : detailLoading ? (
-            <Loading text="正在按规格汇总产量…" />
-          ) : !detail ? (
-            <Loading />
-          ) : (
-            <>
-              <div className="worker-detail__section">
-                <div className="worker-detail__title">
-                  成品规格产量汇总
-                  <span className="card__hint">
-                    {detail.from && detail.to
-                      ? `${detail.from} ~ ${detail.to}`
-                      : detail.from
-                        ? `${detail.from} 起`
-                        : detail.to
-                          ? `截至 ${detail.to}`
-                          : '全部日期'}
-                    {' · 仅入库 · '}
-                    {detail.items.length} 种规格
-                  </span>
-                </div>
-                {detail.items.length === 0 ? (
-                  <EmptyState
-                    title="该工人在此区间没有入库产量记录"
-                    description="可调整日期区间，或点击「清空筛选」查看全部历史。"
-                  />
-                ) : (
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>成品规格（物料）</th>
-                          <th className="num">笔数</th>
-                          <th className="num">入库数量（件）</th>
-                          <th className="num">入库重量（千克）</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {detail.items.map((item) => (
-                          <tr key={item.materialId} data-material-id={item.materialId}>
-                            <td className="col-name" title={item.materialName}>
-                              {item.materialName}
-                            </td>
-                            <td className="num">{item.recordCount}</td>
-                            <td className="num">{item.inQty}</td>
-                            <td className="num">{item.inWeight}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+            {detailError ? (
+              <div style={{ padding: 14 }}>
+                <Banner
+                  tone="danger"
+                  title={detailError.title}
+                  message={detailError.message}
+                  actions={
+                    detailError.unauthorized
+                      ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
+                      : [
+                          {
+                            label: '重试',
+                            onClick: () => setApplied((current) => ({ ...current }))
+                          }
+                        ]
+                  }
+                />
+              </div>
+            ) : detailLoading ? (
+              <Loading text="正在按规格汇总产量…" />
+            ) : !detail ? (
+              <Loading />
+            ) : (
+              <>
+                <div className="worker-detail__section">
+                  <div className="worker-detail__title">
+                    成品规格产量汇总
+                    <span className="card__hint">
+                      {detail.from && detail.to
+                        ? `${detail.from} ~ ${detail.to}`
+                        : detail.from
+                          ? `${detail.from} 起`
+                          : detail.to
+                            ? `截至 ${detail.to}`
+                            : '全部日期'}
+                      {' · 仅入库 · '}
+                      {detail.items.length} 种规格
+                    </span>
                   </div>
-                )}
-              </div>
-
-              <div className="worker-detail__section">
-                <div className="worker-detail__title">
-                  流水明细
-                  <span className="card__hint">共 {detail.movements.length} 条</span>
+                  {detail.items.length === 0 ? (
+                    <EmptyState
+                      title="该工人在此区间没有入库产量记录"
+                      description="可调整日期区间，或点击「清空筛选」查看全部历史。"
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>成品规格（物料）</th>
+                            <th className="num">笔数</th>
+                            <th className="num">入库数量（件）</th>
+                            <th className="num">入库重量（吨）</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {detail.items.map((item) => (
+                            <tr key={item.materialId} data-material-id={item.materialId}>
+                              <td className="col-name" title={item.materialName}>
+                                {item.materialName}
+                              </td>
+                              <td className="num">{item.recordCount}</td>
+                              <td className="num">{item.inQty}</td>
+                              <td className="num">{item.inWeight}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-                {detail.movements.length === 0 ? (
-                  <EmptyState title="没有对应的流水明细" />
-                ) : (
-                  <MovementTable items={detail.movements} actorLabel={actorLabel} />
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="card worker-detail__placeholder">
-          <Icon name="user" size={18} />
-          点击上方任意工人，查看其名下的成品规格产量汇总与流水明细。
-        </div>
-      )}
+
+                <div className="worker-detail__section">
+                  <div className="worker-detail__title">
+                    流水明细
+                    <span className="card__hint">共 {detail.movements.length} 条</span>
+                  </div>
+                  {detail.movements.length === 0 ? (
+                    <EmptyState title="没有对应的流水明细" />
+                  ) : (
+                    <MovementTable items={detail.movements} actorLabel={actorLabel} />
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         open={dialog !== null}

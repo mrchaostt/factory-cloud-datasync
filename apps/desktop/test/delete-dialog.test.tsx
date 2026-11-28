@@ -42,7 +42,7 @@ describe('DeleteDialog', () => {
       </ToastProvider>
     );
 
-    await waitFor(() => expect(screen.getByText('3.000 件 / 0.250 千克')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('3.000 件 / 0.250 吨')).toBeInTheDocument());
     expect(screen.getByText('赵六')).toBeInTheDocument();
     expect(screen.queryByText('u-other')).not.toBeInTheDocument();
   });

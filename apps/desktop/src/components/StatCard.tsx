@@ -50,11 +50,11 @@ export function StatCard({
           <div className="stat-card__label">总重量</div>
           <div className="stat-card__value num">
             {weightKg}
-            <span className="stat-card__unit">千克</span>
+            <span className="stat-card__unit">吨</span>
           </div>
         </div>
       </div>
-      <div className="stat-card__foot">{empty ? hint : (foot ?? '数量单位：件 · 重量单位：千克')}</div>
+      <div className="stat-card__foot">{empty ? hint : (foot ?? '数量单位：件 · 重量单位：吨')}</div>
     </div>
   );
 }

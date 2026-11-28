@@ -8,7 +8,7 @@ function Pair({ quantity, weight }: { quantity: string; weight: string }) {
   return (
     <div className="cell-pair">
       <span className="num">{quantity} 件</span>
-      <span className="num sub">{weight} 千克</span>
+      <span className="num sub">{weight} 吨</span>
     </div>
   );
 }
@@ -40,7 +40,7 @@ export function StockTable({ items }: StockTableProps) {
               <td className="num">
                 <div className="cell-pair cell-pair--strong">
                   <span className="num">{item.balanceQty} 件</span>
-                  <span className="num sub">{item.balanceWeight} 千克</span>
+                  <span className="num sub">{item.balanceWeight} 吨</span>
                 </div>
               </td>
             </tr>

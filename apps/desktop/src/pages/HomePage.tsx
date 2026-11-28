@@ -59,7 +59,7 @@ export function HomePage({
         <div>
           <div className="home-date">{stats ? dateFullCNFromISO(stats.date) : '—'}</div>
           <p className="home-note">
-            数量单位固定为件，重量单位固定为千克；合计由服务端按 numeric 汇总，客户端不做浮点计算。
+            数量单位固定为件，重量单位固定为吨；合计由服务端按 numeric 汇总，客户端不做浮点计算。
           </p>
         </div>
         <div className="home-actions">
