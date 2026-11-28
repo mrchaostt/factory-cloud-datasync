@@ -7,13 +7,16 @@ import { App } from '../src/App';
 import { SECURE_STORAGE_NOTICE } from '../src/lib/bridge';
 import {
   EDITOR_USER,
+  VIEWER_USER,
   createFakeApi,
   mkLoginResult,
   mkMaterial,
   mkMovement,
   mkPage,
   mkStats,
-  mkStockRow
+  mkStockRow,
+  mkWorker,
+  mkWorkerProduction
 } from './helpers';
 
 function mkBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
@@ -115,10 +118,12 @@ describe('App', () => {
   });
 
   it('401 后重新登录会恢复刚才的表单内容', async () => {
+    const worker = mkWorker('w-1', '张三');
     const api = createFakeApi({
       login: vi.fn(async () => mkLoginResult()),
       statsToday: vi.fn(async () => mkStats()),
       listMovements: vi.fn(async () => mkPage([mkMovement()], 1, 20, 1)),
+      listWorkers: vi.fn(async () => [worker]),
       quickMaterials: vi.fn(async () => [MAT]),
       listStock: vi.fn(async () => mkPage([mkStockRow()])),
       createMovement: vi.fn(async () => {
@@ -134,6 +139,8 @@ describe('App', () => {
 
     await user.click(screen.getByRole('button', { name: '流水' }));
     await user.click(await screen.findByRole('button', { name: /新增出库/ }));
+    await user.type(screen.getByLabelText('工人姓名'), '张三');
+    await user.click(await screen.findByRole('option', { name: '张三' }));
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await user.type(screen.getByLabelText('出库数量'), '3');
     await user.type(screen.getByLabelText('出库重量'), '0.6');
@@ -148,7 +155,121 @@ describe('App', () => {
     await waitFor(() =>
       expect((screen.getByLabelText('物料名称') as HTMLInputElement).value).toBe('钢丝2.0')
     );
+    expect((screen.getByLabelText('工人姓名') as HTMLInputElement).value).toBe('张三');
     expect((screen.getByLabelText('出库数量') as HTMLInputElement).value).toBe('3.000');
     expect((screen.getByLabelText('出库重量') as HTMLInputElement).value).toBe('0.600');
+  });
+
+  it('修改密码成功后清除本地会话并返回登录页', async () => {
+    const changePassword = vi.fn(async () => undefined);
+    const api = createFakeApi({ changePassword });
+    const bridge = mkBridge({
+      loadSession: vi.fn(async () => ({
+        session: { token: 'saved-token', user: EDITOR_USER },
+        encryptionAvailable: true
+      }))
+    });
+    render(<App bridge={bridge} createApi={() => api} />);
+
+    const user = userEvent.setup();
+    await screen.findByText('513.000');
+    await user.click(screen.getByRole('button', { name: '修改密码' }));
+    await user.type(screen.getByLabelText('原密码'), 'oldpass123');
+    await user.type(screen.getByLabelText('新密码'), 'newpass123');
+    await user.type(screen.getByLabelText('确认新密码'), 'newpass123');
+    await user.click(screen.getByRole('button', { name: '确认修改' }));
+
+    await waitFor(() =>
+      expect(changePassword).toHaveBeenCalledWith({
+        currentPassword: 'oldpass123',
+        newPassword: 'newpass123'
+      })
+    );
+    expect(bridge.clearSession).toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: '登录' })).toBeInTheDocument();
+  });
+
+  it('工人管理页：支持新增、改名、标记离厂与按人产量统计', async () => {
+    const w1 = mkWorker('w-1', '张三');
+    const w2 = mkWorker('w-2', '李四');
+    const listWorkers = vi.fn(async () => [w1]);
+    const createWorker = vi.fn(async () => w2);
+    const updateWorker = vi.fn(async (_id: string, patch: { name?: string }) => ({
+      ...w1,
+      name: patch.name ?? w1.name
+    }));
+    const deleteWorker = vi.fn(async () => undefined);
+    const getWorkerProduction = vi.fn(async () => mkWorkerProduction({ worker: w1 }));
+    const api = createFakeApi({
+      listWorkers,
+      createWorker,
+      updateWorker,
+      deleteWorker,
+      getWorkerProduction
+    });
+    const bridge = mkBridge({
+      loadSession: vi.fn(async () => ({
+        session: { token: 'saved-token', user: EDITOR_USER },
+        encryptionAvailable: true
+      }))
+    });
+    render(<App bridge={bridge} createApi={() => api} />);
+
+    const user = userEvent.setup();
+    await screen.findByText('513.000');
+    await user.click(screen.getByRole('button', { name: '工人' }));
+    expect(await screen.findByText('张三')).toBeInTheDocument();
+
+    // 点击工人查看按人产量统计
+    await user.click(screen.getByText('张三'));
+    await waitFor(() => expect(getWorkerProduction).toHaveBeenCalledWith('w-1', expect.any(Object)));
+    expect(await screen.findByText('成品规格产量汇总')).toBeInTheDocument();
+
+    // 新增工人
+    await user.click(screen.getByRole('button', { name: /新增工人/ }));
+    await user.type(screen.getByLabelText('工人姓名'), '李四');
+    await user.click(screen.getByRole('button', { name: '确认新增' }));
+    await waitFor(() => expect(createWorker).toHaveBeenCalledWith({ name: '李四' }));
+
+    // 改名
+    await user.click(screen.getByRole('button', { name: '改名 张三' }));
+    const nameInput = screen.getByLabelText('工人姓名');
+    await user.clear(nameInput);
+    await user.type(nameInput, '张三丰');
+    await user.click(screen.getByRole('button', { name: '保存姓名' }));
+    await waitFor(() => expect(updateWorker).toHaveBeenCalledWith('w-1', { name: '张三丰' }));
+
+    // 标记离厂
+    await user.click(screen.getByRole('button', { name: '标记离厂 张三' }));
+    expect(await screen.findByText('标记离厂后，历史流水仍保留其姓名记录。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '确认标记离厂' }));
+    await waitFor(() => expect(deleteWorker).toHaveBeenCalledWith('w-1'));
+  });
+
+  it('viewer（老板）登录可见账号管理页，editor 不可见', async () => {
+    const api = createFakeApi({
+      listUsers: vi.fn(async () => [
+        {
+          id: 'u-1',
+          username: 'editor01',
+          displayName: '张录入',
+          role: 'editor' as const,
+          enabled: true,
+          createdAt: '2026-04-01T00:00:00.000Z'
+        }
+      ])
+    });
+    const bridge = mkBridge({
+      loadSession: vi.fn(async () => ({
+        session: { token: 'saved-token', user: VIEWER_USER },
+        encryptionAvailable: true
+      }))
+    });
+    render(<App bridge={bridge} createApi={() => api} />);
+
+    const user = userEvent.setup();
+    await screen.findByText('513.000');
+    await user.click(screen.getByRole('button', { name: '账号' }));
+    expect(await screen.findByText('editor01')).toBeInTheDocument();
   });
 });

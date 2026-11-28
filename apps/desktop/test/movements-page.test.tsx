@@ -3,7 +3,9 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@factory-cloud-datasnyc/shared';
 import { MovementsPage } from '../src/pages/MovementsPage';
-import { createFakeApi, mkMovement, mkPage, pageProps, renderWithApi } from './helpers';
+import { createFakeApi, mkMovement, mkPage, mkWorker, pageProps, renderWithApi } from './helpers';
+
+const WORKER = mkWorker('w-1', '张三');
 
 const PAGE_1 = Array.from({ length: 20 }, (_, index) =>
   mkMovement({ id: `mv-${index + 1}`, materialName: `物料${index + 1}` })
@@ -66,6 +68,48 @@ describe('MovementsPage', () => {
     expect(screen.queryByText('u-other')).not.toBeInTheDocument();
   });
 
+  it('工人列展示姓名；一期历史无工人显示 —', async () => {
+    const api = createFakeApi({
+      listMovements: vi.fn(async () =>
+        mkPage([
+          mkMovement({
+            id: 'mv-worker',
+            workerId: 'w-1',
+            workerName: '张三',
+            materialName: '钢丝2.0'
+          }),
+          mkMovement({
+            id: 'mv-legacy',
+            workerId: null,
+            workerName: null,
+            materialName: '钢丝1.6'
+          })
+        ])
+      )
+    });
+    setup(api);
+    await screen.findByText('钢丝2.0');
+    expect(screen.getByText('张三')).toBeInTheDocument();
+    expect(screen.getAllByText('—')).toHaveLength(1);
+  });
+
+  it('支持按工人筛选并传 workerId', async () => {
+    const api = createFakeApi({
+      listWorkers: vi.fn(async () => [WORKER]),
+      listMovements: vi.fn(async () => mkPage([mkMovement({ workerName: '张三' })]))
+    });
+    setup(api);
+    await screen.findByText('钢丝2.0');
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByLabelText('工人筛选'), 'w-1');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() =>
+      expect(api.listMovements).toHaveBeenLastCalledWith(
+        expect.objectContaining({ workerId: 'w-1', page: 1 })
+      )
+    );
+  });
+
   it('翻页只取当页且筛选条不重建', async () => {
     const api = createFakeApi({
       listMovements: vi.fn(async (query) =>
@@ -86,8 +130,9 @@ describe('MovementsPage', () => {
     expect(screen.getAllByRole('row')).toHaveLength(6);
   });
 
-  it('筛选后重置：四个输入框清空并回到第 1 页全量', async () => {
+  it('筛选后重置：输入框与工人下拉清空并回到第 1 页全量', async () => {
     const api = createFakeApi({
+      listWorkers: vi.fn(async () => [WORKER]),
       listMovements: vi.fn(async (query) =>
         query?.page === 2 ? mkPage(PAGE_2, 2, 20, 25) : mkPage(PAGE_1, 1, 20, 25)
       )
@@ -98,6 +143,7 @@ describe('MovementsPage', () => {
 
     await user.type(screen.getByLabelText('搜索关键字'), '钢丝2.0');
     await user.selectOptions(screen.getByLabelText('方向筛选'), 'out');
+    await user.selectOptions(screen.getByLabelText('工人筛选'), 'w-1');
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-01' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-27' } });
     await user.click(screen.getByRole('button', { name: '查询' }));
@@ -109,6 +155,7 @@ describe('MovementsPage', () => {
           direction: 'out',
           from: '2026-11-01',
           to: '2026-11-27',
+          workerId: 'w-1',
           page: 1
         })
       )
@@ -122,12 +169,14 @@ describe('MovementsPage', () => {
           direction: undefined,
           from: undefined,
           to: undefined,
+          workerId: undefined,
           page: 1
         })
       )
     );
     expect((screen.getByLabelText('搜索关键字') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('方向筛选') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('工人筛选') as HTMLSelectElement).value).toBe('');
     expect((screen.getByLabelText('开始日期') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('结束日期') as HTMLInputElement).value).toBe('');
   });

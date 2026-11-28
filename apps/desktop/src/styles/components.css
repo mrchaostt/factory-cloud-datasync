@@ -1022,3 +1022,188 @@
   color: var(--ink-4);
   cursor: default;
 }
+/* ============ worker-selector ============ */
+.ms__worker {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ms__sub {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============ movement multi-line ============ */
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lines__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lines__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.lines__count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.lines__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.line-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 10px 12px;
+}
+
+.line-card.is-invalid {
+  border-color: var(--danger-line);
+  background: #fffafa;
+}
+
+.line-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.line-card__index {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.line-card__head .icon-btn {
+  margin-left: auto;
+}
+
+.line-card__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px 132px;
+  gap: 10px 12px;
+  align-items: start;
+}
+
+.line-card__grid .balance,
+.line-card__grid .field__hint {
+  margin-top: 0;
+}
+
+.line-card > .balance,
+.line-card > .field__hint {
+  margin-top: 9px;
+}
+
+/* ============ workers page ============ */
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.worker-row {
+  cursor: pointer;
+}
+
+.worker-row.is-selected td {
+  background: var(--brand-tint);
+}
+
+.worker-row__id {
+  font-size: 10.5px;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.table__actions .btn--sm {
+  margin-left: 4px;
+}
+
+.worker-detail__placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.worker-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.worker-filters .field {
+  gap: 4px;
+}
+
+.worker-filters__direction {
+  width: 130px;
+}
+
+.worker-filters__actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.worker-detail__section {
+  border-top: 1px solid var(--line);
+}
+
+.worker-detail__section:first-of-type {
+  border-top: 0;
+}
+
+.worker-detail__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 11px 14px 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+/* ============ accounts page ============ */
+.account-role {
+  width: 104px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.searchbar__worker {
+  width: 150px;
+  flex: 0 0 auto;
+}

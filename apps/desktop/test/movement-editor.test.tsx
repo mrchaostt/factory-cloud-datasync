@@ -10,10 +10,12 @@ import {
   mkMovement,
   mkPage,
   mkStockRow,
+  mkWorker,
   noop
 } from './helpers';
 
 const MAT = mkMaterial('m-1', '钢丝2.0');
+const WORKER = mkWorker('w-1', '张三');
 
 function setup(role: 'editor' | 'viewer' = 'editor') {
   const api = createFakeApi({
@@ -21,6 +23,7 @@ function setup(role: 'editor' | 'viewer' = 'editor') {
     quickMaterials: vi.fn(async () => [MAT]),
     listStock: vi.fn(async () => mkPage([mkStockRow()])),
     listMaterials: vi.fn(async () => []),
+    listWorkers: vi.fn(async () => [WORKER]),
     createMaterial: vi.fn(async (name: string) => mkMaterial('m-new', name)),
     createMovement: vi.fn(async () => mkMovement())
   });
@@ -44,6 +47,10 @@ function setup(role: 'editor' | 'viewer' = 'editor') {
 
 async function fillUnknown() {
   const user = userEvent.setup();
+  const workerInput = await screen.findByLabelText('工人姓名');
+  await user.click(workerInput);
+  await user.type(workerInput, '张三');
+  await user.click(await screen.findByRole('option', { name: '张三' }));
   await user.type(await screen.findByLabelText('物料名称'), '镀锌钢丝4.0');
   await user.type(screen.getByLabelText('出库数量'), '1');
   await user.type(screen.getByLabelText('出库重量'), '2');
@@ -61,10 +68,10 @@ describe('MovementEditor 内联新建物料', () => {
 
     await waitFor(() => expect(api.createMaterial).toHaveBeenCalledWith('镀锌钢丝4.0'));
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith(
-        'save',
-        expect.objectContaining({ materialId: 'm-new', quantity: '1.000', weightKg: '2.000' })
-      )
+      expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 1 })
+    );
+    expect(api.createMovement).toHaveBeenCalledWith(
+      expect.objectContaining({ materialId: 'm-new', workerId: 'w-1', quantity: '1.000', weightKg: '2.000' })
     );
   });
 

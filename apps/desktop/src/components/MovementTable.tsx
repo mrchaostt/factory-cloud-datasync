@@ -9,6 +9,7 @@ export interface MovementTableProps {
 }
 
 export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementTableProps) {
+  const hasActions = Boolean(onEdit || onDelete);
   return (
     <div className="table-wrap">
       <table className="table">
@@ -17,10 +18,11 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
             <th>日期</th>
             <th>方向</th>
             <th>物料名称</th>
+            <th>工人</th>
             <th className="num">数量（件）</th>
             <th className="num">重量（千克）</th>
             <th>创建人</th>
-            <th className="num">操作</th>
+            {hasActions ? <th className="num">操作</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -41,6 +43,7 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
                 <td className="col-name" title={item.materialName}>
                   {item.materialName}
                 </td>
+                <td className="col-worker">{item.workerName?.trim() || '—'}</td>
                 <td className="num">{item.quantity}</td>
                 <td className="num">{item.weightKg}</td>
                 <td>
@@ -49,28 +52,30 @@ export function MovementTable({ items, actorLabel, onEdit, onDelete }: MovementT
                     <span>{actor}</span>
                   </div>
                 </td>
-                <td>
-                  <div className="table__actions">
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="编辑"
-                      aria-label={`编辑 ${item.materialName}`}
-                      onClick={() => onEdit?.(item.id)}
-                    >
-                      <Icon name="edit" size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn--danger"
-                      title="删除"
-                      aria-label={`删除 ${item.materialName}`}
-                      onClick={() => onDelete?.(item.id)}
-                    >
-                      <Icon name="trash" size={15} />
-                    </button>
-                  </div>
-                </td>
+                {hasActions ? (
+                  <td>
+                    <div className="table__actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="编辑"
+                        aria-label={`编辑 ${item.materialName}`}
+                        onClick={() => onEdit?.(item.id)}
+                      >
+                        <Icon name="edit" size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--danger"
+                        title="删除"
+                        aria-label={`删除 ${item.materialName}`}
+                        onClick={() => onDelete?.(item.id)}
+                      >
+                        <Icon name="trash" size={15} />
+                      </button>
+                    </div>
+                  </td>
+                ) : null}
               </tr>
             );
           })}

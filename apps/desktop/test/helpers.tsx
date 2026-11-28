@@ -8,7 +8,10 @@ import type {
   Paginated,
   StatsToday,
   StockRow,
-  User
+  User,
+  UserAccount,
+  Worker,
+  WorkerProductionResult
 } from '@factory-cloud-datasnyc/shared';
 import { ApiProvider, type DesktopApi } from '../src/lib/api-context';
 import type { PageDataProps } from '../src/pages/page-props';
@@ -25,6 +28,8 @@ export const pageProps: PageDataProps = {
 
 export const EDITOR_USER: User = { id: 'u-editor', displayName: '王建国', role: 'editor' };
 
+export const VIEWER_USER: User = { id: 'u-viewer', displayName: '老板', role: 'viewer' };
+
 export function mkMaterial(id: string, name: string): Material {
   return { id, name };
 }
@@ -36,6 +41,8 @@ export function mkMovement(overrides: Partial<Movement> = {}): Movement {
     occurredOn: '2026-11-27',
     materialId: 'm-1',
     materialName: '钢丝2.0',
+    workerId: null,
+    workerName: null,
     quantity: '5.000',
     weightKg: '0.750',
     createdBy: 'u-editor',
@@ -44,6 +51,48 @@ export function mkMovement(overrides: Partial<Movement> = {}): Movement {
     updatedByName: '王建国',
     createdAt: '2026-11-27T02:00:00.000Z',
     updatedAt: '2026-11-27T03:00:00.000Z',
+    ...overrides
+  };
+}
+
+export function mkWorker(id = 'w-1', name = '张三', overrides: Partial<Worker> = {}): Worker {
+  return {
+    id,
+    name,
+    active: true,
+    createdAt: '2026-11-20T02:00:00.000Z',
+    updatedAt: '2026-11-20T02:00:00.000Z',
+    deactivatedAt: null,
+    ...overrides
+  };
+}
+
+export function mkUserAccount(
+  id = 'u-editor',
+  username = 'editor01',
+  overrides: Partial<UserAccount> = {}
+): UserAccount {
+  return {
+    id,
+    username,
+    displayName: '王建国',
+    role: 'editor',
+    enabled: true,
+    createdAt: '2026-11-20T02:00:00.000Z',
+    ...overrides
+  };
+}
+
+export function mkWorkerProduction(
+  overrides: Partial<WorkerProductionResult> = {}
+): WorkerProductionResult {
+  return {
+    worker: mkWorker(),
+    from: null,
+    to: null,
+    direction: null,
+    items: [],
+    movements: [],
     ...overrides
   };
 }
@@ -86,12 +135,41 @@ export function createFakeApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
     statsToday: vi.fn(async () => mkStats()),
     listMovements: vi.fn(async () => mkPage<Movement>([])),
     createMovement: vi.fn(async () => mkMovement()),
+    createMovementsBatch: vi.fn(async () => [mkMovement()]),
     updateMovement: vi.fn(async () => mkMovement()),
     deleteMovement: vi.fn(async () => undefined),
     listStock: vi.fn(async () => mkPage<StockRow>([])),
     listMaterials: vi.fn(async () => []),
     quickMaterials: vi.fn(async () => []),
-    createMaterial: vi.fn(async (name: string) => mkMaterial('m-new', name))
+    createMaterial: vi.fn(async (name: string) => mkMaterial('m-new', name)),
+    listWorkers: vi.fn(async () => []),
+    createWorker: vi.fn(async (input) => mkWorker('w-new', input.name)),
+    updateWorker: vi.fn(async (id, patch) => {
+      const worker = mkWorker(id, patch.name ?? '张三');
+      if (patch.active !== undefined) {
+        worker.active = patch.active;
+        worker.deactivatedAt = patch.active ? null : worker.deactivatedAt;
+      }
+      return worker;
+    }),
+    deleteWorker: vi.fn(async () => undefined),
+    getWorkerProduction: vi.fn(async () => mkWorkerProduction()),
+    changePassword: vi.fn(async () => undefined),
+    listUsers: vi.fn(async () => []),
+    createUser: vi.fn(async (input) =>
+      mkUserAccount('u-new', input.username, {
+        displayName: input.displayName,
+        role: input.role
+      })
+    ),
+    updateUser: vi.fn(async (id, input) =>
+      mkUserAccount(id, 'account', {
+        role: input.role ?? 'editor',
+        enabled: input.enabled ?? true,
+        displayName: input.displayName ?? '账号'
+      })
+    ),
+    resetUserPassword: vi.fn(async () => undefined)
   };
   return Object.assign(base, overrides);
 }
