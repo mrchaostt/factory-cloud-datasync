@@ -48,7 +48,7 @@ window.Proto = window.Proto || {};
         ])),
         h('td', { class: 'col-name', title: item.materialName }, item.materialName),
         h('td', { class: 'col-party', title: party }, party),
-        h('td', { class: 'num' }, item.quantity),
+        h('td', { class: 'num' }, P.dec.formatInt(item.quantity)),
         h('td', { class: 'num' }, item.weightKg),
         h('td', null, h('div', { class: 'table__person' }, [
           h('span', { class: 'avatar-xs' }, initial(item.createdByName)),

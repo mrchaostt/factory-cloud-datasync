@@ -28,6 +28,16 @@ window.Proto = window.Proto || {};
     return (negative ? '-' : '') + int.toString() + '.' + frac.toString().padStart(3, '0');
   }
 
+  /** "120.000" -> "120"；"0.000" -> "0"；"-5.000" -> "-5" */
+  function formatInt(value) {
+    const text = String(value === null || value === undefined ? '' : value).trim();
+    if (!text) return '0';
+    const m = /^(-?)(\d+)(?:\.\d+)?$/.exec(text);
+    if (!m) return text;
+    const intPart = m[2].replace(/^0+(?=\d)/, '');
+    return (m[1] && intPart !== '0' ? '-' : '') + intPart;
+  }
+
   /** 归一化为 3 位小数字符串；非法返回 null */
   function normalize(value) {
     const units = parse(value);
@@ -59,6 +69,8 @@ window.Proto = window.Proto || {};
     ZERO: 0n,
     parse: parse,
     format: format,
+    formatInt: formatInt,
+    formatQuantity: formatInt,
     normalize: normalize,
     isValid: isValid,
     isPositive: isPositive,

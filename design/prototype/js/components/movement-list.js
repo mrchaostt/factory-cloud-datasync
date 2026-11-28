@@ -44,7 +44,7 @@ window.Proto = window.Proto || {};
         h('div', { class: 'm-card__nums' }, [
           h('div', null, [
             h('div', { class: 'm-card__num-label' }, (isIn ? '入库' : '出库') + '数量'),
-            h('div', { class: 'm-card__num-value' }, [item.quantity, ' 件'])
+            h('div', { class: 'm-card__num-value' }, [P.dec.formatInt(item.quantity), ' 件'])
           ]),
           h('div', null, [
             h('div', { class: 'm-card__num-label' }, (isIn ? '入库' : '出库') + '重量'),
