@@ -53,7 +53,7 @@ describe('SessionStore（safeStorage）', () => {
     const store = new SessionStore(file, new FakeEncryption());
     const session = {
       token: 'secret-token-value',
-      user: { id: 'u-1', displayName: '王建国', role: 'editor' as const }
+      user: { id: 'u-1', displayName: '王建国', role: 'logger' as const }
     };
 
     await expect(store.save(session)).resolves.toBe(true);
@@ -74,7 +74,7 @@ describe('SessionStore（safeStorage）', () => {
     const store = new SessionStore(file, encryption);
     const session = {
       token: 'token',
-      user: { id: 'u-1', displayName: '王建国', role: 'viewer' as const }
+      user: { id: 'u-1', displayName: '王建国', role: 'admin' as const }
     };
 
     await expect(store.isEncryptionAvailable()).resolves.toBe(false);
@@ -90,7 +90,7 @@ describe('SessionStore（safeStorage）', () => {
     const store = new SessionStore(file, encryption);
     const session = {
       token: 'rotate-token',
-      user: { id: 'u-1', displayName: '王建国', role: 'editor' as const }
+      user: { id: 'u-1', displayName: '王建国', role: 'logger' as const }
     };
     await store.save(session);
     await store.load();

@@ -3,7 +3,7 @@
  * 只放类型与通道常量，不依赖 electron，避免渲染进程打包时引入主进程代码。
  */
 
-export type SessionRole = 'editor' | 'viewer';
+export type SessionRole = 'admin' | 'logger';
 
 export interface SessionUser {
   id: string;

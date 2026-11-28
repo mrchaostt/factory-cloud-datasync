@@ -56,8 +56,8 @@ export function MovementEditor({
   const [creating, setCreating] = useState(false);
 
   const ensureMaterial = (name: string): Promise<Material | null> => {
-    if (role !== 'editor') {
-      return Promise.reject(new ApiError('FORBIDDEN', '查看员账号不能新建物料。'));
+    if (role !== 'logger') {
+      return Promise.reject(new ApiError('FORBIDDEN', '老板账号不能新建物料。'));
     }
     return new Promise<Material | null>((resolve, reject) => {
       setPendingCreate({ name, resolve, reject });
