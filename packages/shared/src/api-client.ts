@@ -73,7 +73,10 @@ export interface ApiClientOptions {
   token?: string | null;
   /** 客户端类型：手机端仅允许 admin 登录，服务端按 X-Client-Type 请求头区分 */
   clientType?: ClientType;
-  /** 默认 15s；小于 10s 会被抬到 10s，避免慢网络下过早失败 */
+  /**
+   * 默认 15s；小于 10s 会被抬到 10s，避免慢网络下过早失败。
+   * 按日导出的首个请求至少 45s，传入更长的值仍然以传入值为准。
+   */
   timeoutMs?: number;
   fetchImpl?: FetchLike;
 }
@@ -82,12 +85,21 @@ export const DEFAULT_TIMEOUT_MS = 15_000;
 
 export const MIN_TIMEOUT_MS = 10_000;
 
+/**
+ * 按日导出的首个请求要一次性完成取数、生成 XLSX 和分块暂存，明显慢于普通接口
+ * （本地 12 万行约 24.7s）。独立放宽到 45s 覆盖云函数 30s 预算；普通接口与
+ * 后续分片下载仍用客户端默认超时，自定义的更长时限保持不变。
+ */
+export const EXPORT_REQUEST_TIMEOUT_MS = 45_000;
+
 const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init);
 
 interface RequestOptions {
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   auth?: boolean;
+  /** 仅本次请求生效的超时，实际取它与客户端默认值中的较大者 */
+  timeoutMs?: number;
 }
 
 /**
@@ -183,7 +195,7 @@ export class ApiClient {
     const result = await this.#request<MovementExcelExport | MovementExcelExportManifest>(
       'GET',
       '/movements/export',
-      { query: { date: occurredOn } },
+      { query: { date: occurredOn }, timeoutMs: EXPORT_REQUEST_TIMEOUT_MS },
     );
     if (isInlineExport(result)) {
       return result;
@@ -347,7 +359,8 @@ export class ApiClient {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
+    const timeoutMs = Math.max(this.#timeoutMs, options.timeoutMs ?? 0);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response: ApiResponseLike;
     let text: string;
     try {

@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import type { ApiRequestInitLike } from '../src/index.js';
-import { ApiClient, ApiError, isApiError } from '../src/index.js';
+import {
+  ApiClient,
+  ApiError,
+  DEFAULT_TIMEOUT_MS,
+  EXPORT_REQUEST_TIMEOUT_MS,
+  isApiError,
+} from '../src/index.js';
 
 interface RecordedCall {
   url: string;
@@ -422,6 +428,95 @@ test('超时下限抬到 10s，默认 15s', () => {
     () => new ApiClient({ baseUrl: 'ftp://api.example.com' }),
     (error: unknown) => error instanceof ApiError && error.code === 'VALIDATION_ERROR',
   );
+});
+
+test('导出首个请求独立使用 45s 超时，默认 15s 不会提前取消', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  assert.equal(EXPORT_REQUEST_TIMEOUT_MS, 45_000);
+  let settled = false;
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
+      }),
+  });
+  assert.equal(client.timeoutMs, DEFAULT_TIMEOUT_MS);
+
+  const pending = client.exportMovementsExcel('2026-11-30');
+  pending.finally(() => {
+    settled = true;
+  }).catch(() => {});
+
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(DEFAULT_TIMEOUT_MS);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, '默认 15s 不应取消导出首请求');
+
+  t.mock.timers.tick(EXPORT_REQUEST_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
+  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
+});
+
+test('导出分片请求继续使用客户端默认 15s 超时', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { manifest } = stagedExportFixture();
+  let settled = false;
+  let markChunkRequested: () => void = () => {};
+  const chunkRequested = new Promise<void>((resolve) => {
+    markChunkRequested = resolve;
+  });
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    fetchImpl: (url, init) => {
+      if (url.includes('/chunks/')) {
+        markChunkRequested();
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
+        });
+      }
+      return Promise.resolve(jsonResponse({ data: manifest }));
+    },
+  });
+
+  const pending = client.exportMovementsExcel('2026-11-30');
+  pending.finally(() => {
+    settled = true;
+  }).catch(() => {});
+  await chunkRequested;
+  t.mock.timers.tick(DEFAULT_TIMEOUT_MS);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, true, '分片请求应在客户端默认 15s 时超时');
+  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
+});
+
+test('导出首个请求保留自定义的更长超时', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const customTimeoutMs = 60_000;
+  let settled = false;
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com',
+    token: 'jwt',
+    timeoutMs: customTimeoutMs,
+    fetchImpl: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
+      }),
+  });
+
+  const pending = client.exportMovementsExcel('2026-11-30');
+  pending.finally(() => {
+    settled = true;
+  }).catch(() => {});
+
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(EXPORT_REQUEST_TIMEOUT_MS);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, '自定义 60s 不应被导出默认的 45s 截断');
+
+  t.mock.timers.tick(customTimeoutMs - EXPORT_REQUEST_TIMEOUT_MS);
+  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
 });
 
 test('clientType 为所有请求附加 X-Client-Type，并在登录体带 client', async () => {

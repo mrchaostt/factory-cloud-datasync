@@ -559,7 +559,14 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
 
   const largeDay = '2026-11-20';
 
-  await t.test('单日导出超过 6MB：分块暂存完整交付，单片响应低于平台上限', { timeout: 300_000 }, async (t) => {
+  let shared = null;
+  try {
+    shared = await import('../../../packages/shared/dist/src/index.js');
+  } catch {
+    shared = null;
+  }
+
+  await t.test('单日导出超过 6MB：默认配置完整下载分块，SHA 与行数一致', { timeout: 300_000 }, async (t) => {
     const largeMaterial = await client.query(
       `insert into materials (name) values ('大文件物料') returning id`,
     );
@@ -580,57 +587,110 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     );
 
     const startedAt = Date.now();
-    const result = await request('GET', `/movements/export?date=${largeDay}`, { token: loggerToken });
-    assert.equal(result.status, 200, result.text);
-    const data = result.body.data;
-    assert.equal(data.base64, undefined, '超过内联阈值时不应在首个响应里携带文件');
-    assert.equal(data.fileName, `出入库明细-${largeDay}.xlsx`);
-    assert.equal(data.rowCount, largeRowCount);
-    assert.ok(data.totalBytes > 6 * 1024 * 1024, `实际文件应超过 6MB，实际 ${data.totalBytes}`);
-    assert.ok(data.totalChunks > 1);
-    assert.ok(
-      result.text.length < 6 * 1024 * 1024,
-      `首个响应必须低于平台 6MB 上限，实际 ${result.text.length}`,
-    );
+    const manifestUrl = `${base}/movements/export?date=${largeDay}`;
+    const measuredResponses = [];
+    let file;
+    let manifestResponseBytes;
+    let chunkResponseBytes;
+    if (shared) {
+      // 真实客户端默认配置：桌面/手机入口都不传 timeoutMs，首请求靠导出专用超时兜底
+      const realClient = new shared.ApiClient({
+        baseUrl: base,
+        token: loggerToken,
+        fetchImpl: async (url, init) => {
+          const response = await fetch(url, init);
+          measuredResponses.push({
+            url,
+            bytes: Number(response.headers.get('content-length') ?? 0),
+          });
+          return response;
+        },
+      });
+      assert.equal(realClient.timeoutMs, shared.DEFAULT_TIMEOUT_MS, '必须用客户端默认超时配置');
+      const exported = await realClient.exportMovementsExcel(largeDay);
+      assert.equal(exported.fileName, `出入库明细-${largeDay}.xlsx`);
+      assert.equal(exported.rowCount, largeRowCount);
+      file = Buffer.from(exported.base64, 'base64');
+      manifestResponseBytes = measuredResponses.find((entry) => entry.url === manifestUrl)?.bytes;
+      chunkResponseBytes = measuredResponses
+        .filter((entry) => entry.url.includes('/chunks/'))
+        .map((entry) => entry.bytes);
+    } else {
+      // packages/shared 未构建时沿用裸 fetch，保证云函数测试可独立运行
+      const result = await request('GET', `/movements/export?date=${largeDay}`, { token: loggerToken });
+      assert.equal(result.status, 200, result.text);
+      const data = result.body.data;
+      assert.equal(data.base64, undefined, '超过内联阈值时不应在首个响应里携带文件');
+      assert.equal(data.fileName, `出入库明细-${largeDay}.xlsx`);
+      assert.equal(data.rowCount, largeRowCount);
+      assert.ok(data.totalChunks > 1);
+      manifestResponseBytes = result.text.length;
 
-    const chunks = [];
-    let totalBytes = 0;
-    for (let index = 0; index < data.totalChunks; index += 1) {
-      const chunkResult = await request(
-        'GET',
-        `/movements/export/${data.exportId}/chunks/${index}`,
-        { token: loggerToken },
-      );
-      assert.equal(chunkResult.status, 200, chunkResult.text);
-      assert.ok(
-        chunkResult.text.length < 6 * 1024 * 1024,
-        `分片 ${index} 响应必须低于 6MB，实际 ${chunkResult.text.length}`,
-      );
-      const chunk = chunkResult.body.data;
-      assert.equal(chunk.exportId, data.exportId);
-      assert.equal(chunk.index, index, '分片必须按请求顺序返回');
-      assert.equal(chunk.totalChunks, data.totalChunks);
-      const bytes = Buffer.from(chunk.base64, 'base64');
-      assert.equal(bytes.length, chunk.size);
-      assert.equal(createHash('sha256').update(bytes).digest('hex'), chunk.sha256);
-      chunks.push(bytes);
-      totalBytes += bytes.length;
+      const chunks = [];
+      chunkResponseBytes = [];
+      let totalBytes = 0;
+      for (let index = 0; index < data.totalChunks; index += 1) {
+        const chunkResult = await request(
+          'GET',
+          `/movements/export/${data.exportId}/chunks/${index}`,
+          { token: loggerToken },
+        );
+        assert.equal(chunkResult.status, 200, chunkResult.text);
+        chunkResponseBytes.push(chunkResult.text.length);
+        const chunk = chunkResult.body.data;
+        assert.equal(chunk.exportId, data.exportId);
+        assert.equal(chunk.index, index, '分片必须按请求顺序返回');
+        assert.equal(chunk.totalChunks, data.totalChunks);
+        const bytes = Buffer.from(chunk.base64, 'base64');
+        assert.equal(bytes.length, chunk.size);
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), chunk.sha256);
+        chunks.push(bytes);
+        totalBytes += bytes.length;
+      }
+      assert.equal(totalBytes, data.totalBytes);
+      file = Buffer.concat(chunks);
+    }
+    assert.ok(
+      manifestResponseBytes < 6 * 1024 * 1024,
+      `首个响应必须低于平台 6MB 上限，实际 ${manifestResponseBytes}`,
+    );
+    for (const [index, bytes] of chunkResponseBytes.entries()) {
+      assert.ok(bytes < 6 * 1024 * 1024, `分片 ${index} 响应必须低于 6MB，实际 ${bytes}`);
     }
 
-    const file = Buffer.concat(chunks);
-    assert.equal(totalBytes, data.totalBytes);
-    assert.equal(file.length, data.totalBytes);
-    assert.equal(createHash('sha256').update(file).digest('hex'), data.sha256);
+    // 清单里的期望值直接取自已发布 job，避免再跑一次大文件生成
+    const job = (
+      await client.query(
+        `select id, file_name, row_count, total_bytes::int as total_bytes,
+                total_chunks, sha256
+           from export_jobs
+          where occurred_on = $1::date and status = 'ready'
+          order by ready_at desc
+          limit 1`,
+        [largeDay],
+      )
+    ).rows[0];
+    assert.ok(job, '应存在已发布的导出 job');
+    assert.equal(job.file_name, `出入库明细-${largeDay}.xlsx`);
+    assert.equal(job.row_count, largeRowCount);
+    assert.ok(job.total_bytes > 6 * 1024 * 1024, `实际文件应超过 6MB，实际 ${job.total_bytes}`);
+    assert.ok(job.total_chunks > 1);
+    assert.equal(file.length, job.total_bytes);
+    assert.equal(
+      createHash('sha256').update(file).digest('hex'),
+      job.sha256,
+      '最终文件 SHA-256 必须与清单一致',
+    );
     assert.equal(file.subarray(0, 2).toString('latin1'), 'PK');
     const { files, workbook } = decodeWorkbook({ base64: file.toString('base64') });
     assert.deepEqual(workbookSheetNames(workbook), SHEET_NAMES);
     const detailRows = rowsOf(files.get('xl/worksheets/sheet5.xml').toString('utf8'));
     assert.equal(detailRows.length, largeRowCount + 2, '拼回后的工作簿必须包含全部明细行');
     t.diagnostic(
-      `大文件导出：${data.totalBytes} bytes / ${data.totalChunks} 片 / 首响应 ${result.text.length} bytes / ${Date.now() - startedAt}ms`,
+      `大文件导出：${job.total_bytes} bytes / ${job.total_chunks} 片 / 首响应 ${manifestResponseBytes} bytes / ${Date.now() - startedAt}ms / ${shared ? 'ApiClient 默认配置' : '裸 fetch 回退'}`,
     );
 
-    const chunkPath = `/movements/export/${data.exportId}/chunks/0`;
+    const chunkPath = `/movements/export/${job.id}/chunks/0`;
     const anonymous = await request('GET', chunkPath);
     assert.equal(anonymous.status, 401);
     assert.equal(anonymous.body.error.code, 'UNAUTHORIZED');
@@ -652,21 +712,21 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     assert.equal(invalidId.status, 404);
     const invalidIndex = await request(
       'GET',
-      `/movements/export/${data.exportId}/chunks/${data.totalChunks}`,
+      `/movements/export/${job.id}/chunks/${job.total_chunks}`,
       { token: loggerToken },
     );
     assert.equal(invalidIndex.status, 404);
 
     // 未发布（building）的 job 不可读：构建失败不会暴露半文件
-    await client.query(`update export_jobs set status = 'building' where id = $1`, [data.exportId]);
+    await client.query(`update export_jobs set status = 'building' where id = $1`, [job.id]);
     const unpublished = await request('GET', chunkPath, { token: loggerToken });
     assert.equal(unpublished.status, 404);
-    await client.query(`update export_jobs set status = 'ready' where id = $1`, [data.exportId]);
+    await client.query(`update export_jobs set status = 'ready' where id = $1`, [job.id]);
 
     // 过期后不可读，且下一次清理会同时删掉 job 与分片
     await client.query(
       `update export_jobs set expires_at = now() - interval '1 minute' where id = $1`,
-      [data.exportId],
+      [job.id],
     );
     const expired = await request('GET', chunkPath, { token: loggerToken });
     assert.equal(expired.status, 404);
@@ -676,7 +736,7 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     const remaining = await client.query(
       `select (select count(*) from export_jobs where id = $1)::int as jobs,
               (select count(*) from export_chunks where job_id = $1)::int as chunks`,
-      [data.exportId],
+      [job.id],
     );
     assert.equal(remaining.rows[0].jobs, 0);
     assert.equal(remaining.rows[0].chunks, 0, '过期清理必须级联删除分片');

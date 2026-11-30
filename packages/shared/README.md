@@ -78,7 +78,8 @@ Content-Type: application/json
 
 ## 5. 客户端行为
 
-- 超时默认 15s，最低 10s（`timeoutMs` 传更小值会被抬到 10s）。
+- 超时默认 15s，最低 10s（`timeoutMs` 传更小值会被抬到 10s）；`exportMovementsExcel` 的首个请求至少 45s，
+  自定义更长时限仍以传入值为准，分片下载继续用默认超时。
 - 任何请求都**不自动重试**；写请求超时 / 断网后由页面提示用户刷新核对。
 - `setToken(null)` 清空登录态；缺 token 调受保护接口直接抛 `UNAUTHORIZED`，不发请求。
 - `fetchImpl` 可注入，桌面 / 手机 / 测试共用同一实现。

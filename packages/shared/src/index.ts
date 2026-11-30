@@ -76,4 +76,9 @@ export {
   validateWorkerPhone,
 } from './validation.js';
 export type { ApiClientOptions, ApiRequestInitLike, ApiResponseLike, FetchLike } from './api-client.js';
-export { ApiClient, DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS } from './api-client.js';
+export {
+  ApiClient,
+  DEFAULT_TIMEOUT_MS,
+  EXPORT_REQUEST_TIMEOUT_MS,
+  MIN_TIMEOUT_MS,
+} from './api-client.js';
