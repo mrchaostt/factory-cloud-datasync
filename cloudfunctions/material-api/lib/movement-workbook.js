@@ -86,13 +86,41 @@ const HELP_ROWS = [
   { ref: 'D44', style: STYLE.note, value: '默认统计从第2行开始统计到999999行，所以行基本不修改修改。' },
 ];
 
+/**
+ * XML 1.0 只允许 #x9 / #xA / #xD 以及 #x20 以上的合法字符。
+ * 数据库里的备注/物料名可能含控制字符或孤立代理项，写入前替换为 U+FFFD，保证 OOXML 可解析。
+ */
+function sanitizeXmlText(value) {
+  let result = '';
+  for (const character of String(value)) {
+    const codePoint = character.codePointAt(0);
+    const allowed =
+      codePoint === 0x09 ||
+      codePoint === 0x0a ||
+      codePoint === 0x0d ||
+      (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+      (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+      (codePoint >= 0x10000 && codePoint <= 0x10ffff);
+    result += allowed ? character : '\uFFFD';
+  }
+  return result;
+}
+
 function escapeXml(value) {
-  return String(value)
+  return sanitizeXmlText(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+/**
+ * OOXML 文本还会把 `_xHHHH_` 当成字符转义；字面量必须写成 `_x005F_xHHHH_`，
+ * 否则 Excel 会把物料名里的 `_x0041_` 显示成 `A`。
+ */
+function escapeOoxmlText(value) {
+  return escapeXml(String(value).replace(/_x([0-9a-fA-F]{4})_/g, '_x005F_x$1_'));
 }
 
 function columnName(index) {
@@ -136,6 +164,57 @@ function assertNumberText(value, field) {
   return text;
 }
 
+/**
+ * Excel 的数值单元格只有 15 位有效数字。数一数去掉符号、小数点和前导/末尾 0 后的位数，
+ * 超过 15 位就不能写成 <v> 数值，只能按文本保留原样。
+ */
+function significantDigitCount(text) {
+  const digits = text.replace(/^[+-]/, '').replace('.', '').replace(/^0+/, '').replace(/0+$/, '');
+  return digits.length;
+}
+
+export function isExcelExactDecimal(value) {
+  return significantDigitCount(assertNumberText(value, 'decimal')) <= 15;
+}
+
+const MILLI = 1000n;
+
+/** numeric(18,3) 精确转成千分位整数，供汇总/查询做无浮点误差的十进制加减。 */
+function decimalToMilli(value, field) {
+  const text = assertNumberText(value, field);
+  const negative = text.startsWith('-');
+  const [integerPart, fractionPart = ''] = (negative ? text.slice(1) : text).split('.');
+  if (fractionPart.length > 3 && /[1-9]/.test(fractionPart.slice(3))) {
+    throw new TypeError(`流水 ${field} 超过 3 位小数，无法精确汇总：${text}`);
+  }
+  const fraction = (fractionPart + '000').slice(0, 3);
+  const milli = BigInt(integerPart || '0') * MILLI + BigInt(fraction);
+  return negative ? -milli : milli;
+}
+
+function milliToText(value) {
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
+  const integerPart = absolute / MILLI;
+  const fractionPart = String(absolute % MILLI).padStart(3, '0');
+  return `${negative ? '-' : ''}${integerPart}.${fractionPart}`;
+}
+
+/** 数值能精确写进 Excel 数值单元格时用数值，否则用文本逐字保留。 */
+function cellDecimal(shared, ref, style, value, field) {
+  const text = assertNumberText(value, field);
+  return isExcelExactDecimal(text)
+    ? cellNumber(ref, style, text)
+    : cellString(shared, ref, style, text);
+}
+
+function cellStaticDecimal(shared, ref, style, milli) {
+  const text = milliToText(milli);
+  return isExcelExactDecimal(text)
+    ? cellNumber(ref, style, text)
+    : cellString(shared, ref, style, text);
+}
+
 function createStringTable() {
   const indexes = new Map();
   const values = [];
@@ -154,7 +233,7 @@ function createStringTable() {
     },
     toXml() {
       const items = values
-        .map((value) => `<si><t xml:space="preserve">${escapeXml(value)}</t></si>`)
+        .map((value) => `<si><t xml:space="preserve">${escapeOoxmlText(value)}</t></si>`)
         .join('');
       return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${references}" uniqueCount="${values.length}">${items}</sst>`;
     },
@@ -232,11 +311,19 @@ function buildDetailSheet(shared, rows, names) {
       cellBlank(cellRef(2, rowIndex), STYLE.text),
       cellString(shared, cellRef(3, rowIndex), STYLE.text, row.material_name),
       cellBlank(cellRef(4, rowIndex), STYLE.text),
-      isIn ? cellNumber(cellRef(5, rowIndex), STYLE.inQty, quantity) : cellBlank(cellRef(5, rowIndex), STYLE.inQty),
-      isIn ? cellBlank(cellRef(6, rowIndex), STYLE.outQty) : cellNumber(cellRef(6, rowIndex), STYLE.outQty, quantity),
+      isIn
+        ? cellDecimal(shared, cellRef(5, rowIndex), STYLE.inQty, quantity, 'quantity')
+        : cellBlank(cellRef(5, rowIndex), STYLE.inQty),
+      isIn
+        ? cellBlank(cellRef(6, rowIndex), STYLE.outQty)
+        : cellDecimal(shared, cellRef(6, rowIndex), STYLE.outQty, quantity, 'quantity'),
       cellBlank(cellRef(7, rowIndex), STYLE.text),
-      isIn ? cellNumber(cellRef(8, rowIndex), STYLE.inWeight, weight) : cellBlank(cellRef(8, rowIndex), STYLE.inWeight),
-      isIn ? cellBlank(cellRef(9, rowIndex), STYLE.outWeight) : cellNumber(cellRef(9, rowIndex), STYLE.outWeight, weight),
+      isIn
+        ? cellDecimal(shared, cellRef(8, rowIndex), STYLE.inWeight, weight, 'weightKg')
+        : cellBlank(cellRef(8, rowIndex), STYLE.inWeight),
+      isIn
+        ? cellBlank(cellRef(9, rowIndex), STYLE.outWeight)
+        : cellDecimal(shared, cellRef(9, rowIndex), STYLE.outWeight, weight, 'weightKg'),
     ].join('');
     cells.push(rowXml(rowIndex, rowCells));
   });
@@ -266,8 +353,65 @@ function buildDetailSheet(shared, rows, names) {
   });
 }
 
-function buildSummarySheet(shared, names) {
-  const cells = [rowXml(1, cellString(shared, 'A1', STYLE.title, '出入库汇总'), { height: 33 })];
+/**
+ * SUMIFS 的条件会把 * ? ~ 当通配符，也会把开头的 = < > 当比较运算符。
+ * 这里把物料名转成「强制等值 + 字面转义」的条件串，避免把名字当模式匹配。
+ */
+function literalMatchCriteria(cellReference) {
+  return `"="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(${cellReference},"~","~~"),"*","~*"),"?","~?")`;
+}
+
+function materialTotals(rows, name) {
+  let inQty = 0n;
+  let outQty = 0n;
+  let inWeight = 0n;
+  let outWeight = 0n;
+  for (const row of rows) {
+    if (name !== null && String(row.material_name) !== name) {
+      continue;
+    }
+    const quantity = decimalToMilli(row.quantity, 'quantity');
+    const weight = decimalToMilli(row.weight_kg, 'weightKg');
+    if (row.direction === 'in') {
+      inQty += quantity;
+      inWeight += weight;
+    } else {
+      outQty += quantity;
+      outWeight += weight;
+    }
+  }
+  return {
+    inQty,
+    outQty,
+    inWeight,
+    outWeight,
+    balanceQty: inQty - outQty,
+    balanceWeight: inWeight - outWeight,
+  };
+}
+
+function buildSummarySheet(shared, names, rows) {
+  const precisionNames = new Set(
+    rows
+      .filter(
+        (row) =>
+          !isExcelExactDecimal(String(row.quantity ?? '')) ||
+          !isExcelExactDecimal(String(row.weight_kg ?? '')),
+      )
+      .map((row) => String(row.material_name)),
+  );
+  const titleCells = [cellString(shared, 'A1', STYLE.title, '出入库汇总')];
+  if (precisionNames.size > 0) {
+    titleCells.push(
+      cellString(
+        shared,
+        'I1',
+        STYLE.note,
+        '含超过 15 位有效数字的数量/重量已按文本原样保留；对应汇总由导出服务按十进制精确计算。',
+      ),
+    );
+  }
+  const cells = [rowXml(1, titleCells.join(''), { height: 33 })];
   const headerCells = SUMMARY_HEADERS.map((header, index) => {
     const ref = cellRef(index + 1, 2);
     return header === '' ? cellBlank(ref, STYLE.header) : cellString(shared, ref, STYLE.header, header);
@@ -275,36 +419,51 @@ function buildSummarySheet(shared, names) {
   cells.push(rowXml(2, headerCells));
   names.forEach((name, index) => {
     const rowIndex = index + 3;
-    const rowCells = [
-      cellString(shared, cellRef(1, rowIndex), STYLE.text, name),
-      cellFormula(
-        cellRef(2, rowIndex),
-        STYLE.formula,
-        `SUMIFS(明细表!E$2:E$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
-      ),
-      cellFormula(
-        cellRef(3, rowIndex),
-        STYLE.formula,
-        `SUMIFS(明细表!F$2:F$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
-      ),
-      cellFormula(cellRef(4, rowIndex), STYLE.formula, `B${rowIndex}-C${rowIndex}`),
-      cellFormula(
-        cellRef(5, rowIndex),
-        STYLE.formula,
-        `SUMIFS(明细表!H$2:H$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
-      ),
-      cellFormula(
-        cellRef(6, rowIndex),
-        STYLE.formula,
-        `SUMIFS(明细表!I$2:I$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
-      ),
-      cellFormula(cellRef(7, rowIndex), STYLE.formula, `E${rowIndex}-F${rowIndex}`),
-    ].join('');
+    let rowCells;
+    if (precisionNames.has(name)) {
+      const totals = materialTotals(rows, name);
+      rowCells = [
+        cellString(shared, cellRef(1, rowIndex), STYLE.text, name),
+        cellStaticDecimal(shared, cellRef(2, rowIndex), STYLE.formula, totals.inQty),
+        cellStaticDecimal(shared, cellRef(3, rowIndex), STYLE.formula, totals.outQty),
+        cellStaticDecimal(shared, cellRef(4, rowIndex), STYLE.formula, totals.balanceQty),
+        cellStaticDecimal(shared, cellRef(5, rowIndex), STYLE.formula, totals.inWeight),
+        cellStaticDecimal(shared, cellRef(6, rowIndex), STYLE.formula, totals.outWeight),
+        cellStaticDecimal(shared, cellRef(7, rowIndex), STYLE.formula, totals.balanceWeight),
+      ].join('');
+    } else {
+      const criteria = literalMatchCriteria(`$A${rowIndex}`);
+      rowCells = [
+        cellString(shared, cellRef(1, rowIndex), STYLE.text, name),
+        cellFormula(
+          cellRef(2, rowIndex),
+          STYLE.formula,
+          `SUMIFS(明细表!E$2:E$999995,明细表!$C$2:$C$999995,${criteria})`,
+        ),
+        cellFormula(
+          cellRef(3, rowIndex),
+          STYLE.formula,
+          `SUMIFS(明细表!F$2:F$999995,明细表!$C$2:$C$999995,${criteria})`,
+        ),
+        cellFormula(cellRef(4, rowIndex), STYLE.formula, `B${rowIndex}-C${rowIndex}`),
+        cellFormula(
+          cellRef(5, rowIndex),
+          STYLE.formula,
+          `SUMIFS(明细表!H$2:H$999995,明细表!$C$2:$C$999995,${criteria})`,
+        ),
+        cellFormula(
+          cellRef(6, rowIndex),
+          STYLE.formula,
+          `SUMIFS(明细表!I$2:I$999995,明细表!$C$2:$C$999995,${criteria})`,
+        ),
+        cellFormula(cellRef(7, rowIndex), STYLE.formula, `E${rowIndex}-F${rowIndex}`),
+      ].join('');
+    }
     cells.push(rowXml(rowIndex, rowCells));
   });
   return worksheetXml({
     sheetData: cells.join(''),
-    dimension: `A1:G${Math.max(2, names.length + 2)}`,
+    dimension: `A1:${precisionNames.size > 0 ? 'I' : 'G'}${Math.max(2, names.length + 2)}`,
     columns: [
       { min: 1, max: 1, width: 16 },
       { min: 2, max: 7, width: 12 },
@@ -312,9 +471,47 @@ function buildSummarySheet(shared, names) {
   });
 }
 
-function buildQuerySheet(shared, names) {
+function querySumFormula(range) {
+  const criteria = literalMatchCriteria('$D$3');
+  return `IF($B$3="",IF($D$3="",SUM(明细表!${range}),SUMIFS(明细表!${range},明细表!$C$2:$C$999995,${criteria})),IF($D$3="",SUMIFS(明细表!${range},明细表!$A$2:$A$999995,$B$3),SUMIFS(明细表!${range},明细表!$A$2:$A$999995,$B$3,明细表!$C$2:$C$999995,${criteria})))`;
+}
+
+function buildQuerySheet(shared, names, rows) {
+  const hasInexactQuantity = rows.some((row) => !isExcelExactDecimal(String(row.quantity ?? '')));
+  const totals = hasInexactQuantity ? materialTotals(rows, null) : null;
+  const titleCells = [cellString(shared, 'B1', STYLE.title, '查询条件')];
+  if (hasInexactQuantity) {
+    titleCells.push(
+      cellString(
+        shared,
+        'F1',
+        STYLE.note,
+        '含超过 15 位有效数字的数量时，查询结果为导出时按空条件精确计算；按条件筛选请使用明细表。',
+      ),
+    );
+  }
+  const resultCells = hasInexactQuantity
+    ? [
+        rowXml(
+          6,
+          `${cellString(shared, 'B6', STYLE.label, '入库')}${cellStaticDecimal(shared, 'C6', STYLE.formula, totals.inQty)}`,
+        ),
+        rowXml(
+          7,
+          `${cellString(shared, 'B7', STYLE.label, '出库')}${cellStaticDecimal(shared, 'C7', STYLE.formula, totals.outQty)}`,
+        ),
+        rowXml(
+          8,
+          `${cellString(shared, 'B8', STYLE.label, '库存')}${cellStaticDecimal(shared, 'C8', STYLE.formula, totals.balanceQty)}`,
+        ),
+      ]
+    : [
+        rowXml(6, `${cellString(shared, 'B6', STYLE.label, '入库')}${cellFormula('C6', STYLE.formula, querySumFormula('E$2:E$999995'))}`),
+        rowXml(7, `${cellString(shared, 'B7', STYLE.label, '出库')}${cellFormula('C7', STYLE.formula, querySumFormula('F$2:F$999995'))}`),
+        rowXml(8, `${cellString(shared, 'B8', STYLE.label, '库存')}${cellFormula('C8', STYLE.formula, 'C6-C7')}`),
+      ];
   const cells = [
-    rowXml(1, cellString(shared, 'B1', STYLE.title, '查询条件'), { height: 33 }),
+    rowXml(1, titleCells.join(''), { height: 33 }),
     rowXml(
       2,
       [
@@ -332,9 +529,7 @@ function buildQuerySheet(shared, names) {
       ].join(''),
     ),
     rowXml(4, cellString(shared, 'B4', STYLE.header, '查询结果')),
-    rowXml(6, `${cellString(shared, 'B6', STYLE.label, '入库')}${cellFormula('C6', STYLE.formula, 'DSUM(明细表!$A$2:$G$999995,$B6,$B$2:$D$3)')}`),
-    rowXml(7, `${cellString(shared, 'B7', STYLE.label, '出库')}${cellFormula('C7', STYLE.formula, 'DSUM(明细表!$A$2:$G$999995,$B7,$B$2:$D$3)')}`),
-    rowXml(8, `${cellString(shared, 'B8', STYLE.label, '库存')}${cellFormula('C8', STYLE.formula, 'C6-C7')}`),
+    ...resultCells,
   ];
   const validations =
     names.length === 0
@@ -347,7 +542,7 @@ function buildQuerySheet(shared, names) {
         ];
   return worksheetXml({
     sheetData: cells.join(''),
-    dimension: 'B1:D8',
+    dimension: `B1:${hasInexactQuantity ? 'F' : 'D'}8`,
     columns: [{ min: 2, max: 4, width: 14 }],
     merges: ['B4:C5'],
     validations,
@@ -628,8 +823,8 @@ export function buildMovementsWorkbook({ occurredOn, rows, generatedAt = new Dat
   const sheets = [
     emptySheet(),
     buildHelpSheet(shared),
-    buildSummarySheet(shared, names),
-    buildQuerySheet(shared, names),
+    buildSummarySheet(shared, names, normalizedRows),
+    buildQuerySheet(shared, names, normalizedRows),
     buildDetailSheet(shared, normalizedRows, names),
     buildNamesSheet(shared, names),
     buildSheet1(shared),
