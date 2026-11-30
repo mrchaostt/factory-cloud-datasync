@@ -17,6 +17,7 @@ test/api.test.mjs     嵌入式 PostgreSQL 集成测试（HTTP 全链路 + §9 �
 test/export.test.mjs  导出接口集成测试（权限/日期/姓名排除/XLSX 结构/分批快照导出/并发改动拒绝/字面匹配/高精度与 XML 转义/超过 6MB 分块完整交付/失败与过期）
 test/execute-pgsql.test.mjs  适配层单测（签名向量、归一、错误映射、超时不重试）
 test/quick-fallback.test.mjs 常用物料冷启动兜底与频次优先
+test/movement-workbook-query.test.mjs 查询页整数/高精度公式求值测试
 ```
 
 ## 环境变量
