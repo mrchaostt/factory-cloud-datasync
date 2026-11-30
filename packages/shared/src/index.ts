@@ -10,6 +10,7 @@ export type {
   Movement,
   MovementBatchInput,
   MovementBatchItem,
+  MovementExcelExport,
   MovementInput,
   MovementPatch,
   MovementQuery,

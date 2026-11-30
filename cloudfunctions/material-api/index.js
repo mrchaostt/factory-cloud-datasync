@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 
 import { createDefaultStore } from './db/index.js';
 import { mapSqlError } from './db/execute-pgsql.js';
+import { buildMovementsWorkbook } from './lib/movement-workbook.js';
 
 const scrypt = promisify(scryptCallback);
 
@@ -25,6 +26,8 @@ const DEFAULT_PAGE_SIZE = 20;
 const MIN_PAGE_SIZE = 1;
 const MAX_PAGE_SIZE = 100;
 const MAX_BODY_BYTES = 64 * 1024;
+/** 单日导出上限：超过时显式报错，绝不静默截断。 */
+export const MAX_EXPORT_ROWS = 5000;
 
 const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
 const OCCURRED_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -1002,6 +1005,46 @@ async function handleDeleteMovement(req, res, id, store) {
   sendData(res, 200, null);
 }
 
+/**
+ * 按业务日导出全部有效流水为 XLSX。
+ * - 只认 date 一个参数，不继承列表的 keyword/direction/from/to/page，避免 UI 筛选影响导出范围；
+ * - 鉴权与 /movements 一致：登录即可读，手机端仍受 admin 限制；
+ * - 单次查询带总行数窗口，发现平台截断或超过上限时显式报错。
+ */
+async function handleExportMovements(req, res, searchParams, store) {
+  await authenticate(req, store);
+  const raw = searchParams.get('date');
+  if (raw === null || raw === '') {
+    throw validationError('date 必须是 YYYY-MM-DD 的有效日期。', { field: 'date' });
+  }
+  if (!isOccurredOn(raw)) {
+    throw validationError('date 必须是 YYYY-MM-DD 的有效日期。', { field: 'date' });
+  }
+
+  const rows = await store.exportMovements({ occurredOn: raw, limit: MAX_EXPORT_ROWS + 1 });
+  const totalCount = Number(rows[0]?.total_count ?? 0);
+  if (totalCount > MAX_EXPORT_ROWS) {
+    throw validationError(`该日流水共 ${totalCount} 条，超过单次导出上限 ${MAX_EXPORT_ROWS} 条。`, {
+      field: 'date',
+      limit: MAX_EXPORT_ROWS,
+      total: totalCount,
+    });
+  }
+  if (rows.length !== totalCount) {
+    throw new RequestError('INTERNAL_ERROR', 500, '导出数据不完整，已拒绝生成文件。', {
+      expected: totalCount,
+      received: rows.length,
+    });
+  }
+
+  const { buffer, rowCount } = buildMovementsWorkbook({ occurredOn: raw, rows });
+  sendData(res, 200, {
+    fileName: `出入库明细-${raw}.xlsx`,
+    base64: buffer.toString('base64'),
+    rowCount,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // 工人主数据与工人产量：admin / logger 均可读写（权限只区分「能否登录/能否管账号」）
 // ---------------------------------------------------------------------------
@@ -1327,6 +1370,9 @@ async function handleRequest(req, res, store) {
   }
   if (method === 'POST' && path === '/movements/batch') {
     return handleCreateMovementBatch(req, res, store);
+  }
+  if (method === 'GET' && path === '/movements/export') {
+    return handleExportMovements(req, res, url.searchParams, store);
   }
   const movementMatch = /^\/movements\/([^/]+)$/.exec(path);
   if (movementMatch) {

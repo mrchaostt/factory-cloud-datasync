@@ -168,6 +168,13 @@ export interface LoginResult {
   user: User;
 }
 
+/** 按业务日导出的流水 Excel：base64 为完整 XLSX 字节，rowCount 为明细数据行数 */
+export interface MovementExcelExport {
+  fileName: string;
+  base64: string;
+  rowCount: number;
+}
+
 export interface HealthStatus {
   status: 'ok' | 'degraded';
   database: 'up' | 'down';

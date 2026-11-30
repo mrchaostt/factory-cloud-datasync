@@ -9,6 +9,7 @@ import type {
   MaterialListResult,
   Movement,
   MovementBatchInput,
+  MovementExcelExport,
   MovementInput,
   MovementPatch,
   MovementQuery,
@@ -148,6 +149,13 @@ export class ApiClient {
 
   async deleteMovement(id: string): Promise<void> {
     await this.#request<null>('DELETE', `/movements/${encodeURIComponent(id)}`);
+  }
+
+  /** 按业务日导出全部未删除流水为 XLSX；日期为 YYYY-MM-DD，不受列表分页/筛选影响 */
+  async exportMovementsExcel(occurredOn: string): Promise<MovementExcelExport> {
+    return this.#request<MovementExcelExport>('GET', '/movements/export', {
+      query: { date: occurredOn },
+    });
   }
 
   async listStock(query: StockQuery = {}): Promise<Paginated<StockRow>> {

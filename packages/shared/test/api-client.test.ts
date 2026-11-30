@@ -190,6 +190,34 @@ test('DELETE 允许空响应体，返回 void', async () => {
   assert.equal(calls[0]?.url, 'https://api.example.com/movements/mv-1');
 });
 
+test('导出流水 Excel：固定 GET /movements/export?date=YYYY-MM-DD 并返回 base64 契约', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com/material-api/',
+    token: 'jwt',
+    fetchImpl: recordingFetch(
+      () =>
+        jsonResponse({
+          data: { fileName: '出入库明细-2026-11-30.xlsx', base64: 'UEsDBA==', rowCount: 3 },
+        }),
+      calls,
+    ),
+  });
+
+  const result = await client.exportMovementsExcel('2026-11-30');
+  assert.deepEqual(result, {
+    fileName: '出入库明细-2026-11-30.xlsx',
+    base64: 'UEsDBA==',
+    rowCount: 3,
+  });
+  const url = new URL(calls[0]?.url ?? '');
+  assert.equal(url.pathname, '/material-api/movements/export');
+  assert.equal(url.searchParams.get('date'), '2026-11-30');
+  assert.equal(url.searchParams.size, 1);
+  assert.equal(calls[0]?.init.method, 'GET');
+  assert.equal(calls[0]?.init.headers.Authorization, 'Bearer jwt');
+});
+
 test('物料接口：搜索、新建、按方向 Top10', async () => {
   const calls: RecordedCall[] = [];
   const client = new ApiClient({
