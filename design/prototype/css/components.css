@@ -1697,6 +1697,25 @@
   color: var(--ink);
 }
 
+.export-date-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.export-date-field {
+  flex: 1;
+  min-width: 220px;
+  max-width: 320px;
+}
+
+.export-date-quick {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 1px;
+}
+
 .export-kv {
   margin: 0;
 }

@@ -462,34 +462,25 @@ window.Proto = window.Proto || {};
     maybeOpenBootExport();
   }
 
-  /* ================= 流水导出 Excel（仅演示预览 / 确认） ================= */
+  /* ================= 流水导出 Excel（按业务日期 / 仅演示预览） ================= */
 
   function exportEntry() {
-    const total = Number(movements.total || 0);
-    const loaded = movements.items.length;
-    let sub;
-    if (app.loading) sub = '正在统计当前筛选…';
-    else if (app.error) sub = '当前筛选结果未加载，暂不可导出';
-    else if (total) sub = '当前筛选共 ' + total + ' 条 · 已加载 ' + loaded + ' 条，导出全部匹配记录';
-    else sub = '当前筛选没有匹配记录';
-
     return h('div', { class: 'm-export-entry' }, [
       h('button', {
         class: 'm-export-entry__btn',
         type: 'button',
-        disabled: app.loading || !!app.error,
         'aria-label': '导出到 Excel',
-        onClick: openExportPreview
+        onClick: function () { openExportPreview(); }
       }, [
         h('span', { class: 'm-export-entry__ic' }, icon('doc', 17)),
         h('span', { class: 'm-export-entry__text' }, [
           h('strong', null, [icon('doc', 13), '导出到 Excel']),
-          h('span', null, sub)
+          h('span', null, '默认北京时间今天，可改日期；导出当天全部记录，不受筛选/分页影响')
         ]),
         icon('chevronRight', 15)
       ]),
       h('div', { class: 'm-export-entry__note' },
-        '另存副本，不覆盖原表 · 不写工人姓名 · 部分字段映射待确认')
+        '生成新 .xlsx，不覆盖原表 · 不写工人姓名')
     ]);
   }
 
@@ -499,27 +490,8 @@ window.Proto = window.Proto || {};
     openExportPreview();
   }
 
-  function movementFilterText() {
-    const parts = [
-      movements.direction === 'in' ? '仅入库' : movements.direction === 'out' ? '仅出库' : '全部方向'
-    ];
-    if (movements.from && movements.to) parts.push(movements.from + ' 至 ' + movements.to);
-    else if (movements.from) parts.push(movements.from + ' 起');
-    else if (movements.to) parts.push('至 ' + movements.to);
-    else parts.push('全部日期');
-    if (movements.keyword) parts.push('关键字「' + movements.keyword + '」');
-    return parts.join(' · ');
-  }
-
-  function pad2(value) {
-    return String(value).padStart(2, '0');
-  }
-
-  function exportCopyName() {
-    const now = new Date();
-    return '简易出入库表(1)_导出_' +
-      now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' +
-      pad2(now.getHours()) + pad2(now.getMinutes()) + '.xlsx';
+  function exportFileName(date) {
+    return '出入库明细-' + date + '.xlsx';
   }
 
   function exportSection(title, children) {
@@ -548,123 +520,231 @@ window.Proto = window.Proto || {};
 
   function exportMappingRows() {
     return [
-      exportMapRow('日期', '日期', '已确认', 'ok', '日期类型待确认'),
-      exportMapRow('商品名称', '商品名称', '已确认', 'ok'),
-      exportMapRow('入库数量', '入库', '已确认', 'ok'),
-      exportMapRow('出库数量', '出库', '已确认', 'ok'),
-      exportMapRow('入库重量', '入库重量', '已确认', 'ok'),
-      exportMapRow('出库重量', '出库重量', '已确认', 'ok'),
-      exportMapRow('出库去向', '备注', '待确认', 'pending', '暂不写入；是否映射到备注待确认'),
-      exportMapRow('流水编号', '编号', '待确认', 'pending', '拟不写入；原表编号规则待确认'),
-      exportMapRow('无对应字段', '单价', '待确认', 'pending', '拟不写入；应用未记录单价')
+      exportMapRow('日期', '日期', '写入', 'ok'),
+      exportMapRow('商品名称', '商品名称', '写入', 'ok'),
+      exportMapRow('入库数量', '入库', '写入', 'ok'),
+      exportMapRow('出库数量', '出库', '写入', 'ok'),
+      exportMapRow('入库重量', '入库重量', '写入', 'ok'),
+      exportMapRow('出库重量', '出库重量', '写入', 'ok'),
+      exportMapRow('工人姓名 / 创建人', '无对应列', '不写入', 'muted', '工人信息只用于筛选与云端产量统计'),
+      exportMapRow('出库去向', '无对应列', '不写入', 'muted', '现有明细表没有对应列'),
+      exportMapRow('编号 / 单价 / 备注', 'B / D / G', '不写入', 'muted', '保持原结构，本轮不生成这些值')
     ];
   }
 
-  function exportPreviewBody(total, loaded) {
-    const parts = [
+  function exportDateRow(state, onChange) {
+    const input = h('input', {
+      class: 'm-export-date',
+      type: 'date',
+      value: state.date,
+      'aria-label': '导出业务日期',
+      onChange: function (ev) {
+        const next = ev.target.value;
+        if (!dom.isValidDateISO(next)) {
+          ev.target.value = state.date;
+          return;
+        }
+        onChange(next);
+      }
+    });
+    return h('div', { class: 'm-export-daterow' }, [
+      h('button', {
+        class: 'm-export-step', type: 'button', 'aria-label': '前一天',
+        onClick: function () { onChange(dom.shiftDateISO(state.date, -1)); }
+      }, icon('chevronLeft', 14)),
+      input,
+      h('button', {
+        class: 'm-export-step', type: 'button', 'aria-label': '后一天',
+        onClick: function () { onChange(dom.shiftDateISO(state.date, 1)); }
+      }, icon('chevronRight', 14)),
+      h('button', {
+        class: 'm-export-today', type: 'button',
+        onClick: function () { onChange(dom.dateISOShanghai()); }
+      }, '今天')
+    ]);
+  }
+
+  function exportPreviewBody(state, onChange) {
+    let countText;
+    let countBadge;
+    let countTone = 'ok';
+    let rangeNote;
+    if (state.loading) {
+      countText = '正在统计当天流水…';
+      countBadge = '读取中';
+      countTone = 'muted';
+      rangeNote = '正在读取 ' + state.date + ' 的全部有效入库 / 出库，与列表筛选无关。';
+    } else if (state.error) {
+      countText = '统计失败';
+      countBadge = '未取到';
+      countTone = 'pending';
+      rangeNote = state.error;
+    } else if (state.total === 0) {
+      countText = '0 条';
+      countBadge = '空表';
+      countTone = 'pending';
+      rangeNote = '当天没有流水，正式导出会生成仅含表头的有效 .xlsx。';
+    } else {
+      countText = '共 ' + state.total + ' 条';
+      countBadge = '当天全部';
+      rangeNote = '导出不受关键字、方向、工人、日期筛选或「加载更多」影响。';
+    }
+
+    return h('div', { class: 'm-export' }, [
       h('div', { class: 'm-export-callout' }, [
         icon('info', 14),
         h('div', null, [
-          h('strong', null, '演示预览，不执行导出'),
-          h('div', null, '本次只展示目标与字段映射：不联网、不读写原表、不创建或下载文件。')
+          h('strong', null, '演示预览，不执行真实导出'),
+          h('div', null, '不联网、不读写真实 Excel、不创建或下载文件；正式导出按所选业务日期生成新工作簿。')
         ])
       ]),
-      exportSection('目标', [
-        exportRow('原文件', '简易出入库表(1).xlsx', '只读', 'muted'),
-        exportRow('另存副本', exportCopyName(), '不覆盖', 'ok'),
-        exportRow('目标工作表', '明细表', '拟写入', 'pending'),
+      exportSection('业务日期', [
+        exportDateRow(state, onChange),
         h('p', { class: 'm-export-note' },
-          '只拟写入「明细表」。是否追加、从哪一行开始写入，以及汇总/查询表如何重算，均待确认；原型不落盘。')
+          '默认北京时间（Asia/Shanghai）当天；与上方列表筛选、方向和「加载更多」无关。')
       ]),
       exportSection('导出范围', [
-        exportRow('当前筛选', movementFilterText()),
-        exportRow('记录数', '共 ' + total + ' 条', '全部匹配', 'ok'),
-        h('p', { class: 'm-export-note' },
-          total
-            ? '当前列表已加载 ' + loaded + ' 条；导出按筛选后的全部 ' + total + ' 条匹配记录，不受「加载更多」限制。'
-            : '当前筛选没有匹配记录，无法生成副本。可调整筛选后再试。')
+        exportRow('记录数', countText, countBadge, countTone),
+        exportRow('数据范围', '当天全部有效入库 / 出库'),
+        exportRow('列表筛选', '不参与'),
+        exportRow('分页', '不参与，导出当天全量'),
+        h('p', { class: 'm-export-note' }, rangeNote)
       ]),
-      exportSection('字段映射（6 项已确认 / 3 项待确认）', exportMappingRows().concat([
+      exportSection('目标工作簿（生成新文件）', [
+        exportRow('新文件名', exportFileName(state.date), '新建', 'ok'),
+        exportRow('工作表', '明细表（第 5 个）', '表头第 2 行', 'muted'),
+        exportRow('数据位置', '自第 3 行起，每天独立生成'),
+        exportRow('原文件', '简易出入库表(1).xlsx', '不覆盖', 'ok'),
         h('p', { class: 'm-export-note' },
-          '「已确认」仅表示字段含义可与原表列名对应；日期类型、编号规则与备注映射仍待确认，不代表最终写入策略已确认。')
-      ])),
+          '工作表结构与原表一致；保存位置由系统分享/保存面板选择，默认文件名重名时另取新名。')
+      ]),
+      exportSection('字段映射（6 项写入 / 3 项不写入）', exportMappingRows()),
       h('div', { class: 'm-export-warn' }, [
         icon('alert', 14),
         h('div', null, [
           h('strong', null, '不写工人姓名'),
-          h('div', null, '原表现有列没有工人姓名，本次任何列都不写入工人姓名。若以后要按工人追踪入库，需先确认新增列方案，不在本方案内。')
+          h('div', null, '任何列都不写入工人姓名或创建人姓名；工人信息只用于筛选和云端产量统计。')
         ])
       ]),
       h('div', { class: 'm-export-guard' }, [
         icon('shield', 14),
         h('div', null, [
           h('strong', null, '原表不覆盖'),
-          h('div', null, '确认后按「另存副本」处理，原文件保持只读；演示只显示副本名，不会生成文件。')
+          h('div', null, '生成同结构的新 .xlsx，原文件保持只读；演示只显示结果，不会生成文件。')
         ])
       ])
-    ];
-    return h('div', { class: 'm-export' }, parts);
+    ]);
   }
 
-  function openExportPreview() {
+  function openExportPreview(initialDate) {
     if (app.page !== 'movements') return;
-    const total = Number(movements.total || 0);
-    const loaded = movements.items.length;
-    const copyName = exportCopyName();
-    const filterText = movementFilterText();
+    const state = {
+      date: initialDate || dom.dateISOShanghai(),
+      total: null,
+      loading: true,
+      error: ''
+    };
+    let bodyEl = null;
+    let loadTicket = 0;
 
-    const actions = total
-      ? [
-        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
-        {
-          label: '下一步 · 确认',
-          tone: 'primary',
-          onClick: function (close) {
-            close();
-            openExportConfirm({ total: total, filterText: filterText, copyName: copyName });
-          }
-        }
-      ]
-      : [{ label: '关闭', tone: 'ghost', onClick: function (close) { close(); } }];
+    function paint() {
+      if (!bodyEl) return;
+      dom.clear(bodyEl).appendChild(exportPreviewBody(state, changeDate));
+    }
+
+    function changeDate(next) {
+      if (!dom.isValidDateISO(next) || next === state.date) return;
+      state.date = next;
+      state.total = null;
+      state.loading = true;
+      state.error = '';
+      paint();
+      load(next);
+    }
+
+    function load(date) {
+      const myTicket = ++loadTicket;
+      store.listMovements({ from: date, to: date, page: 1, pageSize: 20 }).then(function (data) {
+        if (myTicket !== loadTicket) return;
+        state.date = date;
+        state.total = data.total;
+        state.loading = false;
+        state.error = '';
+        paint();
+      }).catch(function (err) {
+        if (myTicket !== loadTicket) return;
+        let message = err.message || '无法读取当天流水，请重试。';
+        if (err.code === 'NETWORK_ERROR') message = '网络不可用，无法统计当天流水。';
+        if (err.code === 'UNAUTHORIZED') message = '登录已过期，请关闭预览后重新登录。';
+        state.date = date;
+        state.total = null;
+        state.loading = false;
+        state.error = message;
+        paint();
+      });
+    }
 
     C.modal.open(overlay, {
       title: '导出到 Excel',
       headIcon: 'doc',
       width: '332px',
-      body: exportPreviewBody(total, loaded),
-      actions: actions
+      body: function (host) {
+        bodyEl = h('div', null);
+        host.appendChild(bodyEl);
+        paint();
+        load(state.date);
+      },
+      actions: [
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
+        {
+          label: '下一步 · 确认',
+          tone: 'primary',
+          onClick: function (close) {
+            if (state.loading || state.error || state.total === null) return;
+            close();
+            openExportConfirm({ date: state.date, total: state.total });
+          }
+        }
+      ],
+      onClose: function () { loadTicket += 1; }
     });
   }
 
   function openExportConfirm(snapshot) {
     C.modal.open(overlay, {
-      title: '确认生成副本？',
+      title: '确认导出当天流水？',
       headIcon: 'doc',
       width: '320px',
       message: '仅演示确认流程：本步骤不会创建、覆盖或下载文件。',
       details: [
-        { label: '目标副本', value: snapshot.copyName },
-        { label: '工作表', value: '明细表' },
-        { label: '导出范围', value: snapshot.filterText },
-        { label: '记录数', value: '共 ' + snapshot.total + ' 条（全部匹配）' },
-        { label: '写入方式', value: '待确认 · 演示不写入' }
+        { label: '业务日期', value: snapshot.date },
+        { label: '导出范围', value: '当天全部入库/出库记录，不受列表筛选影响' },
+        {
+          label: '记录数',
+          value: snapshot.total === 0 ? '0 条（生成仅含表头的空表）' : '共 ' + snapshot.total + ' 条'
+        },
+        { label: '新文件', value: exportFileName(snapshot.date) },
+        { label: '保存方式', value: '系统分享/保存面板选择位置，不覆盖原表' }
       ],
-      note: '日期类型、编号、备注/去向、单价等未确认项不会在演示中落盘；正式写入策略以确认后的方案为准。',
+      note: '不写入工人姓名、创建人、出库去向、编号或单价；生成与原表同结构的新 .xlsx。',
       actions: [
         {
           label: '返回预览',
           tone: 'ghost',
           onClick: function (close) {
             close();
-            openExportPreview();
+            openExportPreview(snapshot.date);
           }
         },
         {
-          label: '确认生成副本（演示）',
+          label: '确认导出（演示）',
           tone: 'primary',
           onClick: function (close) {
             close();
-            toast('演示完成：已模拟生成副本，未写入或下载文件');
+            toast(snapshot.total === 0
+              ? '演示完成：已模拟生成仅含表头的 ' + exportFileName(snapshot.date) + '，未写入或下载文件'
+              : '演示完成：已模拟生成 ' + exportFileName(snapshot.date) +
+                '（' + snapshot.total + ' 条），未写入或下载文件');
           }
         }
       ]
