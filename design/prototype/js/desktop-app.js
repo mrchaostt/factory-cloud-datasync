@@ -335,7 +335,9 @@ window.Proto = window.Proto || {};
     if (open.indexOf('delete:') === 0) {
       const record = store.movementById(open.slice(7));
       if (record) confirmDelete(record);
+      return;
     }
+    if (open === 'export') { openExportPreview(); }
   }
 
   /* ================= 应用外壳 ================= */
@@ -548,7 +550,14 @@ window.Proto = window.Proto || {};
 
     const actions = h('div', { class: 'page-actions' }, [
       hintEl,
-      h('span', { class: 'page-actions__spacer' })
+      h('span', { class: 'page-actions__spacer' }),
+      h('button', {
+        class: 'btn',
+        type: 'button',
+        'aria-haspopup': 'dialog',
+        title: '预览导出到工厂 Excel（纯演示，不读写文件）',
+        onClick: openExportPreview
+      }, [icon('doc', 14), '导出到 Excel'])
     ]);
 
     listShells.movements = {
@@ -620,6 +629,155 @@ window.Proto = window.Proto || {};
       }));
     }
     updateStamp();
+  }
+
+  /* ---------- 导出到 Excel 预览（纯演示，不读写文件） ---------- */
+
+  const EXPORT_TARGET = {
+    workbook: '简易出入库表(1).xlsx',
+    sheet: '明细表',
+    sheetIndex: 5,
+    headerRow: 2,
+    firstDataRow: 3,
+    lastDataRow: 11580,
+    dataRows: 11577,
+    blankRows: 1,
+    nextRow: 11581
+  };
+
+  const EXPORT_FIELDS = [
+    { col: 'A', header: '日期', content: '流水日期', note: '建议 YYYY-MM-DD；日期类型待确认', status: 'write' },
+    { col: 'C', header: '商品名称', content: '物料名称', note: '原样写入；不改已有名称', status: 'write' },
+    { col: 'E', header: '入库', content: '入库数量', note: '仅入库行；出库行留空', status: 'write' },
+    { col: 'F', header: '出库', content: '出库数量', note: '仅出库行；入库行留空', status: 'write' },
+    { col: 'H', header: '入库重量', content: '入库重量', note: '仅入库行；出库行留空', status: 'write' },
+    { col: 'I', header: '出库重量', content: '出库重量', note: '仅出库行；入库行留空', status: 'write' },
+    { col: 'B', header: '编号', content: '不写入', note: '现有数据该列为空，生成规则待确认', status: 'off' },
+    { col: 'D', header: '单价', content: '不写入', note: '云端流水没有单价', status: 'off' },
+    { col: 'G', header: '备注', content: '暂不写入', note: '出库去向是否写这里待确认', status: 'hold' },
+    { col: '—', header: '工人姓名 / 创建人', content: '不导出', note: '仅用于筛选与云端统计', status: 'skip' },
+    { col: '—', header: '出库去向', content: '暂不写入', note: '现有表没有对应列；是否映射到 G 待确认', status: 'hold' }
+  ];
+
+  const EXPORT_GUARANTEES = [
+    '不修改「明细表」已有行，也不覆盖现有数据；建议追加到末尾后另存副本。',
+    '不修改「商品名称」表已有名称；新物料是否补录待确认。',
+    '不导出工人姓名或创建人姓名，工人信息只用于筛选和云端产量统计。',
+    '工人表与 Excel 的姓名口径可能不一致；本次不写入工人姓名，也不按姓名匹配已有人员。',
+    '原型不联网、不读取或不写入 Excel、不下载文件；正式写入策略待确认。'
+  ];
+
+  const EXPORT_PENDING = [
+    '出库去向是否写入 G「备注」列（本轮预览不写）。',
+    '新物料名称是否补录到「商品名称」工作表。',
+    'B「编号」的生成规则（现有数据该列为空）。',
+    '日期写入类型与格式（Excel 日期值或 YYYY-MM-DD 文本）。',
+    '重复导入如何判重，以及是否允许覆盖已有行。',
+    '直接写原文件还是另存副本（预览建议另存副本）。'
+  ];
+
+  let exportBusy = false;
+
+  function exportFilters() {
+    const list = [];
+    if (movers.keyword) list.push({ label: '关键字', value: movers.keyword });
+    if (movers.direction) list.push({ label: '方向', value: movers.direction === 'in' ? '入库' : '出库' });
+    if (movers.workerId) {
+      const worker = store.allWorkers(true).filter(function (w) { return w.id === movers.workerId; })[0];
+      list.push({
+        label: '工人',
+        value: '#' + (worker ? worker.id : movers.workerId) + '（仅筛选，不写入姓名）'
+      });
+    }
+    if (movers.from) list.push({ label: '开始日期', value: movers.from });
+    if (movers.to) list.push({ label: '结束日期', value: movers.to });
+    return list;
+  }
+
+  async function openExportPreview() {
+    if (exportBusy) return;
+    exportBusy = true;
+
+    let data;
+    try {
+      /* 取一页样例用于展示入库/出库；total 仍是筛选后的全量条数，不是当前页条数 */
+      data = await store.listMovements(Object.assign({}, movers, { page: 1, pageSize: 20 }));
+    } catch (err) {
+      exportBusy = false;
+      const actions = [];
+      if (err.code === 'UNAUTHORIZED') {
+        actions.push({
+          label: '重新登录',
+          tone: 'primary',
+          onClick: function () {
+            store.logout();
+            app.user = null;
+            renderLogin('登录已过期，请重新登录。');
+          }
+        });
+      } else {
+        actions.push({ label: '重试', onClick: openExportPreview });
+      }
+      setBanner({
+        tone: 'danger',
+        title: err.code === 'NETWORK_ERROR' ? '网络不可用，无法读取导出范围' : '无法读取导出范围',
+        message: err.message,
+        actions: actions
+      });
+      return;
+    }
+    exportBusy = false;
+    if (app.page !== 'movements') return;
+
+    const filters = exportFilters();
+    const sampleItems = [];
+    const firstIn = data.items.filter(function (item) { return item.direction === 'in'; })[0];
+    const firstOut = data.items.filter(function (item) { return item.direction === 'out'; })[0];
+    if (firstIn) sampleItems.push(firstIn);
+    if (firstOut) sampleItems.push(firstOut);
+    data.items.forEach(function (item) {
+      if (sampleItems.length < 3 && sampleItems.indexOf(item) < 0) sampleItems.push(item);
+    });
+    let preview = null;
+
+    const handle = C.modal.open(overlay, {
+      title: '导出到 Excel · 预览',
+      headIcon: 'doc',
+      body: function (host) {
+        preview = C.exportPreview({
+          scope: {
+            title: filters.length ? '当前筛选结果（所有页）' : '全部流水（所有页）',
+            total: data.total,
+            page: movers.page,
+            pageSize: movers.pageSize,
+            filters: filters
+          },
+          target: EXPORT_TARGET,
+          fields: EXPORT_FIELDS,
+          guarantees: EXPORT_GUARANTEES,
+          pending: EXPORT_PENDING,
+          samples: sampleItems.map(function (item) {
+            return {
+              occurredOn: item.occurredOn,
+              materialName: item.materialName,
+              direction: item.direction,
+              quantity: item.quantity,
+              weightKg: item.weightKg
+            };
+          })
+        });
+        host.appendChild(preview.el);
+      },
+      actions: data.total > 0
+        ? [
+          { label: '关闭', tone: 'ghost', onClick: function (close) { close(); } },
+          { label: '模拟导出（演示）', tone: 'primary', onClick: function () { if (preview) preview.simulate(); } }
+        ]
+        : [
+          { label: '关闭', onClick: function (close) { close(); } }
+        ]
+    });
+    handle.el.classList.add('modal--export');
   }
 
   /* ================= 结存 ================= */
