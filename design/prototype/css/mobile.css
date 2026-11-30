@@ -592,6 +592,257 @@
   padding: 40px 16px;
 }
 
+/* 流水页「导出到 Excel」入口 */
+.m-export-entry {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.m-export-entry__btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.m-export-entry__btn:disabled {
+  cursor: not-allowed;
+  opacity: .58;
+}
+
+.m-export-entry__ic {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.m-export-entry__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-export-entry__text strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.m-export-entry__text > span {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.m-export-entry__btn > .ic:last-child {
+  flex: 0 0 auto;
+  color: var(--ink-4);
+}
+
+.m-export-entry__note {
+  padding: 6px 13px 7px;
+  border-top: 1px dashed var(--line);
+  background: var(--surface-2);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+/* 导出预览 / 确认（手机弹窗内） */
+.m-export {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 2px;
+}
+
+.m-export-callout,
+.m-export-warn,
+.m-export-guard {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.m-export-callout {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.m-export-callout > .ic {
+  margin-top: 1px;
+  color: var(--ink-3);
+}
+
+.m-export-warn {
+  border: 1px solid var(--warn-line);
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.m-export-warn > .ic {
+  margin-top: 1px;
+  flex: 0 0 auto;
+}
+
+.m-export-guard {
+  border: 1px solid var(--in-line);
+  background: var(--in-tint);
+  color: var(--in);
+}
+
+.m-export-guard > .ic {
+  margin-top: 1px;
+  flex: 0 0 auto;
+}
+
+.m-export-callout strong,
+.m-export-warn strong,
+.m-export-guard strong {
+  display: block;
+  margin-bottom: 1px;
+  font-weight: 600;
+}
+
+.m-export-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.m-export-sec__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.m-export-kv {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.m-export-kv__label {
+  flex: 0 0 64px;
+  color: var(--ink-3);
+}
+
+.m-export-kv__value {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-export-badge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.m-export-badge.is-ok {
+  background: var(--in-tint);
+  color: var(--in);
+}
+
+.m-export-badge.is-pending {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.m-export-badge.is-muted {
+  background: var(--surface-2);
+  color: var(--ink-3);
+  border: 1px solid var(--line);
+}
+
+.m-export-map__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--line);
+  font-size: 11.5px;
+}
+
+.m-export-map__row:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.m-export-map__pair {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.m-export-map__pair > span:last-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.m-export-map__arrow {
+  color: var(--ink-4);
+}
+
+.m-export-map__hint {
+  flex: 1 1 100%;
+  margin: -2px 0 0;
+  padding-left: 0;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+.m-export-note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+
+.page--mobile .modal__body .m-export {
+  padding-top: 2px;
+}
+
 @media (max-height: 760px) {
   .phone {
     height: min(720px, calc(100vh - 110px));

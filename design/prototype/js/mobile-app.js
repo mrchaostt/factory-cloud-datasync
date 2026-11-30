@@ -37,10 +37,12 @@ window.Proto = window.Proto || {};
 
   const bootPage = params.get('page') || 'login';
   const bootDemo = params.get('demo') || '';
+  const bootOpen = params.get('open') || '';
 
   let ticket = 0;
   let refs = {};
   let demoBootApplied = false;
+  let pendingExport = bootOpen === 'export';
 
   /* 手机端无写入口：连浏览器长按菜单也屏蔽 */
   screen.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
@@ -128,7 +130,8 @@ window.Proto = window.Proto || {};
     }
     renderDemoPanel();
     renderApp();
-    const target = app.returnPage || (bootPage !== 'login' ? bootPage : 'home');
+    let target = app.returnPage || (bootPage !== 'login' ? bootPage : 'home');
+    if (pendingExport) target = 'movements';
     goto(target === 'login' ? 'home' : target);
   }
 
@@ -429,6 +432,8 @@ window.Proto = window.Proto || {};
       }
     }));
 
+    refs.pageEl.appendChild(exportEntry());
+
     if (app.loading && !movements.items.length) {
       refs.pageEl.appendChild(loadingBlock());
       return;
@@ -440,6 +445,7 @@ window.Proto = window.Proto || {};
         title: filtered ? '没有符合条件的流水' : '暂无流水记录',
         description: filtered ? '试试更换关键字、日期区间或选择「全部」。' : '电脑端录入入库或出库后，这里会显示最新记录。'
       }));
+      maybeOpenBootExport();
       return;
     }
 
@@ -453,6 +459,216 @@ window.Proto = window.Proto || {};
         loadMovements(true);
       }
     }));
+    maybeOpenBootExport();
+  }
+
+  /* ================= 流水导出 Excel（仅演示预览 / 确认） ================= */
+
+  function exportEntry() {
+    const total = Number(movements.total || 0);
+    const loaded = movements.items.length;
+    let sub;
+    if (app.loading) sub = '正在统计当前筛选…';
+    else if (app.error) sub = '当前筛选结果未加载，暂不可导出';
+    else if (total) sub = '当前筛选共 ' + total + ' 条 · 已加载 ' + loaded + ' 条，导出全部匹配记录';
+    else sub = '当前筛选没有匹配记录';
+
+    return h('div', { class: 'm-export-entry' }, [
+      h('button', {
+        class: 'm-export-entry__btn',
+        type: 'button',
+        disabled: app.loading || !!app.error,
+        'aria-label': '导出到 Excel',
+        onClick: openExportPreview
+      }, [
+        h('span', { class: 'm-export-entry__ic' }, icon('doc', 17)),
+        h('span', { class: 'm-export-entry__text' }, [
+          h('strong', null, [icon('doc', 13), '导出到 Excel']),
+          h('span', null, sub)
+        ]),
+        icon('chevronRight', 15)
+      ]),
+      h('div', { class: 'm-export-entry__note' },
+        '另存副本，不覆盖原表 · 不写工人姓名 · 部分字段映射待确认')
+    ]);
+  }
+
+  function maybeOpenBootExport() {
+    if (!pendingExport || app.page !== 'movements' || app.loading || app.error) return;
+    pendingExport = false;
+    openExportPreview();
+  }
+
+  function movementFilterText() {
+    const parts = [
+      movements.direction === 'in' ? '仅入库' : movements.direction === 'out' ? '仅出库' : '全部方向'
+    ];
+    if (movements.from && movements.to) parts.push(movements.from + ' 至 ' + movements.to);
+    else if (movements.from) parts.push(movements.from + ' 起');
+    else if (movements.to) parts.push('至 ' + movements.to);
+    else parts.push('全部日期');
+    if (movements.keyword) parts.push('关键字「' + movements.keyword + '」');
+    return parts.join(' · ');
+  }
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function exportCopyName() {
+    const now = new Date();
+    return '简易出入库表(1)_导出_' +
+      now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' +
+      pad2(now.getHours()) + pad2(now.getMinutes()) + '.xlsx';
+  }
+
+  function exportSection(title, children) {
+    return h('div', { class: 'm-export-sec' }, [h('div', { class: 'm-export-sec__title' }, title)].concat(children));
+  }
+
+  function exportRow(label, value, badge, tone) {
+    return h('div', { class: 'm-export-kv' }, [
+      h('span', { class: 'm-export-kv__label' }, label),
+      h('span', { class: 'm-export-kv__value' }, value),
+      badge ? h('span', { class: 'm-export-badge' + (tone ? ' is-' + tone : '') }, badge) : null
+    ]);
+  }
+
+  function exportMapRow(field, column, status, tone, hint) {
+    return h('div', { class: 'm-export-map__row' }, [
+      h('div', { class: 'm-export-map__pair' }, [
+        h('span', null, field),
+        h('span', { class: 'm-export-map__arrow' }, '→'),
+        h('span', null, column)
+      ]),
+      h('span', { class: 'm-export-badge is-' + tone }, status),
+      hint ? h('div', { class: 'm-export-map__hint' }, hint) : null
+    ]);
+  }
+
+  function exportMappingRows() {
+    return [
+      exportMapRow('日期', '日期', '已确认', 'ok', '日期类型待确认'),
+      exportMapRow('商品名称', '商品名称', '已确认', 'ok'),
+      exportMapRow('入库数量', '入库', '已确认', 'ok'),
+      exportMapRow('出库数量', '出库', '已确认', 'ok'),
+      exportMapRow('入库重量', '入库重量', '已确认', 'ok'),
+      exportMapRow('出库重量', '出库重量', '已确认', 'ok'),
+      exportMapRow('出库去向', '备注', '待确认', 'pending', '暂不写入；是否映射到备注待确认'),
+      exportMapRow('流水编号', '编号', '待确认', 'pending', '拟不写入；原表编号规则待确认'),
+      exportMapRow('无对应字段', '单价', '待确认', 'pending', '拟不写入；应用未记录单价')
+    ];
+  }
+
+  function exportPreviewBody(total, loaded) {
+    const parts = [
+      h('div', { class: 'm-export-callout' }, [
+        icon('info', 14),
+        h('div', null, [
+          h('strong', null, '演示预览，不执行导出'),
+          h('div', null, '本次只展示目标与字段映射：不联网、不读写原表、不创建或下载文件。')
+        ])
+      ]),
+      exportSection('目标', [
+        exportRow('原文件', '简易出入库表(1).xlsx', '只读', 'muted'),
+        exportRow('另存副本', exportCopyName(), '不覆盖', 'ok'),
+        exportRow('目标工作表', '明细表', '拟写入', 'pending'),
+        h('p', { class: 'm-export-note' },
+          '只拟写入「明细表」。是否追加、从哪一行开始写入，以及汇总/查询表如何重算，均待确认；原型不落盘。')
+      ]),
+      exportSection('导出范围', [
+        exportRow('当前筛选', movementFilterText()),
+        exportRow('记录数', '共 ' + total + ' 条', '全部匹配', 'ok'),
+        h('p', { class: 'm-export-note' },
+          total
+            ? '当前列表已加载 ' + loaded + ' 条；导出按筛选后的全部 ' + total + ' 条匹配记录，不受「加载更多」限制。'
+            : '当前筛选没有匹配记录，无法生成副本。可调整筛选后再试。')
+      ]),
+      exportSection('字段映射（6 项已确认 / 3 项待确认）', exportMappingRows().concat([
+        h('p', { class: 'm-export-note' },
+          '「已确认」仅表示字段含义可与原表列名对应；日期类型、编号规则与备注映射仍待确认，不代表最终写入策略已确认。')
+      ])),
+      h('div', { class: 'm-export-warn' }, [
+        icon('alert', 14),
+        h('div', null, [
+          h('strong', null, '不写工人姓名'),
+          h('div', null, '原表现有列没有工人姓名，本次任何列都不写入工人姓名。若以后要按工人追踪入库，需先确认新增列方案，不在本方案内。')
+        ])
+      ]),
+      h('div', { class: 'm-export-guard' }, [
+        icon('shield', 14),
+        h('div', null, [
+          h('strong', null, '原表不覆盖'),
+          h('div', null, '确认后按「另存副本」处理，原文件保持只读；演示只显示副本名，不会生成文件。')
+        ])
+      ])
+    ];
+    return h('div', { class: 'm-export' }, parts);
+  }
+
+  function openExportPreview() {
+    if (app.page !== 'movements') return;
+    const total = Number(movements.total || 0);
+    const loaded = movements.items.length;
+    const copyName = exportCopyName();
+    const filterText = movementFilterText();
+
+    const actions = total
+      ? [
+        { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
+        {
+          label: '下一步 · 确认',
+          tone: 'primary',
+          onClick: function (close) {
+            close();
+            openExportConfirm({ total: total, filterText: filterText, copyName: copyName });
+          }
+        }
+      ]
+      : [{ label: '关闭', tone: 'ghost', onClick: function (close) { close(); } }];
+
+    C.modal.open(overlay, {
+      title: '导出到 Excel',
+      headIcon: 'doc',
+      width: '332px',
+      body: exportPreviewBody(total, loaded),
+      actions: actions
+    });
+  }
+
+  function openExportConfirm(snapshot) {
+    C.modal.open(overlay, {
+      title: '确认生成副本？',
+      headIcon: 'doc',
+      width: '320px',
+      message: '仅演示确认流程：本步骤不会创建、覆盖或下载文件。',
+      details: [
+        { label: '目标副本', value: snapshot.copyName },
+        { label: '工作表', value: '明细表' },
+        { label: '导出范围', value: snapshot.filterText },
+        { label: '记录数', value: '共 ' + snapshot.total + ' 条（全部匹配）' },
+        { label: '写入方式', value: '待确认 · 演示不写入' }
+      ],
+      note: '日期类型、编号、备注/去向、单价等未确认项不会在演示中落盘；正式写入策略以确认后的方案为准。',
+      actions: [
+        {
+          label: '返回预览',
+          tone: 'ghost',
+          onClick: function (close) {
+            close();
+            openExportPreview();
+          }
+        },
+        {
+          label: '确认生成副本（演示）',
+          tone: 'primary',
+          onClick: function (close) {
+            close();
+            toast('演示完成：已模拟生成副本，未写入或下载文件');
+          }
+        }
+      ]
+    });
   }
 
   /* ================= 结存 ================= */
