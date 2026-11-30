@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import test from 'node:test';
 
-import type { ApiRequestInitLike } from '../src/index.js';
-import {
-  ApiClient,
-  ApiError,
-  DEFAULT_TIMEOUT_MS,
-  EXPORT_REQUEST_TIMEOUT_MS,
-  isApiError,
-} from '../src/index.js';
+import { unzipSync } from 'fflate';
+
+import type { ApiRequestInitLike, Movement } from '../src/index.js';
+import { ApiClient, ApiError, isApiError } from '../src/index.js';
 
 interface RecordedCall {
   url: string;
@@ -197,150 +192,215 @@ test('DELETE 允许空响应体，返回 void', async () => {
   assert.equal(calls[0]?.url, 'https://api.example.com/movements/mv-1');
 });
 
-test('导出流水 Excel：固定 GET /movements/export?date=YYYY-MM-DD 并返回 base64 契约', async () => {
-  const calls: RecordedCall[] = [];
-  const client = new ApiClient({
-    baseUrl: 'https://api.example.com/material-api/',
-    token: 'jwt',
-    fetchImpl: recordingFetch(
-      () =>
-        jsonResponse({
-          data: { fileName: '出入库明细-2026-11-30.xlsx', base64: 'UEsDBA==', rowCount: 3 },
-        }),
-      calls,
-    ),
-  });
+const EXPORT_DAY = '2026-11-30';
 
-  const result = await client.exportMovementsExcel('2026-11-30');
-  assert.deepEqual(result, {
-    fileName: '出入库明细-2026-11-30.xlsx',
-    base64: 'UEsDBA==',
-    rowCount: 3,
-  });
-  const url = new URL(calls[0]?.url ?? '');
-  assert.equal(url.pathname, '/material-api/movements/export');
-  assert.equal(url.searchParams.get('date'), '2026-11-30');
-  assert.equal(url.searchParams.size, 1);
-  assert.equal(calls[0]?.init.method, 'GET');
-  assert.equal(calls[0]?.init.headers.Authorization, 'Bearer jwt');
-});
-
-function sha256Hex(buffer: Buffer): string {
-  return createHash('sha256').update(buffer).digest('hex');
-}
-
-function stagedExportFixture() {
-  const file = Buffer.from('PK\u0003\u0004 大文件导出分片测试内容'.repeat(7), 'utf8');
-  const chunkSize = 16;
-  const totalChunks = Math.ceil(file.length / chunkSize);
-  const manifest = {
-    fileName: '出入库明细-2026-11-30.xlsx',
-    rowCount: 42,
-    exportId: '11111111-1111-4111-8111-111111111111',
-    totalChunks,
-    totalBytes: file.length,
-    chunkSize,
-    sha256: sha256Hex(file),
+function movementFixture(id: string, overrides: Partial<Movement> = {}): Movement {
+  return {
+    id,
+    direction: 'in',
+    occurredOn: EXPORT_DAY,
+    materialId: '9f1b6c2e-2d6a-4f0e-9d6c-2f7a1b3c4d5e',
+    materialName: '钢丝1.0',
+    workerId: '6c2e2d6a-4f0e-4d6c-9f7a-2f7a1b3c4d5e',
+    workerName: '王师傅-隐私',
+    destination: '客户甲-隐私',
+    quantity: '1.000',
+    weightKg: '2.500',
+    createdBy: 'u-1',
+    createdByName: '王建国-隐私',
+    updatedBy: 'u-1',
+    updatedByName: '王建国-隐私',
+    createdAt: '2026-11-30T01:00:00.000Z',
+    updatedAt: '2026-11-30T01:00:00.000Z',
+    ...overrides,
   };
-  const chunks = Array.from({ length: totalChunks }, (_value, index) => {
-    const bytes = file.subarray(index * chunkSize, (index + 1) * chunkSize);
-    return {
-      exportId: manifest.exportId,
-      index,
-      base64: bytes.toString('base64'),
-      size: bytes.length,
-      sha256: sha256Hex(bytes),
-      totalChunks,
-    };
-  });
-  return { file, manifest, chunks };
 }
 
-test('导出大文件：按清单顺序下载分片、校验 SHA-256 后拼回原 base64 契约', async () => {
-  const { file, manifest, chunks } = stagedExportFixture();
-  const calls: RecordedCall[] = [];
-  const client = new ApiClient({
-    baseUrl: 'https://api.example.com/material-api/',
-    token: 'jwt',
-    fetchImpl: recordingFetch((url) => {
-      const parsed = new URL(url);
-      if (parsed.pathname.endsWith('/movements/export')) {
-        return jsonResponse({ data: manifest });
-      }
-      const match = /\/chunks\/(\d+)$/.exec(parsed.pathname);
-      assert.ok(match, `未知导出路径：${parsed.pathname}`);
-      const index = Number(match[1]);
-      return jsonResponse({ data: chunks[index] });
-    }, calls),
+function movementPage(rows: Movement[], page: number, pageSize: number, total = rows.length) {
+  return jsonResponse({
+    data: { items: rows.slice((page - 1) * pageSize, page * pageSize), total, page, pageSize },
   });
+}
 
-  const result = await client.exportMovementsExcel('2026-11-30');
-  assert.deepEqual(result, {
-    fileName: manifest.fileName,
-    base64: file.toString('base64'),
-    rowCount: manifest.rowCount,
-  });
-  assert.equal(calls.length, 1 + manifest.totalChunks);
-  for (let index = 0; index < manifest.totalChunks; index += 1) {
-    const url = new URL(calls[index + 1]?.url ?? '');
-    assert.equal(
-      url.pathname,
-      `/material-api/movements/export/${manifest.exportId}/chunks/${index}`,
-      '必须按 0..totalChunks-1 的顺序下载',
-    );
-    assert.equal(calls[index + 1]?.init.headers.Authorization, 'Bearer jwt');
+function pagedMovementsFetch(rows: Movement[], calls: RecordedCall[]) {
+  return async (url: string, init: ApiRequestInitLike) => {
+    calls.push({ url, init });
+    const params = new URL(url).searchParams;
+    return movementPage(rows, Number(params.get('page')), Number(params.get('pageSize')));
+  };
+}
+
+function exportClient(fetchImpl: (url: string, init: ApiRequestInitLike) => Promise<{
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}>) {
+  return new ApiClient({ baseUrl: 'https://api.example.com/material-api/', token: 'jwt', fetchImpl });
+}
+
+test('导出流水 Excel：按日分页读全流水，在本机生成 10 页工作簿并保留旧返回契约', async () => {
+  const rows = Array.from({ length: 250 }, (_value, index) =>
+    movementFixture(`mv-${String(index + 1).padStart(3, '0')}`, {
+      direction: index % 2 === 0 ? 'in' : 'out',
+      materialName: index % 3 === 0 ? '铝箔2.0' : '钢丝1.0',
+      quantity: index === 249 ? '123456789012345.678' : `${index + 1}.000`,
+      weightKg: '1.500',
+    }),
+  );
+  const calls: RecordedCall[] = [];
+  const client = exportClient(pagedMovementsFetch(rows, calls));
+
+  const result = await client.exportMovementsExcel(EXPORT_DAY);
+  assert.equal(result.fileName, `出入库明细-${EXPORT_DAY}.xlsx`);
+  assert.equal(result.rowCount, 250);
+  assert.equal(result.base64.startsWith('UEsD'), true, '应是 ZIP/XLSX 字节的 base64');
+  assert.equal(calls.length, 3, '250 行按每页 100 行应读 3 页');
+  for (const [index, call] of calls.entries()) {
+    const url = new URL(call.url);
+    assert.equal(url.pathname, '/material-api/movements');
+    assert.equal(url.searchParams.get('from'), EXPORT_DAY);
+    assert.equal(url.searchParams.get('to'), EXPORT_DAY);
+    assert.equal(url.searchParams.get('page'), String(index + 1));
+    assert.equal(url.searchParams.get('pageSize'), '100');
+    assert.equal(url.searchParams.get('keyword'), null, '导出不得继承列表的搜索条件');
+    assert.equal(url.searchParams.get('direction'), null, '导出不得继承列表的方向筛选');
+  }
+
+  const files = unzipSync(Buffer.from(result.base64, 'base64'));
+  const text = (name: string): string => Buffer.from(files[name] ?? new Uint8Array(0)).toString('utf8');
+  for (const required of [
+    '[Content_Types].xml',
+    '_rels/.rels',
+    'docProps/app.xml',
+    'xl/workbook.xml',
+    'xl/styles.xml',
+    'xl/sharedStrings.xml',
+  ]) {
+    assert.ok(files[required], `缺少 XLSX 必需部件：${required}`);
+  }
+  for (let index = 1; index <= 10; index += 1) {
+    assert.ok(files[`xl/worksheets/sheet${index}.xml`], `缺少工作表：${index}`);
+  }
+
+  const workbookXml = text('xl/workbook.xml');
+  assert.equal((workbookXml.match(/<sheet /g) ?? []).length, 10, '应保留原表 10 个工作表');
+  assert.match(workbookXml, /<sheet name="明细表"/);
+  assert.match(workbookXml, /<sheet name="查询"/);
+
+  const detailXml = text('xl/worksheets/sheet5.xml');
+  assert.equal((detailXml.match(/<row /g) ?? []).length, 252, '标题/表头 2 行 + 250 条流水');
+  assert.match(detailXml, /<autoFilter ref="A2:I252"\/>/);
+  assert.match(detailXml, /<c r="A1"[^>]*t="s"><v>\d+<\/v><\/c>/);
+  assert.match(detailXml, /<c r="M252"[^>]*><v>12345678<\/v><\/c>/, '高精度数量保留隐藏分段列');
+
+  const sharedStrings = text('xl/sharedStrings.xml');
+  assert.match(sharedStrings, /铝箔2\.0/);
+  assert.match(sharedStrings, /钢丝1\.0/);
+  assert.match(sharedStrings, /出入库明细/);
+  assert.equal(sharedStrings.includes('123456789012345.678'), true, '超过 15 位有效数字按文本保留');
+
+  for (const [name, content] of Object.entries(files)) {
+    const body = Buffer.from(content).toString('utf8');
+    for (const secret of ['王师傅-隐私', '客户甲-隐私', '王建国-隐私']) {
+      assert.equal(body.includes(secret), false, `${name} 不应包含工人/去向/创建人字段：${secret}`);
+    }
   }
 });
 
-test('导出大文件：分片损坏、序号错乱或中途过期时不返回半文件', async () => {
-  const { manifest, chunks } = stagedExportFixture();
+test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残缺文件', async (t) => {
+  const hundred = Array.from({ length: 100 }, (_value, index) => movementFixture(`mv-${index}`));
 
-  const createClient = (
-    responder: (index: number) => { ok: boolean; status: number; text(): Promise<string> },
-  ) =>
-    new ApiClient({
-      baseUrl: 'https://api.example.com',
-      token: 'jwt',
-      fetchImpl: async (url) => {
-        if (url.endsWith('/movements/export?date=2026-11-30')) {
-          return jsonResponse({ data: manifest });
-        }
-        const match = /\/chunks\/(\d+)$/.exec(url);
-        assert.ok(match);
-        return responder(Number(match[1]));
-      },
+  await t.test('总数在翻页后变化', async () => {
+    const responses = [movementPage(hundred, 1, 100, 150), movementPage(hundred, 2, 100, 151)];
+    const client = exportClient(async (url) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return responses[page - 1] ?? movementPage([], page, 100, 150);
     });
+    await assert.rejects(
+      client.exportMovementsExcel(EXPORT_DAY),
+      (error: unknown) =>
+        isApiError(error) &&
+        error.code === 'INTERNAL_ERROR' &&
+        error.message === '导出数据在读取过程中发生变化，请重新导出。',
+    );
+  });
 
-  const corrupted = createClient((index) =>
-    jsonResponse({
-      data:
-        index === 1
-          ? { ...chunks[index], base64: Buffer.from('xxxxxxxxxxxxxxxx').toString('base64') }
-          : chunks[index],
-    }),
-  );
-  await assert.rejects(
-    corrupted.exportMovementsExcel('2026-11-30'),
-    (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
-  );
+  await t.test('并发插入把同一行挤到下一页（重复 ID）', async () => {
+    const secondPage = Array.from({ length: 50 }, (_value, index) => movementFixture(`mv-${index + 99}`));
+    const responses = [movementPage(hundred, 1, 100, 150), movementPage(secondPage, 2, 100, 150)];
+    const client = exportClient(async (url) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return responses[page - 1] ?? movementPage([], page, 100, 150);
+    });
+    await assert.rejects(
+      client.exportMovementsExcel(EXPORT_DAY),
+      (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
 
-  const outOfOrder = createClient((index) =>
-    jsonResponse({ data: index === 0 ? { ...chunks[0], index: 1 } : chunks[index] }),
-  );
-  await assert.rejects(
-    outOfOrder.exportMovementsExcel('2026-11-30'),
-    (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
-  );
+  await t.test('返回了其它日期的流水', async () => {
+    const client = exportClient(async () =>
+      movementPage([movementFixture('mv-other', { occurredOn: '2026-11-29' })], 1, 100),
+    );
+    await assert.rejects(
+      client.exportMovementsExcel(EXPORT_DAY),
+      (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
 
-  const expired = createClient((index) =>
-    index === 2
-      ? jsonResponse({ error: { code: 'NOT_FOUND', message: '导出文件不存在或已过期。' } }, 404)
-      : jsonResponse({ data: chunks[index] }),
-  );
-  await assert.rejects(
-    expired.exportMovementsExcel('2026-11-30'),
-    (error: unknown) => isApiError(error) && error.code === 'NOT_FOUND',
-  );
+  await t.test('未取满总数就出现短页（并发删除）', async () => {
+    const shortPage = Array.from({ length: 20 }, (_value, index) => movementFixture(`mv-${index}`));
+    const responses = [movementPage(hundred, 1, 100, 150), movementPage(shortPage, 2, 100, 150)];
+    const client = exportClient(async (url) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return responses[page - 1] ?? movementPage([], page, 100, 150);
+    });
+    await assert.rejects(
+      client.exportMovementsExcel(EXPORT_DAY),
+      (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
+
+  await t.test('单页行数超过声明的总数', async () => {
+    const client = exportClient(async () => movementPage(hundred, 1, 100, 50));
+    await assert.rejects(
+      client.exportMovementsExcel(EXPORT_DAY),
+      (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
+
+  await t.test('响应结构不符合分页契约', async () => {
+    const client = exportClient(async () =>
+      jsonResponse({ data: { items: hundred, total: 100, page: 2, pageSize: 100 } }),
+    );
+    await assert.rejects(
+      client.exportMovementsExcel(EXPORT_DAY),
+      (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
+});
+
+test('导出流水 Excel：空数据仍生成有效空表，非法日期不发请求', async () => {
+  const calls: RecordedCall[] = [];
+  const client = exportClient(pagedMovementsFetch([], calls));
+
+  const empty = await client.exportMovementsExcel(EXPORT_DAY);
+  assert.equal(empty.rowCount, 0);
+  assert.equal(calls.length, 1);
+  const files = unzipSync(Buffer.from(empty.base64, 'base64'));
+  assert.equal((Buffer.from(files['xl/worksheets/sheet5.xml'] ?? new Uint8Array(0)).toString('utf8').match(/<row /g) ?? []).length, 2);
+
+  const invalidCalls: RecordedCall[] = [];
+  const invalid = exportClient(pagedMovementsFetch([], invalidCalls));
+  for (const value of ['2026-02-30', '2026-11-31', 'not-a-date', '2026-1-1']) {
+    await assert.rejects(
+      invalid.exportMovementsExcel(value),
+      (error: unknown) =>
+        isApiError(error) && error.code === 'VALIDATION_ERROR' && error.details.field === 'date',
+      value,
+    );
+  }
+  assert.equal(invalidCalls.length, 0, '非法日期不应发出任何请求');
 });
 
 test('物料接口：搜索、新建、按方向 Top10', async () => {
@@ -428,95 +488,6 @@ test('超时下限抬到 10s，默认 15s', () => {
     () => new ApiClient({ baseUrl: 'ftp://api.example.com' }),
     (error: unknown) => error instanceof ApiError && error.code === 'VALIDATION_ERROR',
   );
-});
-
-test('导出首个请求独立使用 45s 超时，默认 15s 不会提前取消', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  assert.equal(EXPORT_REQUEST_TIMEOUT_MS, 45_000);
-  let settled = false;
-  const client = new ApiClient({
-    baseUrl: 'https://api.example.com',
-    token: 'jwt',
-    fetchImpl: (_url, init) =>
-      new Promise((_resolve, reject) => {
-        init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
-      }),
-  });
-  assert.equal(client.timeoutMs, DEFAULT_TIMEOUT_MS);
-
-  const pending = client.exportMovementsExcel('2026-11-30');
-  pending.finally(() => {
-    settled = true;
-  }).catch(() => {});
-
-  await new Promise((resolve) => setImmediate(resolve));
-  t.mock.timers.tick(DEFAULT_TIMEOUT_MS);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, false, '默认 15s 不应取消导出首请求');
-
-  t.mock.timers.tick(EXPORT_REQUEST_TIMEOUT_MS - DEFAULT_TIMEOUT_MS);
-  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
-});
-
-test('导出分片请求继续使用客户端默认 15s 超时', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { manifest } = stagedExportFixture();
-  let settled = false;
-  let markChunkRequested: () => void = () => {};
-  const chunkRequested = new Promise<void>((resolve) => {
-    markChunkRequested = resolve;
-  });
-  const client = new ApiClient({
-    baseUrl: 'https://api.example.com',
-    token: 'jwt',
-    fetchImpl: (url, init) => {
-      if (url.includes('/chunks/')) {
-        markChunkRequested();
-        return new Promise((_resolve, reject) => {
-          init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
-        });
-      }
-      return Promise.resolve(jsonResponse({ data: manifest }));
-    },
-  });
-
-  const pending = client.exportMovementsExcel('2026-11-30');
-  pending.finally(() => {
-    settled = true;
-  }).catch(() => {});
-  await chunkRequested;
-  t.mock.timers.tick(DEFAULT_TIMEOUT_MS);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, true, '分片请求应在客户端默认 15s 时超时');
-  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
-});
-
-test('导出首个请求保留自定义的更长超时', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const customTimeoutMs = 60_000;
-  let settled = false;
-  const client = new ApiClient({
-    baseUrl: 'https://api.example.com',
-    token: 'jwt',
-    timeoutMs: customTimeoutMs,
-    fetchImpl: (_url, init) =>
-      new Promise((_resolve, reject) => {
-        init.signal.addEventListener('abort', () => reject(new Error('aborted by client')));
-      }),
-  });
-
-  const pending = client.exportMovementsExcel('2026-11-30');
-  pending.finally(() => {
-    settled = true;
-  }).catch(() => {});
-
-  await new Promise((resolve) => setImmediate(resolve));
-  t.mock.timers.tick(EXPORT_REQUEST_TIMEOUT_MS);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, false, '自定义 60s 不应被导出默认的 45s 截断');
-
-  t.mock.timers.tick(customTimeoutMs - EXPORT_REQUEST_TIMEOUT_MS);
-  await assert.rejects(pending, (error: unknown) => isApiError(error) && error.code === 'TIMEOUT');
 });
 
 test('clientType 为所有请求附加 X-Client-Type，并在登录体带 client', async () => {
