@@ -391,23 +391,25 @@ function materialTotals(rows, name) {
 }
 
 function buildSummarySheet(shared, names, rows) {
-  const precisionNames = new Set(
+  const quantityPrecisionNames = new Set(
     rows
-      .filter(
-        (row) =>
-          !isExcelExactDecimal(String(row.quantity ?? '')) ||
-          !isExcelExactDecimal(String(row.weight_kg ?? '')),
-      )
+      .filter((row) => !isExcelExactDecimal(String(row.quantity ?? '')))
       .map((row) => String(row.material_name)),
   );
+  const weightPrecisionNames = new Set(
+    rows
+      .filter((row) => !isExcelExactDecimal(String(row.weight_kg ?? '')))
+      .map((row) => String(row.material_name)),
+  );
+  const hasPrecision = quantityPrecisionNames.size > 0 || weightPrecisionNames.size > 0;
   const titleCells = [cellString(shared, 'A1', STYLE.title, '出入库汇总')];
-  if (precisionNames.size > 0) {
+  if (hasPrecision) {
     titleCells.push(
       cellString(
         shared,
         'I1',
         STYLE.note,
-        '含超过 15 位有效数字的数量/重量已按文本原样保留；对应汇总由导出服务按十进制精确计算。',
+        '含超过 15 位有效数字的数值已按文本原样保留；对应汇总由导出服务按十进制精确计算。',
       ),
     );
   }
@@ -419,51 +421,54 @@ function buildSummarySheet(shared, names, rows) {
   cells.push(rowXml(2, headerCells));
   names.forEach((name, index) => {
     const rowIndex = index + 3;
-    let rowCells;
-    if (precisionNames.has(name)) {
-      const totals = materialTotals(rows, name);
-      rowCells = [
-        cellString(shared, cellRef(1, rowIndex), STYLE.text, name),
-        cellStaticDecimal(shared, cellRef(2, rowIndex), STYLE.formula, totals.inQty),
-        cellStaticDecimal(shared, cellRef(3, rowIndex), STYLE.formula, totals.outQty),
-        cellStaticDecimal(shared, cellRef(4, rowIndex), STYLE.formula, totals.balanceQty),
-        cellStaticDecimal(shared, cellRef(5, rowIndex), STYLE.formula, totals.inWeight),
-        cellStaticDecimal(shared, cellRef(6, rowIndex), STYLE.formula, totals.outWeight),
-        cellStaticDecimal(shared, cellRef(7, rowIndex), STYLE.formula, totals.balanceWeight),
-      ].join('');
-    } else {
-      const criteria = literalMatchCriteria(`$A${rowIndex}`);
-      rowCells = [
-        cellString(shared, cellRef(1, rowIndex), STYLE.text, name),
-        cellFormula(
-          cellRef(2, rowIndex),
-          STYLE.formula,
-          `SUMIFS(明细表!E$2:E$999995,明细表!$C$2:$C$999995,${criteria})`,
-        ),
-        cellFormula(
-          cellRef(3, rowIndex),
-          STYLE.formula,
-          `SUMIFS(明细表!F$2:F$999995,明细表!$C$2:$C$999995,${criteria})`,
-        ),
-        cellFormula(cellRef(4, rowIndex), STYLE.formula, `B${rowIndex}-C${rowIndex}`),
-        cellFormula(
-          cellRef(5, rowIndex),
-          STYLE.formula,
-          `SUMIFS(明细表!H$2:H$999995,明细表!$C$2:$C$999995,${criteria})`,
-        ),
-        cellFormula(
-          cellRef(6, rowIndex),
-          STYLE.formula,
-          `SUMIFS(明细表!I$2:I$999995,明细表!$C$2:$C$999995,${criteria})`,
-        ),
-        cellFormula(cellRef(7, rowIndex), STYLE.formula, `E${rowIndex}-F${rowIndex}`),
-      ].join('');
-    }
+    const quantityStatic = quantityPrecisionNames.has(name);
+    const weightStatic = weightPrecisionNames.has(name);
+    const totals = quantityStatic || weightStatic ? materialTotals(rows, name) : null;
+    const criteria = literalMatchCriteria(`$A${rowIndex}`);
+    const quantityCells = quantityStatic
+      ? [
+          cellStaticDecimal(shared, cellRef(2, rowIndex), STYLE.formula, totals.inQty),
+          cellStaticDecimal(shared, cellRef(3, rowIndex), STYLE.formula, totals.outQty),
+          cellStaticDecimal(shared, cellRef(4, rowIndex), STYLE.formula, totals.balanceQty),
+        ]
+      : [
+          cellFormula(
+            cellRef(2, rowIndex),
+            STYLE.formula,
+            `SUMIFS(明细表!E$2:E$999995,明细表!$C$2:$C$999995,${criteria})`,
+          ),
+          cellFormula(
+            cellRef(3, rowIndex),
+            STYLE.formula,
+            `SUMIFS(明细表!F$2:F$999995,明细表!$C$2:$C$999995,${criteria})`,
+          ),
+          cellFormula(cellRef(4, rowIndex), STYLE.formula, `B${rowIndex}-C${rowIndex}`),
+        ];
+    const weightCells = weightStatic
+      ? [
+          cellStaticDecimal(shared, cellRef(5, rowIndex), STYLE.formula, totals.inWeight),
+          cellStaticDecimal(shared, cellRef(6, rowIndex), STYLE.formula, totals.outWeight),
+          cellStaticDecimal(shared, cellRef(7, rowIndex), STYLE.formula, totals.balanceWeight),
+        ]
+      : [
+          cellFormula(
+            cellRef(5, rowIndex),
+            STYLE.formula,
+            `SUMIFS(明细表!H$2:H$999995,明细表!$C$2:$C$999995,${criteria})`,
+          ),
+          cellFormula(
+            cellRef(6, rowIndex),
+            STYLE.formula,
+            `SUMIFS(明细表!I$2:I$999995,明细表!$C$2:$C$999995,${criteria})`,
+          ),
+          cellFormula(cellRef(7, rowIndex), STYLE.formula, `E${rowIndex}-F${rowIndex}`),
+        ];
+    const rowCells = [cellString(shared, cellRef(1, rowIndex), STYLE.text, name), ...quantityCells, ...weightCells].join('');
     cells.push(rowXml(rowIndex, rowCells));
   });
   return worksheetXml({
     sheetData: cells.join(''),
-    dimension: `A1:${precisionNames.size > 0 ? 'I' : 'G'}${Math.max(2, names.length + 2)}`,
+    dimension: `A1:${hasPrecision ? 'I' : 'G'}${Math.max(2, names.length + 2)}`,
     columns: [
       { min: 1, max: 1, width: 16 },
       { min: 2, max: 7, width: 12 },

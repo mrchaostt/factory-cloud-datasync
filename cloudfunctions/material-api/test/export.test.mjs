@@ -838,4 +838,79 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
       );
     }
   });
+
+  await t.test('重量高精度不拖累数量：数量仍为 Excel 数值且汇总/查询保留公式', () => {
+    const quantityDay = '2026-11-23';
+    const preciseWeight = '123456789012345.678';
+    const rows = [
+      {
+        occurred_on: quantityDay,
+        material_name: '普通物料',
+        direction: 'in',
+        quantity: '5.000',
+        weight_kg: '2.500',
+      },
+      {
+        occurred_on: quantityDay,
+        material_name: '超高精度重量',
+        direction: 'in',
+        quantity: '7.000',
+        weight_kg: preciseWeight,
+      },
+      {
+        occurred_on: quantityDay,
+        material_name: '超高精度重量',
+        direction: 'out',
+        quantity: '2.000',
+        weight_kg: '0.100',
+      },
+    ];
+    const { buffer } = buildMovementsWorkbook({ occurredOn: quantityDay, rows });
+    const files = unzip(buffer);
+    const sharedStrings = parseSharedStrings(files.get('xl/sharedStrings.xml').toString('utf8'));
+
+    const detailCells = parseCells(files.get('xl/worksheets/sheet5.xml').toString('utf8'), sharedStrings);
+    assert.equal(detailCells.get('E3').type, undefined, '数量应写 Excel 数值单元格');
+    assert.equal(Number(detailCells.get('E3').value), 5);
+    assert.equal(Number.isInteger(Number(detailCells.get('E3').value)), true, '整数数量应保持整数');
+    assert.equal(detailCells.get('F5').type, undefined, '出库数量也应写 Excel 数值单元格');
+    assert.equal(Number(detailCells.get('F5').value), 2);
+    assert.equal(detailCells.get('H4').type, 's', '超 15 位有效数字的重量仍按文本逐字保留');
+    assert.equal(detailCells.get('H4').value, preciseWeight);
+
+    const summaryCells = parseCells(
+      files.get('xl/worksheets/sheet3.xml').toString('utf8'),
+      sharedStrings,
+    );
+    const summaryNameRows = new Map();
+    for (let index = 3; index <= 4; index += 1) {
+      summaryNameRows.set(summaryCells.get(`A${index}`).value, index);
+    }
+    const normalRow = summaryNameRows.get('普通物料');
+    assert.ok(normalRow, '汇总页应包含普通物料');
+    for (const column of ['B', 'C', 'D', 'E', 'F', 'G']) {
+      assert.ok(summaryCells.get(`${column}${normalRow}`).formula, `普通物料 ${column} 应保留公式`);
+    }
+
+    const preciseWeightRow = summaryNameRows.get('超高精度重量');
+    assert.ok(preciseWeightRow, '汇总页应包含高精度重量物料');
+    assert.match(
+      summaryCells.get(`B${preciseWeightRow}`).formula,
+      /^SUMIFS\(明细表!E\$2:E\$999995/,
+      '重量高精度不得让数量统计退化为静态值',
+    );
+    assert.match(summaryCells.get(`C${preciseWeightRow}`).formula, /^SUMIFS\(明细表!F\$2:F\$999995/);
+    assert.equal(summaryCells.get(`D${preciseWeightRow}`).formula, `B${preciseWeightRow}-C${preciseWeightRow}`);
+    for (const column of ['E', 'F', 'G']) {
+      assert.equal(summaryCells.get(`${column}${preciseWeightRow}`).formula, undefined, `重量 ${column} 应改为静态精确值`);
+    }
+    assert.equal(summaryCells.get(`E${preciseWeightRow}`).type, 's');
+    assert.equal(summaryCells.get(`E${preciseWeightRow}`).value, preciseWeight);
+    assert.equal(summaryCells.get(`F${preciseWeightRow}`).value, '0.100');
+    assert.ok(summaryCells.get('I1').value.includes('数值'), '提示应说明按文本保留的是数值');
+
+    const queryCells = parseCells(files.get('xl/worksheets/sheet4.xml').toString('utf8'), sharedStrings);
+    assert.ok(queryCells.get('C6').formula, '重量精度不应让查询数量结果退化为静态值');
+    assert.equal(queryCells.get('C6').type, undefined);
+  });
 });
