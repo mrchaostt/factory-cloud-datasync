@@ -152,9 +152,11 @@ curl -s https://<app 域>/material-api/health   # {"data":{"status":"ok","databa
 # 仓库根：npm ci --workspaces=false（或 npm install）
 node --test cloudfunctions/material-api/test/api.test.mjs \
            cloudfunctions/material-api/test/execute-pgsql.test.mjs \
-           cloudfunctions/material-api/test/quick-fallback.test.mjs
-# 或
-npm test -w material-api
+           cloudfunctions/material-api/test/quick-fallback.test.mjs \
+           cloudfunctions/material-api/test/export.test.mjs \
+           cloudfunctions/material-api/test/movement-workbook-query.test.mjs
+# 或（material-api 不在根 workspaces 中，需进入目录）
+cd cloudfunctions/material-api && npm test
 ```
 
 本地直接 `node index.js` 需要真实运行时凭据（`TENCENTCLOUD_*`），仅用于排障。
