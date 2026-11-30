@@ -29,12 +29,16 @@ type ExportOutcome =
       rowCount: number;
       fileName: string;
       filePath?: string;
+      renamed?: boolean;
+      exported: MovementExcelExport;
     }
   | {
       status: 'canceled';
       occurredOn: string;
       rowCount: number;
       exported: MovementExcelExport;
+      /** 此前已有一次成功保存，取消另存时不能显示成“未保存” */
+      previousFileName?: string;
     };
 
 const EXPORT_FIELDS: Array<{
@@ -77,6 +81,16 @@ function errorTitle(code: string): string {
   return '导出失败';
 }
 
+function savedMessage(outcome: Extract<ExportOutcome, { status: 'saved' }>): string {
+  const summary =
+    outcome.rowCount === 0
+      ? `已保存仅含表头的空表：${outcome.fileName}`
+      : `文件：${outcome.fileName}${outcome.filePath ? ` · 位置：${outcome.filePath}` : ''}`;
+  return outcome.renamed
+    ? `目标位置已有同名文件，已自动另存为新文件；旧文件未改动。${summary}`
+    : summary;
+}
+
 export function MovementExportDialog({
   open,
   api,
@@ -101,7 +115,11 @@ export function MovementExportDialog({
     setOutcome(null);
   }, [open]);
 
-  const attemptSave = async (exported: MovementExcelExport, occurredOn: string): Promise<void> => {
+  const attemptSave = async (
+    exported: MovementExcelExport,
+    occurredOn: string,
+    previousFileName?: string
+  ): Promise<void> => {
     try {
       const saved = await saveExport({ fileName: exported.fileName, base64: exported.base64 });
       if (saved.saved) {
@@ -110,12 +128,20 @@ export function MovementExportDialog({
           occurredOn,
           rowCount: exported.rowCount,
           fileName: saved.fileName ?? exported.fileName,
-          ...(saved.filePath ? { filePath: saved.filePath } : {})
+          ...(saved.filePath ? { filePath: saved.filePath } : {}),
+          ...(saved.renamed ? { renamed: true } : {}),
+          exported
         });
         return;
       }
       if (saved.canceled) {
-        setOutcome({ status: 'canceled', occurredOn, rowCount: exported.rowCount, exported });
+        setOutcome({
+          status: 'canceled',
+          occurredOn,
+          rowCount: exported.rowCount,
+          exported,
+          ...(previousFileName ? { previousFileName } : {})
+        });
         return;
       }
       setError({
@@ -125,7 +151,7 @@ export function MovementExportDialog({
           {
             label: '重试保存',
             tone: 'primary',
-            onClick: () => void retrySave(exported, occurredOn)
+            onClick: () => void retrySave(exported, occurredOn, previousFileName)
           }
         ]
       });
@@ -137,21 +163,25 @@ export function MovementExportDialog({
           {
             label: '重试保存',
             tone: 'primary',
-            onClick: () => void retrySave(exported, occurredOn)
+            onClick: () => void retrySave(exported, occurredOn, previousFileName)
           }
         ]
       });
     }
   };
 
-  const retrySave = async (exported: MovementExcelExport, occurredOn: string): Promise<void> => {
+  const retrySave = async (
+    exported: MovementExcelExport,
+    occurredOn: string,
+    previousFileName?: string
+  ): Promise<void> => {
     if (busy) {
       return;
     }
     setBusy(true);
     setError(null);
     setOutcome(null);
-    await attemptSave(exported, occurredOn);
+    await attemptSave(exported, occurredOn, previousFileName);
     setBusy(false);
   };
 
@@ -248,7 +278,7 @@ export function MovementExportDialog({
             <dd>不导出；创建人姓名也不写入表格</dd>
           </dl>
           <p className="export-subnote">
-            默认文件名会避开已有文件；若你在保存对话框中手动选择已有文件，仍会先要求确认覆盖。
+            默认文件名会避开已有文件；即使你在保存对话框中选中已有文件，也不会覆盖它，系统会自动改用带序号的新文件名。
           </p>
         </section>
 
@@ -320,28 +350,32 @@ export function MovementExportDialog({
                 ? '所选日期没有流水'
                 : `已保存 ${outcome.occurredOn} 的 ${outcome.rowCount} 条流水`
             }
-            message={
-              outcome.rowCount === 0
-                ? `已保存仅含表头的空表：${outcome.fileName}`
-                : `文件：${outcome.fileName}${outcome.filePath ? ` · 位置：${outcome.filePath}` : ''}`
-            }
+            message={savedMessage(outcome)}
+            actions={[
+              {
+                label: '另存为新文件',
+                onClick: () => void retrySave(outcome.exported, outcome.occurredOn, outcome.fileName)
+              }
+            ]}
           />
         ) : null}
 
         {outcome?.status === 'canceled' ? (
           <Banner
             tone="warn"
-            title="已生成，但未保存"
+            title={outcome.previousFileName ? '已生成，本次未另存' : '已生成，但未保存'}
             message={
-              outcome.rowCount === 0
-                ? '已生成仅含表头的空表；你取消了保存位置选择。'
-                : `已生成 ${outcome.rowCount} 条流水；你取消了保存位置选择。`
+              outcome.previousFileName
+                ? `上一份文件仍在：${outcome.previousFileName}；本次没有选择新的保存位置。`
+                : outcome.rowCount === 0
+                  ? '已生成仅含表头的空表；你取消了保存位置选择。'
+                  : `已生成 ${outcome.rowCount} 条流水；你取消了保存位置选择。`
             }
             actions={[
               {
                 label: '重新选择保存位置',
                 tone: 'primary',
-                onClick: () => void retrySave(outcome.exported, outcome.occurredOn)
+                onClick: () => void retrySave(outcome.exported, outcome.occurredOn, outcome.previousFileName)
               }
             ]}
           />

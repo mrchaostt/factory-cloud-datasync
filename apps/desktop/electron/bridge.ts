@@ -50,6 +50,8 @@ export interface ExportSaveResult {
   canceled?: boolean;
   fileName?: string;
   filePath?: string;
+  /** 目标已有同名文件，实际保存到了自动编号的新文件（旧文件未改动） */
+  renamed?: boolean;
   message?: string;
 }
 

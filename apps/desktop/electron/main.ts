@@ -1,10 +1,14 @@
-import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, session } from 'electron';
 import type { DesktopConfig } from './bridge';
 import { IPC_CHANNELS } from './bridge';
 import { ConfigStore } from './config-store';
-import { readExportSavePayload, uniqueExportFilePath } from './export-file';
+import {
+  ExportFileNameConflictError,
+  readExportSavePayload,
+  uniqueExportFilePath,
+  writeExportFileExclusive
+} from './export-file';
 import { isSessionEnvelope, SessionStore } from './token-store';
 
 const isDev = !app.isPackaged;
@@ -48,6 +52,7 @@ function registerIpc(config: ConfigStore, tokens: SessionStore): void {
   });
 
   // 导出文件只走「用户选择位置的另存对话框」：渲染进程既拿不到 fs，也不能指定路径。
+  // 落盘由主进程排他新建，目标已存在时自动改名，绝不覆盖任何已有文件。
   ipcMain.handle(IPC_CHANNELS.saveExport, async (_event, value: unknown) => {
     const payload = readExportSavePayload(value);
     if (!payload) {
@@ -58,7 +63,7 @@ function registerIpc(config: ConfigStore, tokens: SessionStore): void {
       defaultPath: uniqueExportFilePath(app.getPath('documents'), payload.fileName),
       buttonLabel: '保存',
       filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
-      properties: ['showOverwriteConfirmation' as const, 'createDirectory' as const]
+      properties: ['createDirectory' as const]
     };
     const selection = mainWindow
       ? await dialog.showSaveDialog(mainWindow, options)
@@ -66,22 +71,23 @@ function registerIpc(config: ConfigStore, tokens: SessionStore): void {
     if (selection.canceled || !selection.filePath) {
       return { saved: false, canceled: true };
     }
-    const target = selection.filePath.toLowerCase().endsWith('.xlsx')
-      ? selection.filePath
-      : `${selection.filePath}.xlsx`;
     try {
-      await writeFile(target, payload.bytes);
+      const written = await writeExportFileExclusive(selection.filePath, payload.bytes);
       return {
         saved: true,
         canceled: false,
-        fileName: path.basename(target),
-        filePath: target
+        fileName: written.fileName,
+        filePath: written.filePath,
+        renamed: written.renamed
       };
-    } catch {
+    } catch (error) {
       return {
         saved: false,
         canceled: false,
-        message: '写入文件失败，请确认目标位置可写后重试。'
+        message:
+          error instanceof ExportFileNameConflictError
+            ? error.message
+            : '写入文件失败，请确认目标位置可写后重试。'
       };
     }
   });

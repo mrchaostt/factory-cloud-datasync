@@ -129,6 +129,51 @@ describe('MovementExportDialog', () => {
     expect(saveExport).toHaveBeenCalledTimes(2);
   });
 
+  it('目标已存在时提示自动改名并保留旧文件', async () => {
+    const saveExport = vi.fn(async () => ({
+      saved: true,
+      canceled: false,
+      fileName: '流水 (2).xlsx',
+      filePath: '/tmp/流水 (2).xlsx',
+      renamed: true
+    }));
+    const { api } = setup({ saveExport });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: '生成并保存…' }));
+
+    expect(
+      await screen.findByText(/目标位置已有同名文件，已自动另存为新文件；旧文件未改动/)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/流水 \(2\)\.xlsx/)).toBeInTheDocument();
+    expect(api.exportMovementsExcel).toHaveBeenCalledTimes(1);
+  });
+
+  it('已保存后可另存新名称，复用已生成字节且不重新请求接口', async () => {
+    const saveExport = vi
+      .fn<(input: { fileName: string; base64: string }) => Promise<ExportSaveResult>>()
+      .mockResolvedValueOnce({
+        saved: true,
+        canceled: false,
+        fileName: '流水.xlsx',
+        filePath: '/tmp/流水.xlsx'
+      })
+      .mockResolvedValueOnce({ saved: false, canceled: true });
+    const { api } = setup({ saveExport });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: '生成并保存…' }));
+    expect(await screen.findByText(/已保存 .* 的 3 条流水/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '另存为新文件' }));
+
+    expect(await screen.findByText('已生成，本次未另存')).toBeInTheDocument();
+    expect(screen.getByText(/上一份文件仍在：流水\.xlsx/)).toBeInTheDocument();
+    expect(api.exportMovementsExcel).toHaveBeenCalledTimes(1);
+    expect(saveExport).toHaveBeenCalledTimes(2);
+    expect(saveExport.mock.calls[1]?.[0]).toEqual(saveExport.mock.calls[0]?.[0]);
+  });
+
   it('401 提供重新登录动作', async () => {
     const { onRequireLogin } = setup({
       api: createFakeApi({
