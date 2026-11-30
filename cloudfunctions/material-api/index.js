@@ -26,8 +26,6 @@ const DEFAULT_PAGE_SIZE = 20;
 const MIN_PAGE_SIZE = 1;
 const MAX_PAGE_SIZE = 100;
 const MAX_BODY_BYTES = 64 * 1024;
-/** 单日导出上限：超过时显式报错，绝不静默截断。 */
-export const MAX_EXPORT_ROWS = 5000;
 
 const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
 const OCCURRED_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -1009,7 +1007,7 @@ async function handleDeleteMovement(req, res, id, store) {
  * 按业务日导出全部有效流水为 XLSX。
  * - 只认 date 一个参数，不继承列表的 keyword/direction/from/to/page，避免 UI 筛选影响导出范围；
  * - 鉴权与 /movements 一致：登录即可读，手机端仍受 admin 限制；
- * - 单次查询带总行数窗口，发现平台截断或超过上限时显式报错。
+ * - 数据层按稳定排序键分批取全，总数与实取行数不一致时显式报错，不生成残缺文件。
  */
 async function handleExportMovements(req, res, searchParams, store) {
   await authenticate(req, store);
@@ -1021,18 +1019,10 @@ async function handleExportMovements(req, res, searchParams, store) {
     throw validationError('date 必须是 YYYY-MM-DD 的有效日期。', { field: 'date' });
   }
 
-  const rows = await store.exportMovements({ occurredOn: raw, limit: MAX_EXPORT_ROWS + 1 });
-  const totalCount = Number(rows[0]?.total_count ?? 0);
-  if (totalCount > MAX_EXPORT_ROWS) {
-    throw validationError(`该日流水共 ${totalCount} 条，超过单次导出上限 ${MAX_EXPORT_ROWS} 条。`, {
-      field: 'date',
-      limit: MAX_EXPORT_ROWS,
-      total: totalCount,
-    });
-  }
-  if (rows.length !== totalCount) {
+  const { rows, total } = await store.exportMovements({ occurredOn: raw });
+  if (rows.length !== total) {
     throw new RequestError('INTERNAL_ERROR', 500, '导出数据不完整，已拒绝生成文件。', {
-      expected: totalCount,
+      expected: total,
       received: rows.length,
     });
   }

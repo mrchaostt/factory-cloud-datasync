@@ -13,9 +13,15 @@ import pg from 'pg';
 import { hashPassword } from '../../../scripts/lib/password.mjs';
 import { applyMigrations } from '../../../scripts/lib/pg.mjs';
 
-import { createPgStore } from './helpers/pg-executor.mjs';
+import { EXPORT_BATCH_SIZE, createStore } from '../db/store.js';
+import { createPgExecutor, createPgStore } from './helpers/pg-executor.mjs';
 import { unzip } from './helpers/unzip.mjs';
-import { DETAIL_HEADERS, SHEET_NAMES, excelDateSerial } from '../lib/movement-workbook.js';
+import {
+  DETAIL_HEADERS,
+  SHEET_NAMES,
+  buildMovementsWorkbook,
+  excelDateSerial,
+} from '../lib/movement-workbook.js';
 
 const { Client } = pg;
 
@@ -423,7 +429,11 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
       expectedNames.map((_name, index) => summaryCells.get(`A${index + 3}`).value),
       expectedNames,
     );
-    assert.match(summaryCells.get('B3').formula, /^SUMIFS\(明细表!E\$2:E\$999995/);
+    assert.match(
+      summaryCells.get('B3').formula,
+      /^SUMIFS\(明细表!E\$2:E\$999995,明细表!\$C\$2:\$C\$999995,"="&SUBSTITUTE\(/,
+      '汇总条件必须强制等值并转义通配符，不能把物料名当模式',
+    );
     assert.equal(summaryCells.get('D3').formula, 'B3-C3');
     assertNoCachedFormulaValues(summaryXml);
 
@@ -432,7 +442,9 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     assert.match(queryXml, /<mergeCell ref="B4:C5"\/>/);
     assert.match(queryXml, /sqref="D3"/);
     assert.equal(queryCells.get('D3').value, undefined, '查询条件不应带历史值');
-    assert.match(queryCells.get('C6').formula, /^DSUM\(明细表!/);
+    assert.match(queryCells.get('C6').formula, /^IF\(\$B\$3="",IF\(\$D\$3="",SUM\(明细表!E\$2:E\$999995\)/);
+    assert.match(queryCells.get('C6').formula, /SUBSTITUTE\(/);
+    assert.equal(queryCells.get('C6').formula.includes('DSUM('), false);
     assert.equal(queryCells.get('C8').formula, 'C6-C7');
     assertNoCachedFormulaValues(queryXml);
 
@@ -481,7 +493,70 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     assert.equal(detailXml.includes('<dataValidations'), false, '没有商品时不下发空下拉');
   });
 
-  await t.test('超过单日上限/平台截断：显式报错，不生成残缺文件', async () => {
+  await t.test('单日超过 5000 条：稳定分批取全，工作簿行数完整', { timeout: 300_000 }, async () => {
+    const bulkMaterial = await client.query(
+      `insert into materials (name) values ('批量物料') returning id`,
+    );
+    const bulkMaterialId = bulkMaterial.rows[0].id;
+    const bulkDay = '2026-11-28';
+    await client.query(
+      `insert into movements
+         (direction, occurred_on, material_id, material_name, worker_id, worker_name,
+          destination, quantity, weight_kg, created_by, updated_by)
+       select case when g % 2 = 0 then 'in' else 'out' end,
+              $3::date, $1::uuid, '批量物料', null, null, null,
+              (g % 997 + 1)::numeric(18,3), (g % 89 + 1)::numeric(18,3),
+              $2::uuid, $2::uuid
+         from generate_series(1, 5001) as g`,
+      [bulkMaterialId, loggerId, bulkDay],
+    );
+
+    let exportQueries = 0;
+    const pgExecutor = createPgExecutor(client);
+    const countingExecutor = {
+      async query(sql) {
+        if (sql.includes('m.occurred_on')) {
+          exportQueries += 1;
+        }
+        return pgExecutor.query(sql);
+      },
+    };
+    const bulkServer = api.createServer({ store: createStore(countingExecutor) });
+    await new Promise((ok) => bulkServer.listen(0, '127.0.0.1', ok));
+    const bulkAddress = bulkServer.address();
+    assert.ok(bulkAddress && typeof bulkAddress === 'object');
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${bulkAddress.port}/movements/export?date=${bulkDay}`,
+        { headers: { Authorization: `Bearer ${loggerToken}` } },
+      );
+      const result = { status: response.status, body: JSON.parse(await response.text()) };
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.data.rowCount, 5001);
+      assert.equal(
+        exportQueries,
+        1 + Math.ceil(5001 / EXPORT_BATCH_SIZE),
+        '应按稳定排序键分批查询并额外做一次总数核对',
+      );
+
+      const { files, sharedStrings } = decodeWorkbook(result.body.data);
+      const detailXml = files.get('xl/worksheets/sheet5.xml').toString('utf8');
+      const detailRows = rowsOf(detailXml).filter((row) => row.index >= 3);
+      assert.equal(detailRows.length, 5001);
+      for (const row of detailRows) {
+        const cells = parseCells(`<row r="${row.index}">${row.xml}</row>`, sharedStrings);
+        assert.equal(cells.get(`C${row.index}`).value, '批量物料');
+        const inValue = cells.get(`E${row.index}`).value;
+        const outValue = cells.get(`F${row.index}`).value;
+        assert.equal(inValue !== undefined, outValue === undefined);
+      }
+    } finally {
+      bulkServer.closeIdleConnections();
+      await new Promise((ok) => bulkServer.close(() => ok()));
+    }
+  });
+
+  await t.test('超过 5000 条不再有业务上限；平台截断仍显式报错', async () => {
     const fakeUser = {
       id: '11111111-1111-4111-8111-111111111111',
       display_name: '合成测试账号',
@@ -514,24 +589,32 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
       return { status: response.status, body: JSON.parse(await response.text()) };
     };
 
-    const tooMany = await createFakeServer(async ({ limit }) => {
-      assert.equal(limit, api.MAX_EXPORT_ROWS + 1);
-      return Array.from({ length: limit }, () => ({ total_count: limit }));
-    });
+    const many = await createFakeServer(async () => ({
+      total: 5001,
+      rows: Array.from({ length: 5001 }, (_value, index) => ({
+        material_name: '超量物料',
+        direction: index % 2 === 0 ? 'in' : 'out',
+        quantity: `${(index % 9) + 1}.000`,
+        weight_kg: `${(index % 7) + 1}.000`,
+      })),
+    }));
     try {
-      const result = await call(tooMany.fakeBase);
-      assert.equal(result.status, 400);
-      assert.equal(result.body.error.code, 'VALIDATION_ERROR');
-      assert.equal(result.body.error.details.limit, api.MAX_EXPORT_ROWS);
-      assert.match(result.body.error.message, /超过单次导出上限/);
+      const result = await call(many.fakeBase);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.data.rowCount, 5001);
+      const { files } = decodeWorkbook(result.body.data);
+      assert.equal(rowsOf(files.get('xl/worksheets/sheet5.xml').toString('utf8')).length, 5003);
     } finally {
-      await new Promise((ok) => tooMany.fake.close(() => ok()));
+      await new Promise((ok) => many.fake.close(() => ok()));
     }
 
-    const truncated = await createFakeServer(async () => [
-      { total_count: 3 },
-      { total_count: 3 },
-    ]);
+    const truncated = await createFakeServer(async () => ({
+      total: 3,
+      rows: [
+        { material_name: '甲', direction: 'in', quantity: '1.000', weight_kg: '1.000' },
+        { material_name: '乙', direction: 'out', quantity: '2.000', weight_kg: '2.000' },
+      ],
+    }));
     try {
       const result = await call(truncated.fakeBase);
       assert.equal(result.status, 500);
@@ -541,6 +624,108 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
       assert.equal(result.body.data, undefined);
     } finally {
       await new Promise((ok) => truncated.fake.close(() => ok()));
+    }
+  });
+
+  await t.test('物料名按字面匹配：通配符与开头比较运算符不被解释', () => {
+    const literalDay = '2026-11-27';
+    const rows = [
+      { occurred_on: literalDay, material_name: 'A*B?C~D', direction: 'in', quantity: '1.000', weight_kg: '2.000' },
+      { occurred_on: literalDay, material_name: '<前缀=比较', direction: 'out', quantity: '3.000', weight_kg: '4.000' },
+    ];
+    const { buffer } = buildMovementsWorkbook({ occurredOn: literalDay, rows });
+    const files = unzip(buffer);
+    const sharedStrings = parseSharedStrings(files.get('xl/sharedStrings.xml').toString('utf8'));
+    const summaryCells = parseCells(
+      files.get('xl/worksheets/sheet3.xml').toString('utf8'),
+      sharedStrings,
+    );
+    const queryCells = parseCells(
+      files.get('xl/worksheets/sheet4.xml').toString('utf8'),
+      sharedStrings,
+    );
+    const summaryFormulas = ['B3', 'B4'].map((ref) => summaryCells.get(ref).formula);
+    for (const formula of summaryFormulas) {
+      assert.match(formula, /"="&SUBSTITUTE\(SUBSTITUTE\(SUBSTITUTE\(\$A\d,"~","~~"\),"\*","~\*"\),"\?","~\?"\)/);
+    }
+    const queryFormula = queryCells.get('C6').formula;
+    assert.match(queryFormula, /SUBSTITUTE\(SUBSTITUTE\(SUBSTITUTE\(\$D\$3,"~","~~"\),"\*","~\*"\),"\?","~\?"\)/);
+    assert.equal(queryFormula.includes('DSUM('), false, '查询页也不能用会把条件当模式的 DSUM');
+  });
+
+  await t.test('高精度数值与 OOXML 文本：逐字保留、汇总查询不漏行、XML 合法', () => {
+    const precisionDay = '2026-11-26';
+    const precise = '123456789012345.678';
+    const rows = [
+      {
+        occurred_on: precisionDay,
+        material_name: 'A*B?C~D',
+        direction: 'in',
+        quantity: precise,
+        weight_kg: precise,
+      },
+      {
+        occurred_on: precisionDay,
+        material_name: '_x0041_\u0001&<>',
+        direction: 'out',
+        quantity: '2.000',
+        weight_kg: '3.000',
+      },
+    ];
+    const { buffer, rowCount } = buildMovementsWorkbook({ occurredOn: precisionDay, rows });
+    assert.equal(rowCount, 2);
+    const files = unzip(buffer);
+    const sharedStrings = parseSharedStrings(files.get('xl/sharedStrings.xml').toString('utf8'));
+    const sharedXml = files.get('xl/sharedStrings.xml').toString('utf8');
+    const detailXml = files.get('xl/worksheets/sheet5.xml').toString('utf8');
+    const detailCells = parseCells(detailXml, sharedStrings);
+
+    assert.equal(detailCells.get('E3').type, 's', '超过 15 位有效数字必须按文本逐字保留');
+    assert.equal(detailCells.get('E3').value, precise);
+    assert.equal(detailCells.get('H3').type, 's');
+    assert.equal(detailCells.get('H3').value, precise);
+
+    const summaryXml = files.get('xl/worksheets/sheet3.xml').toString('utf8');
+    const summaryCells = parseCells(summaryXml, sharedStrings);
+    const summaryNameRows = new Map();
+    for (let index = 3; index <= 4; index += 1) {
+      summaryNameRows.set(summaryCells.get(`A${index}`).value, index);
+    }
+    const preciseRow = summaryNameRows.get('A*B?C~D');
+    assert.ok(preciseRow, '汇总页应包含高精度物料');
+    assert.equal(summaryCells.get(`B${preciseRow}`).type, 's');
+    assert.equal(summaryCells.get(`B${preciseRow}`).value, precise, '汇总不能静默漏掉高精度行');
+    assert.equal(summaryCells.get(`C${preciseRow}`).value, '0.000');
+    assert.equal(summaryCells.get(`D${preciseRow}`).type, 's');
+    assert.equal(summaryCells.get(`D${preciseRow}`).value, precise);
+    assert.ok(summaryCells.get('I1').value.includes('15 位有效数字'));
+
+    const queryXml = files.get('xl/worksheets/sheet4.xml').toString('utf8');
+    const queryCells = parseCells(queryXml, sharedStrings);
+    assert.equal(queryCells.get('C6').type, 's', '查询汇总也要精确包含高精度行');
+    assert.equal(queryCells.get('C6').value, precise);
+    assert.equal(queryCells.get('C7').type, undefined);
+    assert.equal(queryCells.get('C7').value, '2.000');
+    assert.equal(queryCells.get('C8').type, 's');
+    assert.equal(queryCells.get('C8').value, '123456789012343.678');
+    assert.ok(queryCells.get('F1').value.includes('精确计算'));
+
+    assert.equal(sharedXml.includes('\u0001'), false, '非法 XML 控制字符必须替换');
+    assert.match(sharedXml, /_x005F_x0041_/, '字面 _xHHHH_ 必须转义，避免被 Excel 解码');
+    assert.equal(sharedStrings.includes('_x0041_\u0001&<>'), false);
+    assert.ok(
+      sharedStrings.some((value) => value.startsWith('_x005F_x0041_') && value.endsWith('&<>')),
+      '字面 _xHHHH_ 转义后应保留为文本',
+    );
+    for (const [name, content] of files) {
+      if (!name.endsWith('.xml')) {
+        continue;
+      }
+      assert.doesNotMatch(
+        content.toString('utf8'),
+        /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/,
+        `${name} 含非法 XML 字符`,
+      );
     }
   });
 });

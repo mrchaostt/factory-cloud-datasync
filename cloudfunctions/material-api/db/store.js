@@ -11,6 +11,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
 
+/** 单次 ExecutePGSql 的稳定分页大小：远低于平台响应上限，避免大结果集被网关截断。 */
+export const EXPORT_BATCH_SIZE = 1000;
+
 /** 字符串字面量：E'' 同时兼容 standard_conforming_strings 开/关两种服务端设置。 */
 export function literal(value) {
   if (value === null || value === undefined) {
@@ -198,35 +201,57 @@ export function createStore(db) {
     },
 
     /**
-     * 单日导出：只取导出允许的列（物料名/方向/数量/重量），一次查询完成；
-     * count(*) over () 提供同一快照的总行数，供上层识别平台截断。
-     * 排序固定为物料名、方向、数量、重量，保证同一天多次导出顺序稳定。
+     * 单日导出：只取导出允许的列（物料名/方向/数量/重量）。
+     * ExecutePGSql 单次返回有载荷边界，因此按稳定排序键（物料名/方向/数量/重量/id）分批取全，
+     * 最后用总数核对；少取、平台截断或并发变化都会显式报错，绝不返回残缺数组。
      */
-    async exportMovements({ occurredOn, limit }) {
-      if (!Number.isInteger(limit) || limit < 1) {
-        throw new TypeError(`导出查询 limit 非法：${String(limit)}`);
+    async exportMovements({ occurredOn, batchSize = EXPORT_BATCH_SIZE }) {
+      if (!Number.isInteger(batchSize) || batchSize < 1) {
+        throw new TypeError(`导出查询 batchSize 非法：${String(batchSize)}`);
       }
-      const { rows } = await query(
-        `with day as (
-           select m.material_name,
+      const whereSql = `m.deleted_at is null and m.occurred_on = ${dateLiteral(occurredOn)}`;
+      const countResult = await query(`select count(*)::int as total from movements m where ${whereSql}`);
+      const total = Number(countResult.rows[0]?.total ?? 0);
+      if (total === 0) {
+        return { total: 0, rows: [] };
+      }
+
+      const rows = [];
+      let cursor = null;
+      for (;;) {
+        const cursorSql =
+          cursor === null
+            ? ''
+            : `and (m.material_name, m.direction, m.quantity, m.weight_kg, m.id) > (${literal(cursor.material_name)}, ${literal(cursor.direction)}, ${numericLiteral(cursor.quantity)}, ${numericLiteral(cursor.weight_kg)}, ${uuidLiteral(cursor.id)})`;
+        const { rows: batch } = await query(
+          `select m.material_name,
                   m.direction,
-                  m.quantity,
-                  m.weight_kg,
-                  count(*) over ()::int as total_count
+                  m.quantity::numeric(18,3)::text as quantity,
+                  m.weight_kg::numeric(18,3)::text as weight_kg,
+                  m.id
              from movements m
-            where m.deleted_at is null
-              and m.occurred_on = ${dateLiteral(occurredOn)}
-         )
-         select material_name,
-                direction,
-                quantity::numeric(18,3)::text as quantity,
-                weight_kg::numeric(18,3)::text as weight_kg,
-                total_count
-           from day
-          order by material_name asc, direction asc, day.quantity asc, day.weight_kg asc
-          limit ${literal(limit)}`,
-      );
-      return rows;
+            where ${whereSql}
+              ${cursorSql}
+            order by m.material_name asc, m.direction asc, m.quantity asc, m.weight_kg asc, m.id asc
+            limit ${literal(batchSize)}`,
+        );
+        if (batch.length === 0) {
+          break;
+        }
+        for (const row of batch) {
+          rows.push({
+            material_name: row.material_name,
+            direction: row.direction,
+            quantity: row.quantity,
+            weight_kg: row.weight_kg,
+          });
+        }
+        cursor = batch[batch.length - 1];
+        if (rows.length >= total || batch.length < batchSize) {
+          break;
+        }
+      }
+      return { total, rows };
     },
 
     async listStock({ keyword, from, to, page, pageSize }) {
