@@ -1,0 +1,546 @@
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import EmbeddedPostgres from 'embedded-postgres';
+import pg from 'pg';
+
+import { hashPassword } from '../../../scripts/lib/password.mjs';
+import { applyMigrations } from '../../../scripts/lib/pg.mjs';
+
+import { createPgStore } from './helpers/pg-executor.mjs';
+import { unzip } from './helpers/unzip.mjs';
+import { DETAIL_HEADERS, SHEET_NAMES, excelDateSerial } from '../lib/movement-workbook.js';
+
+const { Client } = pg;
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = resolve(HERE, '../../..');
+const MIGRATIONS_DIR = join(PROJECT_ROOT, 'cloudbase/migrations');
+const DB_PASSWORD = 'export_test_pw';
+const JWT_SECRET = 'export-test-jwt-secret';
+const DAY = '2026-11-30';
+const OTHER_DAY = '2026-11-29';
+const EMPTY_DAY = '2026-10-01';
+
+function signToken(payload, secret = JWT_SECRET) {
+  const encode = (value) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  const encoded = [encode({ alg: 'HS256', typ: 'JWT' }), encode(payload)].join('.');
+  return `${encoded}.${createHmac('sha256', secret).update(encoded).digest('base64url')}`;
+}
+
+async function findFreePort() {
+  const server = net.createServer();
+  await new Promise((ok, fail) => server.listen(0, '127.0.0.1', () => ok()).once('error', fail));
+  const address = server.address();
+  await new Promise((ok) => server.close(() => ok()));
+  assert.ok(address && typeof address === 'object');
+  return address.port;
+}
+
+function escapeXml(value) {
+  return String(value)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function parseSharedStrings(xml) {
+  const values = [];
+  for (const match of xml.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)) {
+    values.push(escapeXml(match[1]));
+  }
+  return values;
+}
+
+/** 解析一个 sheet 的单元格：ref → { style, type, value, formula }，空单元格 value 为 undefined。 */
+function parseCells(sheetXml, sharedStrings) {
+  const cells = new Map();
+  for (const match of sheetXml.matchAll(/<c r="([A-Z]+\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const [, ref, attrs, inner = ''] = match;
+    const styleMatch = /s="(\d+)"/.exec(attrs);
+    const typeMatch = /t="([^"]+)"/.exec(attrs);
+    const formulaMatch = /<f>([\s\S]*?)<\/f>/.exec(inner);
+    const valueMatch = /<v>([\s\S]*?)<\/v>/.exec(inner);
+    const type = typeMatch?.[1];
+    let value;
+    if (valueMatch) {
+      value = type === 's' ? sharedStrings[Number(valueMatch[1])] : valueMatch[1];
+    }
+    cells.set(ref, {
+      style: styleMatch ? Number(styleMatch[1]) : undefined,
+      type,
+      value,
+      formula: formulaMatch ? escapeXml(formulaMatch[1]) : undefined,
+    });
+  }
+  return cells;
+}
+
+function rowsOf(sheetXml) {
+  return [...sheetXml.matchAll(/<row r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)].map((match) => ({
+    index: Number(match[1]),
+    xml: match[2],
+  }));
+}
+
+function workbookSheetNames(workbookXml) {
+  return [...workbookXml.matchAll(/<sheet name="([^"]+)"/g)].map((match) => escapeXml(match[1]));
+}
+
+function assertNoCachedFormulaValues(sheetXml) {
+  for (const match of sheetXml.matchAll(/<c [^>]*>([\s\S]*?)<\/c>/g)) {
+    if (match[1].includes('<f>')) {
+      assert.equal(match[1].includes('<v>'), false, '公式单元格不应带历史缓存值');
+    }
+  }
+}
+
+test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配行', { timeout: 300_000 }, async (t) => {
+  const port = await findFreePort();
+  const databaseDir = await mkdtemp(join(tmpdir(), 'factory-export-pg-'));
+  const database = 'factory_export_test';
+  const processLog = [];
+
+  const embedded = new EmbeddedPostgres({
+    databaseDir,
+    port,
+    user: 'export_test',
+    password: DB_PASSWORD,
+    persistent: false,
+    onLog: () => {},
+    onError: (message) => processLog.push(String(message)),
+  });
+
+  try {
+    await embedded.initialise();
+    await embedded.start();
+    await embedded.createDatabase(database);
+  } catch (error) {
+    assert.fail(
+      `嵌入式 PG 启动失败：${error instanceof Error ? error.message : String(error)}\n${processLog.join('\n')}`,
+    );
+  }
+
+  const client = new Client({
+    host: '127.0.0.1',
+    port,
+    database,
+    user: 'export_test',
+    password: DB_PASSWORD,
+  });
+  await client.connect();
+  await client.query('create role anon nologin');
+  await client.query('create role authenticated nologin');
+  await applyMigrations(client, MIGRATIONS_DIR);
+
+  const loggerHash = await hashPassword('logger-pass-1');
+  const adminHash = await hashPassword('admin-pass-1');
+  const users = await client.query(
+    `insert into users (username, password_hash, display_name, role, enabled)
+     values ('export_logger', $1, '王建国', 'logger', true),
+            ('export_admin', $2, '李海燕', 'admin', true)
+     returning id, username`,
+    [loggerHash, adminHash],
+  );
+  const userIds = new Map(users.rows.map((row) => [row.username, row.id]));
+  const loggerId = userIds.get('export_logger');
+  const adminId = userIds.get('export_admin');
+
+  const worker = await client.query(
+    `insert into workers (name, phone) values ('王师傅-隐私', '13800138000') returning id`,
+  );
+  const workerId = worker.rows[0].id;
+
+  const materials = await client.query(
+    `insert into materials (name) values ('钢丝1.0'), ('铝箔2.0'), ('ABS 塑料') returning id, name`,
+  );
+  const materialIds = new Map(materials.rows.map((row) => [row.name, row.id]));
+
+  const expectedRows = [];
+  const insertMovement = async (row) => {
+    const inserted = await client.query(
+      `insert into movements
+         (direction, occurred_on, material_id, material_name, worker_id, worker_name,
+          destination, quantity, weight_kg, created_by, updated_by, deleted_at, deleted_by)
+       values ($1, $2::date, $3::uuid, $4, $5::uuid, $6, $7, $8::numeric, $9::numeric, $10::uuid, $10::uuid, $11, $12::uuid)`,
+      [
+        row.direction,
+        row.occurredOn,
+        materialIds.get(row.materialName),
+        row.materialName,
+        row.direction === 'in' ? workerId : null,
+        row.direction === 'in' ? '王师傅-隐私' : null,
+        row.direction === 'out' ? '客户甲' : null,
+        row.quantity,
+        row.weightKg,
+        loggerId,
+        row.deleted ? new Date() : null,
+        row.deleted ? loggerId : null,
+      ],
+    );
+    assert.ok(inserted);
+  };
+
+  const materialNames = ['钢丝1.0', '铝箔2.0', 'ABS 塑料'];
+  for (let index = 0; index < 25; index += 1) {
+    const direction = index % 2 === 0 ? 'in' : 'out';
+    const quantity = `${index + 1}.000`;
+    const weightKg = `${((index + 1) * 1.5).toFixed(3)}`;
+    const materialName = materialNames[index % materialNames.length];
+    await insertMovement({ direction, occurredOn: DAY, materialName, quantity, weightKg });
+    expectedRows.push({ materialName, direction, quantity, weightKg });
+  }
+  // 同日软删 + 其它日期：都不得出现在导出里
+  await insertMovement({
+    direction: 'in',
+    occurredOn: DAY,
+    materialName: '钢丝1.0',
+    quantity: '999.000',
+    weightKg: '999.000',
+    deleted: true,
+  });
+  await insertMovement({
+    direction: 'out',
+    occurredOn: OTHER_DAY,
+    materialName: '铝箔2.0',
+    quantity: '777.000',
+    weightKg: '777.000',
+  });
+
+  Object.assign(process.env, { JWT_SECRET });
+  const api = await import('../index.js');
+  const server = api.createServer({ store: createPgStore(client) });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}`;
+
+  t.after(async () => {
+    server.closeIdleConnections();
+    await new Promise((ok) => server.close(() => ok()));
+    await client.end().catch(() => {});
+    await embedded.stop().catch(() => {});
+    await rm(databaseDir, { recursive: true, force: true });
+  });
+
+  async function request(method, path, options = {}) {
+    const headers = { ...(options.headers ?? {}) };
+    if (options.token) {
+      headers.Authorization = `Bearer ${options.token}`;
+    }
+    let body;
+    if (options.body !== undefined) {
+      body = JSON.stringify(options.body);
+      headers['Content-Type'] = 'application/json';
+    }
+    const response = await fetch(`${base}${path}`, { method, headers, body });
+    const text = await response.text();
+    return { status: response.status, text, body: text === '' ? undefined : JSON.parse(text) };
+  }
+
+  const loggerToken = signToken({
+    sub: loggerId,
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 600,
+  });
+  const adminToken = signToken({
+    sub: adminId,
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 600,
+  });
+
+  function decodeWorkbook(result) {
+    const files = unzip(Buffer.from(result.base64, 'base64'));
+    const sharedStrings = parseSharedStrings(files.get('xl/sharedStrings.xml').toString('utf8'));
+    const workbook = files.get('xl/workbook.xml').toString('utf8');
+    return { files, sharedStrings, workbook };
+  }
+
+  await t.test('鉴权与日期校验：未登录 401、手机端 logger 403、非法日期 400', async () => {
+    const anonymous = await request('GET', `/movements/export?date=${DAY}`);
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.body.error.code, 'UNAUTHORIZED');
+
+    const missing = await request('GET', '/movements/export', { token: loggerToken });
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(missing.body.error.details.field, 'date');
+
+    for (const value of ['2026-02-30', '2026-11-31', 'not-a-date', '2026-1-1']) {
+      const bad = await request('GET', `/movements/export?date=${encodeURIComponent(value)}`, {
+        token: loggerToken,
+      });
+      assert.equal(bad.status, 400, value);
+      assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
+      assert.equal(bad.body.error.details.field, 'date');
+    }
+
+    const mobileLogger = await request('GET', `/movements/export?date=${DAY}`, {
+      token: loggerToken,
+      headers: { 'x-client-type': 'mobile' },
+    });
+    assert.equal(mobileLogger.status, 403);
+    assert.equal(mobileLogger.body.error.code, 'FORBIDDEN');
+
+    const admin = await request('GET', `/movements/export?date=${DAY}`, { token: adminToken });
+    assert.equal(admin.status, 200, admin.text);
+    assert.equal(admin.body.data.rowCount, 25);
+  });
+
+  await t.test('导出结果：完整工作簿结构、仅允许列、日期为 Excel date、全部匹配行', async () => {
+    const result = await request('GET', `/movements/export?date=${DAY}`, { token: loggerToken });
+    assert.equal(result.status, 200, result.text);
+    const data = result.body.data;
+    assert.deepEqual(Object.keys(data).sort(), ['base64', 'fileName', 'rowCount']);
+    assert.equal(data.fileName, `出入库明细-${DAY}.xlsx`);
+    assert.equal(data.rowCount, 25);
+
+    // 列表的筛选/分页参数不得影响导出范围
+    const ignoredFilters = await request(
+      'GET',
+      `/movements/export?date=${DAY}&keyword=${encodeURIComponent('钢丝1.0')}&direction=in&page=2&pageSize=1`,
+      { token: loggerToken },
+    );
+    assert.equal(ignoredFilters.status, 200, ignoredFilters.text);
+    assert.equal(ignoredFilters.body.data.rowCount, 25);
+
+    const buffer = Buffer.from(data.base64, 'base64');
+    assert.equal(buffer.subarray(0, 2).toString('latin1'), 'PK');
+    const { files, sharedStrings, workbook } = decodeWorkbook(data);
+
+    for (const required of [
+      '[Content_Types].xml',
+      '_rels/.rels',
+      'docProps/core.xml',
+      'docProps/app.xml',
+      'xl/workbook.xml',
+      'xl/_rels/workbook.xml.rels',
+      'xl/styles.xml',
+      'xl/sharedStrings.xml',
+    ]) {
+      assert.ok(files.has(required), `缺少 XLSX 必需部件：${required}`);
+    }
+    for (let index = 1; index <= 10; index += 1) {
+      assert.ok(files.has(`xl/worksheets/sheet${index}.xml`), `缺少工作表：${index}`);
+    }
+    assert.equal(files.has('xl/vbaProject.bin'), false, '不应包含宏');
+    assert.deepEqual(workbookSheetNames(workbook), SHEET_NAMES);
+    for (const name of files.keys()) {
+      assert.equal(name.startsWith('xl/drawings/'), false, `不应包含绘图：${name}`);
+      assert.equal(name.startsWith('xl/media/'), false, `不应包含图片：${name}`);
+      assert.equal(name.startsWith('xl/externalLinks'), false, `不应包含外部链接：${name}`);
+      assert.notEqual(name, 'docProps/custom.xml');
+      if (name.endsWith('.rels')) {
+        const rels = files.get(name).toString('utf8');
+        assert.equal(rels.includes('Target="http'), false, `不应包含外部关系：${name}`);
+        assert.equal(rels.includes('TargetMode="External"'), false, `不应包含外部关系：${name}`);
+      }
+    }
+    assert.match(workbook, /fullCalcOnLoad="1"/);
+
+    // 明细表：标题 + 9 个原表头 + 第 3 行起仅当天数据
+    const detailXml = files.get('xl/worksheets/sheet5.xml').toString('utf8');
+    const detailRows = rowsOf(detailXml);
+    const detailCells = parseCells(detailXml, sharedStrings);
+    assert.equal(detailCells.get('A1').value, '出入库明细');
+    assert.deepEqual(
+      DETAIL_HEADERS.map((_header, index) => detailCells.get(`${String.fromCharCode(65 + index)}2`).value),
+      DETAIL_HEADERS,
+    );
+    assert.equal(detailRows.length, 27, '行 1/2 + 25 条数据');
+    assert.match(detailXml, /<autoFilter ref="A2:I27"\/>/);
+
+    const serial = excelDateSerial(DAY);
+    const actualRows = [];
+    for (const row of detailRows.filter((entry) => entry.index >= 3)) {
+      const cells = parseCells(`<row r="${row.index}">${row.xml}</row>`, sharedStrings);
+      for (const column of ['B', 'D', 'G']) {
+        const cell = cells.get(`${column}${row.index}`);
+        assert.ok(cell, `B/D/G 应保留空单元格样式：${column}${row.index}`);
+        assert.equal(cell.value, undefined);
+        assert.equal(cell.formula, undefined);
+      }
+      for (const column of ['J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T']) {
+        assert.equal(cells.has(`${column}${row.index}`), false, `不应写入 ${column} 列`);
+      }
+      const dateCell = cells.get(`A${row.index}`);
+      assert.equal(dateCell.type, undefined, '日期应为数值型 Excel date');
+      assert.equal(Number(dateCell.value), serial);
+      assert.equal(dateCell.style, 3, '日期应使用日期数字格式');
+
+      const isIn = cells.get(`E${row.index}`).value !== undefined;
+      assert.notEqual(isIn, cells.get(`F${row.index}`).value !== undefined, 'E/F 只能有一边有值');
+      assert.equal(
+        cells.get(`H${row.index}`).value !== undefined,
+        isIn,
+        'H/I 与 E/F 方向一致',
+      );
+      assert.equal(
+        cells.get(`I${row.index}`).value !== undefined,
+        !isIn,
+        'H/I 与 E/F 方向一致',
+      );
+      actualRows.push({
+        materialName: cells.get(`C${row.index}`).value,
+        direction: isIn ? 'in' : 'out',
+        quantity: String(Number(isIn ? cells.get(`E${row.index}`).value : cells.get(`F${row.index}`).value).toFixed(3)),
+        weightKg: String(Number(isIn ? cells.get(`H${row.index}`).value : cells.get(`I${row.index}`).value).toFixed(3)),
+      });
+    }
+
+    const expectedSorted = expectedRows
+      .slice()
+      .sort((left, right) => {
+        if (left.materialName !== right.materialName) {
+          return left.materialName < right.materialName ? -1 : 1;
+        }
+        if (left.direction !== right.direction) {
+          return left.direction < right.direction ? -1 : 1;
+        }
+        const quantityDiff = Number(left.quantity) - Number(right.quantity);
+        return quantityDiff !== 0 ? quantityDiff : Number(left.weightKg) - Number(right.weightKg);
+      });
+    assert.deepEqual(actualRows, expectedSorted);
+    assert.equal(actualRows.some((row) => row.quantity === '999.000' || row.quantity === '777.000'), false);
+
+    // 汇总/查询/商品名称只保留当天物料，公式保留但不带历史缓存值
+    const summaryXml = files.get('xl/worksheets/sheet3.xml').toString('utf8');
+    const summaryCells = parseCells(summaryXml, sharedStrings);
+    assert.deepEqual(
+      ['B2', 'C2', 'D2', 'E2', 'F2', 'G2'].map((ref) => summaryCells.get(ref).value),
+      ['入库件数', '出库件数', '库存件数', '入库重量', '出库重量', '库存重量'],
+    );
+    const expectedNames = [...new Set(expectedRows.map((row) => row.materialName))].sort();
+    assert.deepEqual(
+      expectedNames.map((_name, index) => summaryCells.get(`A${index + 3}`).value),
+      expectedNames,
+    );
+    assert.match(summaryCells.get('B3').formula, /^SUMIFS\(明细表!E\$2:E\$999995/);
+    assert.equal(summaryCells.get('D3').formula, 'B3-C3');
+    assertNoCachedFormulaValues(summaryXml);
+
+    const queryXml = files.get('xl/worksheets/sheet4.xml').toString('utf8');
+    const queryCells = parseCells(queryXml, sharedStrings);
+    assert.match(queryXml, /<mergeCell ref="B4:C5"\/>/);
+    assert.match(queryXml, /sqref="D3"/);
+    assert.equal(queryCells.get('D3').value, undefined, '查询条件不应带历史值');
+    assert.match(queryCells.get('C6').formula, /^DSUM\(明细表!/);
+    assert.equal(queryCells.get('C8').formula, 'C6-C7');
+    assertNoCachedFormulaValues(queryXml);
+
+    const namesXml = files.get('xl/worksheets/sheet6.xml').toString('utf8');
+    const namesCells = parseCells(namesXml, sharedStrings);
+    assert.deepEqual(
+      expectedNames.map((_name, index) => namesCells.get(`A${index + 2}`).value),
+      expectedNames,
+    );
+
+    // 其余页：主页/Sheet2-4 为空，说明保留公开文字，Sheet1 仅保留表头
+    const homeXml = files.get('xl/worksheets/sheet1.xml').toString('utf8');
+    assert.equal(rowsOf(homeXml).length, 0);
+    const helpXml = files.get('xl/worksheets/sheet2.xml').toString('utf8');
+    assert.equal(parseCells(helpXml, sharedStrings).get('A2').value, '使用说明（使用前务必阅读）');
+    const scratchXml = files.get('xl/worksheets/sheet7.xml').toString('utf8');
+    assert.equal(parseCells(scratchXml, sharedStrings).get('A1').value, '出入库汇总');
+    assert.equal(rowsOf(scratchXml).length, 2);
+    for (const index of [8, 9, 10]) {
+      assert.equal(rowsOf(files.get(`xl/worksheets/sheet${index}.xml`).toString('utf8')).length, 0);
+    }
+
+    // 绝不泄露工人/创建人/去向等个人信息
+    const allXml = [...files.values()].map((value) => value.toString('utf8')).join('\n');
+    for (const secret of ['王师傅', '王建国', '李海燕', '客户甲', 'worker_name', 'created_by', 'destination']) {
+      assert.equal(allXml.includes(secret), false, `不应包含敏感内容：${secret}`);
+    }
+  });
+
+  await t.test('当天无流水：返回带表头和完整工作簿的 0 行文件', async () => {
+    const result = await request('GET', `/movements/export?date=${EMPTY_DAY}`, { token: loggerToken });
+    assert.equal(result.status, 200, result.text);
+    assert.equal(result.body.data.rowCount, 0);
+    assert.equal(result.body.data.fileName, `出入库明细-${EMPTY_DAY}.xlsx`);
+
+    const { files, sharedStrings, workbook } = decodeWorkbook(result.body.data);
+    assert.deepEqual(workbookSheetNames(workbook), SHEET_NAMES);
+    const detailXml = files.get('xl/worksheets/sheet5.xml').toString('utf8');
+    const detailCells = parseCells(detailXml, sharedStrings);
+    assert.equal(rowsOf(detailXml).length, 2);
+    assert.equal(detailCells.get('A1').value, '出入库明细');
+    assert.deepEqual(
+      DETAIL_HEADERS.map((_header, index) => detailCells.get(`${String.fromCharCode(65 + index)}2`).value),
+      DETAIL_HEADERS,
+    );
+    assert.equal(detailXml.includes('<dataValidations'), false, '没有商品时不下发空下拉');
+  });
+
+  await t.test('超过单日上限/平台截断：显式报错，不生成残缺文件', async () => {
+    const fakeUser = {
+      id: '11111111-1111-4111-8111-111111111111',
+      display_name: '合成测试账号',
+      role: 'logger',
+      enabled: true,
+      password_updated_at: null,
+    };
+    const token = signToken({
+      sub: fakeUser.id,
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    });
+    const createFakeServer = async (exportMovements) => {
+      const fakeStore = {
+        async findActiveUser() {
+          return fakeUser;
+        },
+        exportMovements,
+      };
+      const fake = api.createServer({ store: fakeStore });
+      await new Promise((ok) => fake.listen(0, '127.0.0.1', ok));
+      const fakeAddress = fake.address();
+      assert.ok(fakeAddress && typeof fakeAddress === 'object');
+      return { fake, fakeBase: `http://127.0.0.1:${fakeAddress.port}` };
+    };
+    const call = async (fakeBase) => {
+      const response = await fetch(`${fakeBase}/movements/export?date=${DAY}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return { status: response.status, body: JSON.parse(await response.text()) };
+    };
+
+    const tooMany = await createFakeServer(async ({ limit }) => {
+      assert.equal(limit, api.MAX_EXPORT_ROWS + 1);
+      return Array.from({ length: limit }, () => ({ total_count: limit }));
+    });
+    try {
+      const result = await call(tooMany.fakeBase);
+      assert.equal(result.status, 400);
+      assert.equal(result.body.error.code, 'VALIDATION_ERROR');
+      assert.equal(result.body.error.details.limit, api.MAX_EXPORT_ROWS);
+      assert.match(result.body.error.message, /超过单次导出上限/);
+    } finally {
+      await new Promise((ok) => tooMany.fake.close(() => ok()));
+    }
+
+    const truncated = await createFakeServer(async () => [
+      { total_count: 3 },
+      { total_count: 3 },
+    ]);
+    try {
+      const result = await call(truncated.fakeBase);
+      assert.equal(result.status, 500);
+      assert.equal(result.body.error.code, 'INTERNAL_ERROR');
+      assert.equal(result.body.error.details.expected, 3);
+      assert.equal(result.body.error.details.received, 2);
+      assert.equal(result.body.data, undefined);
+    } finally {
+      await new Promise((ok) => truncated.fake.close(() => ok()));
+    }
+  });
+});

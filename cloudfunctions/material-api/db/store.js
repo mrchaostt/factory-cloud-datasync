@@ -197,6 +197,38 @@ export function createStore(db) {
       return { total: countResult.rows[0]?.total ?? 0, items: listResult.rows };
     },
 
+    /**
+     * 单日导出：只取导出允许的列（物料名/方向/数量/重量），一次查询完成；
+     * count(*) over () 提供同一快照的总行数，供上层识别平台截断。
+     * 排序固定为物料名、方向、数量、重量，保证同一天多次导出顺序稳定。
+     */
+    async exportMovements({ occurredOn, limit }) {
+      if (!Number.isInteger(limit) || limit < 1) {
+        throw new TypeError(`导出查询 limit 非法：${String(limit)}`);
+      }
+      const { rows } = await query(
+        `with day as (
+           select m.material_name,
+                  m.direction,
+                  m.quantity,
+                  m.weight_kg,
+                  count(*) over ()::int as total_count
+             from movements m
+            where m.deleted_at is null
+              and m.occurred_on = ${dateLiteral(occurredOn)}
+         )
+         select material_name,
+                direction,
+                quantity::numeric(18,3)::text as quantity,
+                weight_kg::numeric(18,3)::text as weight_kg,
+                total_count
+           from day
+          order by material_name asc, direction asc, day.quantity asc, day.weight_kg asc
+          limit ${literal(limit)}`,
+      );
+      return rows;
+    },
+
     async listStock({ keyword, from, to, page, pageSize }) {
       const conditions = ['m.deleted_at is null'];
       if (keyword !== '') {

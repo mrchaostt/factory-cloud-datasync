@@ -1,0 +1,655 @@
+/**
+ * 按业务日生成「简易出入库表」同构 XLSX。
+ *
+ * 只使用 Node.js 标准库：手写 OOXML + ZIP，云函数部署包保持零第三方依赖。
+ * 工作簿复刻原表的 10 个工作表名称、明细表标题/9 列表头、汇总与查询公式、商品名称下拉，
+ * 但不复制原文件任何字节：不含历史流水、工人/创建人/去向、图片、外部链接和私有文档属性。
+ * 明细表只写 A/C/E/F/H/I 六列，B/D/G 留空。
+ */
+
+import { deflateRawSync } from 'node:zlib';
+
+export const DETAIL_HEADERS = ['日期', '编号', '商品名称', '单价', '入库', '出库', '备注', '入库重量', '出库重量'];
+
+const SHEET_NAMES = ['主页', '说明', '出入库汇总', '查询', '明细表', '商品名称', 'Sheet1', 'Sheet2', 'Sheet3', 'Sheet4'];
+
+const SUMMARY_HEADERS = ['', '入库件数', '出库件数', '库存件数', '入库重量', '出库重量', '库存重量'];
+
+const STYLE = {
+  default: 0,
+  title: 1,
+  header: 2,
+  date: 3,
+  text: 4,
+  number: 5,
+  weight: 6,
+  inQty: 7,
+  outQty: 8,
+  inWeight: 9,
+  outWeight: 10,
+  label: 11,
+  labelLeft: 12,
+  titlePlain: 13,
+  headerPlain: 14,
+  dateInput: 15,
+  formula: 16,
+  note: 17,
+};
+
+const DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// 原表说明页是公开使用说明，逐字保留；图片示例不复制。
+const HELP_ROWS = [
+  { ref: 'A2', style: STYLE.title, value: '使用说明（使用前务必阅读）' },
+  { ref: 'B4', style: STYLE.labelLeft, value: '1' },
+  { ref: 'C4', style: STYLE.labelLeft, value: '商品名称表' },
+  {
+    ref: 'D4',
+    style: STYLE.note,
+    value:
+      '请先在这里输入商品名称（注意商品名称前后不要有多余的空格），这样就可以在《明细表》和《查询》下拉菜单中选择商品名称。\n',
+  },
+  { ref: 'B5', style: STYLE.labelLeft, value: '2' },
+  { ref: 'C5', style: STYLE.labelLeft, value: '明细表' },
+  { ref: 'D5', style: STYLE.note, value: '出库前应先去《出入库汇总》或《查询》表中查看有多少库存。' },
+  { ref: 'B6', style: STYLE.labelLeft, value: '3' },
+  { ref: 'C6', style: STYLE.labelLeft, value: '查询表' },
+  { ref: 'D6', style: STYLE.note, value: '查询条件默认有3个：' },
+  { ref: 'D7', style: STYLE.note, value: '3.1）空白表示查找所有内容；' },
+  { ref: 'D8', style: STYLE.note, value: '3.2）输入商品“A”，表示查找商品A的出库入库情况；' },
+  {
+    ref: 'D9',
+    style: STYLE.note,
+    value:
+      '3.3）输入日期2020/4/1，表示查找2020/4/1这一天的出库入库情况；如果要查找截止到2020/4/1（也就是4/1之前）的库存情况，请用"<2020/4/1"；',
+  },
+  { ref: 'D10', style: STYLE.note, value: '3.4）三个条件可以叠加使用，例如你可以查找某个商品某天的出库入库情况。' },
+  { ref: 'C12', style: STYLE.labelLeft, value: '3.1 查找所有的商品入库出库总数' },
+  { ref: 'H12', style: STYLE.labelLeft, value: '3.2 查找商品A的出库入库情况' },
+  { ref: 'N12', style: STYLE.labelLeft, value: '3.3 查找2020/4/1这一天所有商品的出库入库情况' },
+  { ref: 'T12', style: STYLE.labelLeft, value: '3.4 查找2020/4/1之前所有商品的出库入库情况' },
+  { ref: 'B23', style: STYLE.labelLeft, value: '4' },
+  { ref: 'C23', style: STYLE.labelLeft, value: '拓展表格' },
+  { ref: 'D23', style: STYLE.note, value: '你如果需要添加更多的列来记录/统计/查询信息，请先在《明细表》中添加。' },
+  {
+    ref: 'D24',
+    style: STYLE.note,
+    value: '4.1 如果你添加的列在中间，《出入库汇总》、《查询》表中的公式都会自动更新；',
+  },
+  {
+    ref: 'D25',
+    style: STYLE.note,
+    value:
+      '4.2 如果你添加的列在末尾，那么需要自行修改《出入库汇总》、《查询》表中的公式引用范围，当然你也只需要修改第一行出库、入库的引用范围，然后向下拖动即可。',
+  },
+  { ref: 'D44', style: STYLE.note, value: '默认统计从第2行开始统计到999999行，所以行基本不修改修改。' },
+];
+
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function columnName(index) {
+  let name = '';
+  let value = index;
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
+}
+
+function cellRef(column, row) {
+  return `${columnName(column)}${row}`;
+}
+
+/** Excel 1900 日期系统序列号；1899-12-30 为原点，兼容 Excel 的 1900 闰年历史行为。 */
+export function excelDateSerial(occurredOn) {
+  if (typeof occurredOn !== 'string' || !DATE_PATTERN.test(occurredOn)) {
+    throw new TypeError(`非法日期：${String(occurredOn)}`);
+  }
+  const [yearText, monthText, dayText] = occurredOn.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const value = Date.UTC(year, month - 1, day);
+  const date = new Date(value);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    throw new TypeError(`非法日期：${occurredOn}`);
+  }
+  const epoch = Date.UTC(1899, 11, 30);
+  return Math.round((value - epoch) / (24 * 60 * 60 * 1000));
+}
+
+function assertNumberText(value, field) {
+  const text = String(value ?? '');
+  if (!DECIMAL_PATTERN.test(text)) {
+    throw new TypeError(`流水 ${field} 不是合法数字：${text}`);
+  }
+  return text;
+}
+
+function createStringTable() {
+  const indexes = new Map();
+  const values = [];
+  let references = 0;
+  return {
+    add(value) {
+      const text = String(value);
+      references += 1;
+      let index = indexes.get(text);
+      if (index === undefined) {
+        index = values.length;
+        indexes.set(text, index);
+        values.push(text);
+      }
+      return index;
+    },
+    toXml() {
+      const items = values
+        .map((value) => `<si><t xml:space="preserve">${escapeXml(value)}</t></si>`)
+        .join('');
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${references}" uniqueCount="${values.length}">${items}</sst>`;
+    },
+  };
+}
+
+function cellString(shared, ref, style, value) {
+  return `<c r="${ref}" s="${style}" t="s"><v>${shared.add(value)}</v></c>`;
+}
+
+function cellNumber(ref, style, value) {
+  return `<c r="${ref}" s="${style}"><v>${assertNumberText(value, ref)}</v></c>`;
+}
+
+function cellFormula(ref, style, formula) {
+  return `<c r="${ref}" s="${style}"><f>${escapeXml(formula)}</f></c>`;
+}
+
+function cellBlank(ref, style) {
+  return `<c r="${ref}" s="${style}"/>`;
+}
+
+function rowXml(index, cells, { height } = {}) {
+  const heightAttr = height === undefined ? '' : ` ht="${height}" customHeight="1"`;
+  return `<row r="${index}"${heightAttr}>${cells}</row>`;
+}
+
+function worksheetXml({ sheetData, columns, autoFilter, merges, validations, dimension }) {
+  const dimensionXml = dimension ? `<dimension ref="${dimension}"/>` : '';
+  const colsXml = columns
+    ? `<cols>${columns
+        .map(
+          (column) =>
+            `<col min="${column.min}" max="${column.max}" width="${column.width}" customWidth="1"/>`,
+        )
+        .join('')}</cols>`
+    : '';
+  const autoFilterXml = autoFilter ? `<autoFilter ref="${autoFilter}"/>` : '';
+  const mergesXml = merges
+    ? `<mergeCells count="${merges.length}">${merges
+        .map((ref) => `<mergeCell ref="${ref}"/>`)
+        .join('')}</mergeCells>`
+    : '';
+  const validationXml = validations
+    ? `<dataValidations count="${validations.length}">${validations
+        .map(
+          (validation) =>
+            `<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="${validation.sqref}"><formula1>${escapeXml(validation.formula1)}</formula1></dataValidation>`,
+        )
+        .join('')}</dataValidations>`
+    : '';
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${dimensionXml}<sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>${colsXml}<sheetData>${sheetData}</sheetData>${autoFilterXml}${mergesXml}${validationXml}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
+}
+
+function uniqueMaterialNames(rows) {
+  return [...new Set(rows.map((row) => String(row.material_name)))].sort();
+}
+
+function buildDetailSheet(shared, rows, names) {
+  const lastRow = Math.max(2, rows.length + 2);
+  const cells = [];
+  const titleCells = cellString(shared, 'A1', STYLE.title, '出入库明细');
+  cells.push(rowXml(1, titleCells, { height: 33 }));
+  const headerCells = DETAIL_HEADERS.map((header, index) =>
+    cellString(shared, cellRef(index + 1, 2), STYLE.header, header),
+  ).join('');
+  cells.push(rowXml(2, headerCells));
+  rows.forEach((row, index) => {
+    const rowIndex = index + 3;
+    const isIn = row.direction === 'in';
+    const quantity = assertNumberText(row.quantity, 'quantity');
+    const weight = assertNumberText(row.weight_kg, 'weightKg');
+    const rowCells = [
+      cellNumber(cellRef(1, rowIndex), STYLE.date, excelDateSerial(String(row.occurred_on ?? '')).toString()),
+      cellBlank(cellRef(2, rowIndex), STYLE.text),
+      cellString(shared, cellRef(3, rowIndex), STYLE.text, row.material_name),
+      cellBlank(cellRef(4, rowIndex), STYLE.text),
+      isIn ? cellNumber(cellRef(5, rowIndex), STYLE.inQty, quantity) : cellBlank(cellRef(5, rowIndex), STYLE.inQty),
+      isIn ? cellBlank(cellRef(6, rowIndex), STYLE.outQty) : cellNumber(cellRef(6, rowIndex), STYLE.outQty, quantity),
+      cellBlank(cellRef(7, rowIndex), STYLE.text),
+      isIn ? cellNumber(cellRef(8, rowIndex), STYLE.inWeight, weight) : cellBlank(cellRef(8, rowIndex), STYLE.inWeight),
+      isIn ? cellBlank(cellRef(9, rowIndex), STYLE.outWeight) : cellNumber(cellRef(9, rowIndex), STYLE.outWeight, weight),
+    ].join('');
+    cells.push(rowXml(rowIndex, rowCells));
+  });
+  const validations =
+    names.length === 0
+      ? undefined
+      : [
+          {
+            sqref: `C3:C${lastRow}`,
+            formula1: `商品名称!$A$2:$A$${names.length + 1}`,
+          },
+        ];
+  return worksheetXml({
+    sheetData: cells.join(''),
+    dimension: `A1:I${lastRow}`,
+    columns: [
+      { min: 1, max: 1, width: 12 },
+      { min: 2, max: 2, width: 11 },
+      { min: 3, max: 3, width: 16 },
+      { min: 4, max: 4, width: 10 },
+      { min: 5, max: 6, width: 10 },
+      { min: 7, max: 7, width: 14 },
+      { min: 8, max: 9, width: 12 },
+    ],
+    autoFilter: `A2:I${lastRow}`,
+    validations,
+  });
+}
+
+function buildSummarySheet(shared, names) {
+  const cells = [rowXml(1, cellString(shared, 'A1', STYLE.title, '出入库汇总'), { height: 33 })];
+  const headerCells = SUMMARY_HEADERS.map((header, index) => {
+    const ref = cellRef(index + 1, 2);
+    return header === '' ? cellBlank(ref, STYLE.header) : cellString(shared, ref, STYLE.header, header);
+  }).join('');
+  cells.push(rowXml(2, headerCells));
+  names.forEach((name, index) => {
+    const rowIndex = index + 3;
+    const rowCells = [
+      cellString(shared, cellRef(1, rowIndex), STYLE.text, name),
+      cellFormula(
+        cellRef(2, rowIndex),
+        STYLE.formula,
+        `SUMIFS(明细表!E$2:E$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
+      ),
+      cellFormula(
+        cellRef(3, rowIndex),
+        STYLE.formula,
+        `SUMIFS(明细表!F$2:F$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
+      ),
+      cellFormula(cellRef(4, rowIndex), STYLE.formula, `B${rowIndex}-C${rowIndex}`),
+      cellFormula(
+        cellRef(5, rowIndex),
+        STYLE.formula,
+        `SUMIFS(明细表!H$2:H$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
+      ),
+      cellFormula(
+        cellRef(6, rowIndex),
+        STYLE.formula,
+        `SUMIFS(明细表!I$2:I$999995,明细表!$C$2:$C$999995,$A${rowIndex})`,
+      ),
+      cellFormula(cellRef(7, rowIndex), STYLE.formula, `E${rowIndex}-F${rowIndex}`),
+    ].join('');
+    cells.push(rowXml(rowIndex, rowCells));
+  });
+  return worksheetXml({
+    sheetData: cells.join(''),
+    dimension: `A1:G${Math.max(2, names.length + 2)}`,
+    columns: [
+      { min: 1, max: 1, width: 16 },
+      { min: 2, max: 7, width: 12 },
+    ],
+  });
+}
+
+function buildQuerySheet(shared, names) {
+  const cells = [
+    rowXml(1, cellString(shared, 'B1', STYLE.title, '查询条件'), { height: 33 }),
+    rowXml(
+      2,
+      [
+        cellString(shared, 'B2', STYLE.header, '日期'),
+        cellString(shared, 'C2', STYLE.header, '编号'),
+        cellString(shared, 'D2', STYLE.header, '商品名称'),
+      ].join(''),
+    ),
+    rowXml(
+      3,
+      [
+        cellBlank('B3', STYLE.dateInput),
+        cellBlank('C3', STYLE.text),
+        cellBlank('D3', STYLE.text),
+      ].join(''),
+    ),
+    rowXml(4, cellString(shared, 'B4', STYLE.header, '查询结果')),
+    rowXml(6, `${cellString(shared, 'B6', STYLE.label, '入库')}${cellFormula('C6', STYLE.formula, 'DSUM(明细表!$A$2:$G$999995,$B6,$B$2:$D$3)')}`),
+    rowXml(7, `${cellString(shared, 'B7', STYLE.label, '出库')}${cellFormula('C7', STYLE.formula, 'DSUM(明细表!$A$2:$G$999995,$B7,$B$2:$D$3)')}`),
+    rowXml(8, `${cellString(shared, 'B8', STYLE.label, '库存')}${cellFormula('C8', STYLE.formula, 'C6-C7')}`),
+  ];
+  const validations =
+    names.length === 0
+      ? undefined
+      : [
+          {
+            sqref: 'D3',
+            formula1: `商品名称!$A$2:$A$${names.length + 1}`,
+          },
+        ];
+  return worksheetXml({
+    sheetData: cells.join(''),
+    dimension: 'B1:D8',
+    columns: [{ min: 2, max: 4, width: 14 }],
+    merges: ['B4:C5'],
+    validations,
+  });
+}
+
+function buildNamesSheet(shared, names) {
+  const cells = [rowXml(1, cellString(shared, 'A1', STYLE.header, '商品名称'))];
+  names.forEach((name, index) => {
+    const rowIndex = index + 2;
+    cells.push(rowXml(rowIndex, cellString(shared, cellRef(1, rowIndex), STYLE.text, name)));
+  });
+  return worksheetXml({
+    sheetData: cells.join(''),
+    dimension: `A1:A${Math.max(1, names.length + 1)}`,
+    columns: [{ min: 1, max: 1, width: 18 }],
+  });
+}
+
+function buildHelpSheet(shared) {
+  const cells = [];
+  const rowsByIndex = new Map();
+  for (const item of HELP_ROWS) {
+    const rowIndex = Number(item.ref.replace(/[A-Z]+/g, ''));
+    if (!rowsByIndex.has(rowIndex)) {
+      rowsByIndex.set(rowIndex, []);
+    }
+    const style = item.style === STYLE.labelLeft && /^\d+$/.test(item.value) ? STYLE.label : item.style;
+    rowsByIndex.get(rowIndex).push(cellString(shared, item.ref, style, item.value));
+  }
+  for (const [rowIndex, rowCells] of [...rowsByIndex.entries()].sort((left, right) => left[0] - right[0])) {
+    cells.push(rowXml(rowIndex, rowCells.join('')));
+  }
+  return worksheetXml({
+    sheetData: cells.join(''),
+    dimension: 'A1:T44',
+    columns: [
+      { min: 1, max: 1, width: 3 },
+      { min: 2, max: 2, width: 5 },
+      { min: 3, max: 3, width: 16 },
+      { min: 4, max: 4, width: 90 },
+    ],
+  });
+}
+
+function emptySheet() {
+  return worksheetXml({ sheetData: '' });
+}
+
+function buildSheet1(shared) {
+  const cells = [
+    rowXml(1, cellString(shared, 'A1', STYLE.titlePlain, '出入库汇总'), { height: 31.5 }),
+    rowXml(
+      2,
+      [
+        cellBlank('A2', STYLE.text),
+        cellString(shared, 'B2', STYLE.header, '入库件数'),
+        cellString(shared, 'C2', STYLE.header, '出库件数'),
+        cellString(shared, 'D2', STYLE.header, '库存'),
+      ].join(''),
+    ),
+  ];
+  return worksheetXml({
+    sheetData: cells.join(''),
+    dimension: 'A1:D2',
+    columns: [{ min: 1, max: 4, width: 14 }],
+  });
+}
+
+function stylesXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="2"><numFmt numFmtId="177" formatCode="yyyy/m/d"/><numFmt numFmtId="178" formatCode="0.000"/></numFmts>
+<fonts count="4">
+<font><sz val="11"/><color rgb="FF333333"/><name val="微软雅黑"/><charset val="134"/></font>
+<font><b/><sz val="18"/><color rgb="FF1F4E79"/><name val="微软雅黑"/><charset val="134"/></font>
+<font><b/><sz val="11"/><color rgb="FF1F4E79"/><name val="微软雅黑"/><charset val="134"/></font>
+<font><sz val="10"/><color rgb="FF555555"/><name val="微软雅黑"/><charset val="134"/></font>
+</fonts>
+<fills count="5">
+<fill><patternFill patternType="none"/></fill>
+<fill><patternFill patternType="gray125"/></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFE2EFDA"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/><bgColor indexed="64"/></patternFill></fill>
+</fills>
+<borders count="2">
+<border><left/><right/><top/><bottom/><diagonal/></border>
+<border><left style="thin"><color rgb="FFB2B2B2"/></left><right style="thin"><color rgb="FFB2B2B2"/></right><top style="thin"><color rgb="FFB2B2B2"/></top><bottom style="thin"><color rgb="FFB2B2B2"/></bottom><diagonal/></border>
+</borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="18">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="177" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment horizontal="left" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="178" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="178" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="178" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment horizontal="left" vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment vertical="center"/></xf>
+<xf numFmtId="177" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="left" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment vertical="top" wrapText="1"/></xf>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="常规" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+}
+
+function workbookXml() {
+  const sheets = SHEET_NAMES.map(
+    (name, index) => `<sheet name="${escapeXml(name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`,
+  ).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<workbookPr/>
+<sheets>${sheets}</sheets>
+<calcPr calcId="191029" calcMode="auto" fullCalcOnLoad="1" forceFullCalc="1"/>
+</workbook>`;
+}
+
+function workbookRelsXml() {
+  const sheetRels = SHEET_NAMES.map(
+    (_name, index) =>
+      `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`,
+  ).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetRels}<Relationship Id="rId11" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId12" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>`;
+}
+
+function contentTypesXml() {
+  const sheetOverrides = SHEET_NAMES.map(
+    (_name, index) =>
+      `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+  ).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+${sheetOverrides}
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+</Types>`;
+}
+
+function packageRelsXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`;
+}
+
+function coreXml(generatedAt) {
+  const timestamp = generatedAt.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:creator>factory-cloud-datasnyc</dc:creator><cp:lastModifiedBy>factory-cloud-datasnyc</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${timestamp}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${timestamp}</dcterms:modified></cp:coreProperties>`;
+}
+
+function appXml() {
+  const titles = SHEET_NAMES.map((name) => `<vt:lpstr>${escapeXml(name)}</vt:lpstr>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>factory-cloud-datasnyc</Application><DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop><HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>工作表</vt:lpstr></vt:variant><vt:variant><vt:i4>${SHEET_NAMES.length}</vt:i4></vt:variant></vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="${SHEET_NAMES.length}" baseType="lpstr">${titles}</vt:vector></TitlesOfParts></Properties>`;
+}
+
+// ---------------------------------------------------------------------------
+// 最小 ZIP 写入器（deflate），避免云函数引入第三方 XLSX 依赖。
+// ---------------------------------------------------------------------------
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer) {
+  let value = 0xffffffff;
+  for (const byte of buffer) {
+    value = CRC32_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8);
+  }
+  return (value ^ 0xffffffff) >>> 0;
+}
+
+const DOS_DATE = (() => {
+  // 固定时间戳，保证同一天同一批数据生成的文件字节稳定。
+  const year = 2026;
+  const month = 1;
+  const day = 1;
+  return ((year - 1980) << 9) | (month << 5) | day;
+})();
+const DOS_TIME = 0;
+
+function createZip(files) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const file of files) {
+    const name = Buffer.from(file.name, 'utf8');
+    const data = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data, 'utf8');
+    const compressed = deflateRawSync(data);
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(DOS_TIME, 10);
+    local.writeUInt16LE(DOS_DATE, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(0, 28);
+    localParts.push(local, name, compressed);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(DOS_TIME, 12);
+    central.writeUInt16LE(DOS_DATE, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, name);
+
+    offset += local.length + name.length + compressed.length;
+  }
+  const centralBuffer = Buffer.concat(centralParts);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralBuffer.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, centralBuffer, end]);
+}
+
+/**
+ * 生成工作簿。
+ * @param {{ occurredOn: string, rows: Array<{occurred_on?: string, material_name: string, direction: 'in'|'out', quantity: string, weight_kg: string}>, generatedAt?: Date }} input
+ * @returns {{ buffer: Buffer, rowCount: number }}
+ */
+export function buildMovementsWorkbook({ occurredOn, rows, generatedAt = new Date() }) {
+  if (typeof occurredOn !== 'string' || !DATE_PATTERN.test(occurredOn)) {
+    throw new TypeError(`非法日期：${String(occurredOn)}`);
+  }
+  const normalizedRows = rows.map((row) => ({
+    ...row,
+    occurred_on: row.occurred_on ?? occurredOn,
+  }));
+  const names = uniqueMaterialNames(normalizedRows);
+  const shared = createStringTable();
+  const sheets = [
+    emptySheet(),
+    buildHelpSheet(shared),
+    buildSummarySheet(shared, names),
+    buildQuerySheet(shared, names),
+    buildDetailSheet(shared, normalizedRows, names),
+    buildNamesSheet(shared, names),
+    buildSheet1(shared),
+    emptySheet(),
+    emptySheet(),
+    emptySheet(),
+  ];
+
+  const files = [
+    { name: '[Content_Types].xml', data: contentTypesXml() },
+    { name: '_rels/.rels', data: packageRelsXml() },
+    { name: 'docProps/core.xml', data: coreXml(generatedAt) },
+    { name: 'docProps/app.xml', data: appXml() },
+    { name: 'xl/workbook.xml', data: workbookXml() },
+    { name: 'xl/_rels/workbook.xml.rels', data: workbookRelsXml() },
+    { name: 'xl/styles.xml', data: stylesXml() },
+    { name: 'xl/sharedStrings.xml', data: shared.toXml() },
+    ...sheets.map((data, index) => ({ name: `xl/worksheets/sheet${index + 1}.xml`, data })),
+  ];
+  return { buffer: createZip(files), rowCount: normalizedRows.length };
+}
+
+export { SHEET_NAMES };

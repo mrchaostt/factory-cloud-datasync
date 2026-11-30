@@ -10,6 +10,6 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/api.test.mjs test/execute-pgsql.test.mjs test/quick-fallback.test.mjs"
+    "test": "node --test test/api.test.mjs test/execute-pgsql.test.mjs test/quick-fallback.test.mjs test/export.test.mjs"
   }
 }
