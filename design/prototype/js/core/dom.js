@@ -114,6 +114,31 @@ window.Proto = window.Proto || {};
     return Number(parts[1]) + '月' + Number(parts[2]) + '日';
   }
 
+  /* 业务日期统一按 Asia/Shanghai 计算，不随浏览器本地时区漂移 */
+  function dateISOShanghai(date) {
+    const d = date || new Date();
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
+  }
+
+  function isValidDateISO(iso) {
+    const text = String(iso || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+    return shiftDateISO(text, 0) === text;
+  }
+
+  /* 以 UTC 正午为锚点做纯日期加减，避开夏令时与本地时区 */
+  function shiftDateISO(iso, days) {
+    const parts = String(iso).split('-');
+    const d = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12));
+    d.setUTCDate(d.getUTCDate() + (Number(days) || 0));
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  }
+
   const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
   function dateFullCN(date) {
@@ -134,6 +159,9 @@ window.Proto = window.Proto || {};
     clock: clock,
     clockShort: clockShort,
     dateISO: dateISO,
+    dateISOShanghai: dateISOShanghai,
+    isValidDateISO: isValidDateISO,
+    shiftDateISO: shiftDateISO,
     dateCN: dateCN,
     dateFullCN: dateFullCN,
     mount: mount

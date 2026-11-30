@@ -743,6 +743,60 @@
   color: var(--ink);
 }
 
+.m-export-daterow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m-export-date {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+}
+
+.m-export-date:focus {
+  outline: none;
+  border-color: var(--brand-2);
+  box-shadow: 0 0 0 3px rgba(43, 102, 144, .14);
+}
+
+.m-export-step,
+.m-export-today {
+  flex: 0 0 auto;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.m-export-step {
+  width: 32px;
+}
+
+.m-export-today {
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.m-export-step:hover,
+.m-export-today:hover {
+  border-color: var(--ink-4);
+}
+
 .m-export-kv {
   display: flex;
   align-items: flex-start;
