@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DesktopBridge, SessionEnvelope } from './bridge';
+import type { DesktopBridge, ExportSaveInput, SessionEnvelope } from './bridge';
 
 // sandbox: true 的 preload 不能 require 本地模块，通道常量在此内联
 const CHANNELS = {
@@ -7,7 +7,8 @@ const CHANNELS = {
   sessionSave: 'desktop:session:save',
   sessionClear: 'desktop:session:clear',
   configGet: 'desktop:config:get',
-  configSet: 'desktop:config:set'
+  configSet: 'desktop:config:set',
+  saveExport: 'desktop:export:save'
 } as const;
 
 const bridge: DesktopBridge = {
@@ -15,7 +16,8 @@ const bridge: DesktopBridge = {
   saveSession: (session: SessionEnvelope) => ipcRenderer.invoke(CHANNELS.sessionSave, session),
   clearSession: () => ipcRenderer.invoke(CHANNELS.sessionClear),
   getConfig: () => ipcRenderer.invoke(CHANNELS.configGet),
-  setConfig: (patch) => ipcRenderer.invoke(CHANNELS.configSet, patch)
+  setConfig: (patch) => ipcRenderer.invoke(CHANNELS.configSet, patch),
+  saveExport: (input: ExportSaveInput) => ipcRenderer.invoke(CHANNELS.saveExport, input)
 };
 
 contextBridge.exposeInMainWorld('desktopBridge', bridge);

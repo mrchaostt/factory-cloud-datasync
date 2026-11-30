@@ -1,8 +1,10 @@
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session } from 'electron';
 import type { DesktopConfig } from './bridge';
 import { IPC_CHANNELS } from './bridge';
 import { ConfigStore } from './config-store';
+import { readExportSavePayload, uniqueExportFilePath } from './export-file';
 import { isSessionEnvelope, SessionStore } from './token-store';
 
 const isDev = !app.isPackaged;
@@ -41,6 +43,45 @@ function registerIpc(config: ConfigStore, tokens: SessionStore): void {
         ok: false,
         config: config.get(),
         message: error instanceof Error ? error.message : '保存连接设置失败。'
+      };
+    }
+  });
+
+  // 导出文件只走「用户选择位置的另存对话框」：渲染进程既拿不到 fs，也不能指定路径。
+  ipcMain.handle(IPC_CHANNELS.saveExport, async (_event, value: unknown) => {
+    const payload = readExportSavePayload(value);
+    if (!payload) {
+      return { saved: false, canceled: false, message: '导出文件数据无效，请重新生成。' };
+    }
+    const options = {
+      title: '保存出入库流水',
+      defaultPath: uniqueExportFilePath(app.getPath('documents'), payload.fileName),
+      buttonLabel: '保存',
+      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
+      properties: ['showOverwriteConfirmation' as const, 'createDirectory' as const]
+    };
+    const selection = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, options)
+      : await dialog.showSaveDialog(options);
+    if (selection.canceled || !selection.filePath) {
+      return { saved: false, canceled: true };
+    }
+    const target = selection.filePath.toLowerCase().endsWith('.xlsx')
+      ? selection.filePath
+      : `${selection.filePath}.xlsx`;
+    try {
+      await writeFile(target, payload.bytes);
+      return {
+        saved: true,
+        canceled: false,
+        fileName: path.basename(target),
+        filePath: target
+      };
+    } catch {
+      return {
+        saved: false,
+        canceled: false,
+        message: '写入文件失败，请确认目标位置可写后重试。'
       };
     }
   });

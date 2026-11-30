@@ -5,6 +5,7 @@ import type {
   LoginResult,
   Material,
   Movement,
+  MovementExcelExport,
   Paginated,
   StatsToday,
   StockRow,
@@ -129,12 +130,23 @@ export function mkLoginResult(user: User = LOGGER_USER): LoginResult {
   return { token: 'token-1', user };
 }
 
+/** 最小 ZIP 头（PK\x03\x04），用于验证保存前接受真实 .xlsx 字节 */
+export function mkMovementExport(overrides: Partial<MovementExcelExport> = {}): MovementExcelExport {
+  return {
+    fileName: '出入库流水_2026-11-30.xlsx',
+    base64: 'UEsDBAoAAAAAAAAAIQAAAAAAAAAAAAAAAA==',
+    rowCount: 3,
+    ...overrides
+  };
+}
+
 export function createFakeApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
   const base: DesktopApi = {
     setToken: vi.fn(),
     login: vi.fn(async () => mkLoginResult()),
     statsToday: vi.fn(async () => mkStats()),
     listMovements: vi.fn(async () => mkPage<Movement>([])),
+    exportMovementsExcel: vi.fn(async () => mkMovementExport()),
     createMovement: vi.fn(async () => mkMovement()),
     createMovementsBatch: vi.fn(async () => [mkMovement()]),
     updateMovement: vi.fn(async () => mkMovement()),

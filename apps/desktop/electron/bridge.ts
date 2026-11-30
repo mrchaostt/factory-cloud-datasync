@@ -38,12 +38,28 @@ export interface ConfigSetResult {
   message?: string;
 }
 
+/** 渲染进程只提交工作簿字节和文件名，实际路径由主进程的另存对话框决定 */
+export interface ExportSaveInput {
+  fileName: string;
+  base64: string;
+}
+
+export interface ExportSaveResult {
+  saved: boolean;
+  /** 用户关闭了另存对话框 */
+  canceled?: boolean;
+  fileName?: string;
+  filePath?: string;
+  message?: string;
+}
+
 export interface DesktopBridge {
   loadSession(): Promise<SessionLoadResult>;
   saveSession(session: SessionEnvelope): Promise<SessionSaveResult>;
   clearSession(): Promise<void>;
   getConfig(): Promise<DesktopConfig>;
   setConfig(patch: Partial<DesktopConfig>): Promise<ConfigSetResult>;
+  saveExport(input: ExportSaveInput): Promise<ExportSaveResult>;
 }
 
 export const IPC_CHANNELS = {
@@ -51,5 +67,6 @@ export const IPC_CHANNELS = {
   sessionSave: 'desktop:session:save',
   sessionClear: 'desktop:session:clear',
   configGet: 'desktop:config:get',
-  configSet: 'desktop:config:set'
+  configSet: 'desktop:config:set',
+  saveExport: 'desktop:export:save'
 } as const;

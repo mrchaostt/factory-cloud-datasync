@@ -12,6 +12,7 @@ const ICONS = {
   alert: '<path d="M12 4.2 21 19.5H3z"/><path d="M12 9.6v4.2M12 16.7v.1"/>',
   info: '<circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.2M12 7.9v.1"/>',
   check: '<path d="m4.5 12.4 4.7 4.7L19.5 6.8"/>',
+  doc: '<path d="M6 3.5h8l4.5 4.5v12.5H6z"/><path d="M14 3.5V8h4.5M9 12h6M9 15.6h6"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   user: '<circle cx="12" cy="8.4" r="3.8"/><path d="M4.8 20.2a7.6 7.6 0 0 1 14.4 0"/>',
   lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"/>'

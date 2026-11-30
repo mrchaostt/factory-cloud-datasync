@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { Movement, Paginated, Worker } from '@factory-cloud-datasnyc/shared';
+import type { ExportSaveInput, ExportSaveResult } from '../../electron/bridge';
 import { useApi } from '../lib/api-context';
+import { getDesktopBridge } from '../lib/bridge';
 import { PAGE_SIZE } from '../lib/constants';
 import { asApiError } from '../lib/errors';
 import { Banner } from '../components/Banner';
 import { EmptyState, Loading } from '../components/EmptyState';
+import { Icon } from '../components/Icon';
+import { MovementExportDialog } from '../components/MovementExportDialog';
 import { MovementTable } from '../components/MovementTable';
 import { Pagination } from '../components/Pagination';
 import { SearchBar, type SearchValues } from '../components/SearchBar';
@@ -12,6 +16,8 @@ import type { PageDataProps } from './page-props';
 
 export interface MovementsPageProps extends PageDataProps {
   actorLabel(id: string): string;
+  /** 测试注入：默认真实 preload 桥；浏览器预览走标准下载 */
+  saveExport?(input: ExportSaveInput): Promise<ExportSaveResult>;
 }
 
 const EMPTY_FILTERS: SearchValues = {
@@ -28,7 +34,8 @@ export function MovementsPage({
   onLoaded,
   onFetchState,
   onRequireLogin,
-  actorLabel
+  actorLabel,
+  saveExport
 }: MovementsPageProps) {
   const api = useApi();
   const [filters, setFilters] = useState<SearchValues>(EMPTY_FILTERS);
@@ -37,6 +44,8 @@ export function MovementsPage({
   const [data, setData] = useState<Paginated<Movement> | null>(null);
   const [error, setError] = useState<{ title: string; message: string; unauthorized: boolean } | null>(null);
   const [retry, setRetry] = useState(0);
+  const [exportOpen, setExportOpen] = useState(false);
+  const saveExportFile = saveExport ?? ((input) => getDesktopBridge().saveExport(input));
 
   // 工人筛选下拉：包含已离厂工人，便于按历史 workerId 回溯
   useEffect(() => {
@@ -117,6 +126,11 @@ export function MovementsPage({
         <span className="page-actions__hint">
           {data ? `共 ${data.total} 条流水 · 每页 ${data.pageSize} 条` : '正在读取流水…'}
         </span>
+        <span className="page-actions__spacer" />
+        <button type="button" className="btn btn--sm" onClick={() => setExportOpen(true)}>
+          <Icon name="doc" size={14} />
+          导出到 Excel
+        </button>
       </div>
 
       <div className="card">
@@ -166,6 +180,14 @@ export function MovementsPage({
           <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
         ) : null}
       </div>
+
+      <MovementExportDialog
+        open={exportOpen}
+        api={api}
+        saveExport={saveExportFile}
+        onClose={() => setExportOpen(false)}
+        onRequireLogin={onRequireLogin}
+      />
     </>
   );
 }
