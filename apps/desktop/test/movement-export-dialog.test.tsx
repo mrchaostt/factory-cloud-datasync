@@ -39,6 +39,9 @@ describe('MovementExportDialog', () => {
     setup();
     expect(screen.getByLabelText(/业务日期/)).toHaveValue(shanghaiDateISO());
     expect(screen.getByText('明细表（第 5 个工作表，表头第 2 行）')).toBeInTheDocument();
+    expect(
+      screen.getByText('读取所选日期的流水后在本机生成新 .xlsx，保存时由你选择位置；不覆盖原模板或已有文件')
+    ).toBeInTheDocument();
     expect(screen.getByText('不导出；创建人姓名也不写入表格')).toBeInTheDocument();
     expect(screen.getByText('不导出工人姓名、创建人姓名；工人信息只用于筛选和云端产量统计。')).toBeInTheDocument();
     expect(screen.queryByText('张三')).not.toBeInTheDocument();
@@ -73,7 +76,7 @@ describe('MovementExportDialog', () => {
     await user.click(screen.getByRole('button', { name: '生成并保存…' }));
 
     expect(await screen.findByRole('button', { name: '生成中…' })).toBeDisabled();
-    expect(screen.getByText(/正在生成/)).toBeInTheDocument();
+    expect(screen.getByText(/正在读取/)).toBeInTheDocument();
     expect(api.exportMovementsExcel).toHaveBeenCalledTimes(1);
 
     resolveExport(mkMovementExport());
@@ -106,6 +109,23 @@ describe('MovementExportDialog', () => {
 
     await user.click(screen.getByRole('button', { name: '生成并保存…' }));
     expect(await screen.findByText('网络不可用，导出未生成')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText(/已保存 .* 的 3 条流水/)).toBeInTheDocument();
+    expect(api.exportMovementsExcel).toHaveBeenCalledTimes(2);
+  });
+
+  it('取数超时提示未生成文件并可重试，不误报结果未知', async () => {
+    const exportMovementsExcel = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('TIMEOUT', '请求超时，请稍后重试。'))
+      .mockResolvedValueOnce(mkMovementExport());
+    const { api } = setup({ api: createFakeApi({ exportMovementsExcel }) });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: '生成并保存…' }));
+    expect(await screen.findByText('请求超时，导出未生成')).toBeInTheDocument();
+    expect(screen.queryByText(/结果未知/)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText(/已保存 .* 的 3 条流水/)).toBeInTheDocument();

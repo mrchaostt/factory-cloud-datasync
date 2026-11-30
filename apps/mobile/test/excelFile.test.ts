@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildExportFileName } from '../src/lib/excelFile';
 
-test('保留服务端建议名并强制 .xlsx', () => {
+test('保留导出建议名并强制 .xlsx', () => {
   assert.equal(buildExportFileName('流水导出.xlsx', '2026-11-29'), '流水导出.xlsx');
   assert.equal(buildExportFileName('流水导出.xls', '2026-11-29'), '流水导出.xlsx');
   assert.equal(buildExportFileName('流水导出', '2026-11-29'), '流水导出.xlsx');
