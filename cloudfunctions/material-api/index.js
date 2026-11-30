@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 
 import { createDefaultStore } from './db/index.js';
 import { mapSqlError } from './db/execute-pgsql.js';
+import { ExportSnapshotChangedError } from './db/store.js';
 import { buildMovementsWorkbook } from './lib/movement-workbook.js';
 
 const scrypt = promisify(scryptCallback);
@@ -620,6 +621,16 @@ function respondError(res, error) {
   if (error instanceof RequestError) {
     sendJson(res, error.status, {
       error: { code: error.code, message: error.message, details: error.details ?? {} },
+    });
+    return;
+  }
+  if (error instanceof ExportSnapshotChangedError) {
+    sendJson(res, 409, {
+      error: {
+        code: 'CONFLICT',
+        message: error.message,
+        details: error.details ?? {},
+      },
     });
     return;
   }
