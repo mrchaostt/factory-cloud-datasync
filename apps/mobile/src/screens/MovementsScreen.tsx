@@ -4,6 +4,7 @@ import type { Movement } from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction } from '../components/Banner';
 import { EmptyState } from '../components/EmptyState';
+import { ExcelExportCard } from '../components/ExcelExportCard';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { LoadMoreFooter } from '../components/LoadMoreFooter';
 import { MovementCard } from '../components/MovementCard';
@@ -85,6 +86,7 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
         placeholder="搜索物料、工人或去向"
         onSubmit={handleSearch}
       />
+      <ExcelExportCard onSessionExpired={onSessionExpired} />
     </View>
   );
 

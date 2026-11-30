@@ -20,6 +20,10 @@ jest.mock('../src/auth/tokenStore', () => ({
   clearStoredSession: jest.fn(async () => undefined),
 }));
 
+jest.mock('../src/lib/excelDelivery', () => ({
+  deliverExcelFile: jest.fn(async () => undefined),
+}));
+
 jest.mock('@expo/vector-icons/Feather', () => {
   const React = require('react');
   const { View } = require('react-native');

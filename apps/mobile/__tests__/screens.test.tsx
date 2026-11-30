@@ -7,11 +7,16 @@ import { HomeScreen } from '../src/screens/HomeScreen';
 import { LoginScreen } from '../src/screens/LoginScreen';
 import { MovementsScreen } from '../src/screens/MovementsScreen';
 import { StockScreen } from '../src/screens/StockScreen';
+import { shiftBusinessDate, todayInShanghai } from '../src/lib/businessDate';
+import type { MovementExcelExport } from '../src/types';
 
 const mockStatsToday = jest.fn<() => Promise<StatsToday>>();
 const mockListMovements = jest.fn<(query: unknown) => Promise<Paginated<Movement>>>();
 const mockListStock = jest.fn<(query: unknown) => Promise<Paginated<StockRow>>>();
 const mockLogin = jest.fn<(username: string, password: string) => Promise<unknown>>();
+const mockExportMovementsExcel = jest.fn<(occurredOn: string) => Promise<MovementExcelExport>>();
+const mockDeliverExcelFile =
+  jest.fn<(result: MovementExcelExport, occurredOn: string) => Promise<void>>();
 
 jest.mock('../src/api/client', () => ({
   apiClient: {
@@ -19,7 +24,13 @@ jest.mock('../src/api/client', () => ({
     listMovements: (query: unknown) => mockListMovements(query),
     listStock: (query: unknown) => mockListStock(query),
     login: (username: string, password: string) => mockLogin(username, password),
+    exportMovementsExcel: (occurredOn: string) => mockExportMovementsExcel(occurredOn),
   },
+}));
+
+jest.mock('../src/lib/excelDelivery', () => ({
+  deliverExcelFile: (result: MovementExcelExport, occurredOn: string) =>
+    mockDeliverExcelFile(result, occurredOn),
 }));
 
 jest.mock('../src/hooks/useAppActiveRefresh', () => ({
@@ -103,9 +114,17 @@ beforeEach(() => {
   mockListMovements.mockReset();
   mockListStock.mockReset();
   mockLogin.mockReset();
+  mockExportMovementsExcel.mockReset();
+  mockDeliverExcelFile.mockReset();
   mockStatsToday.mockResolvedValue(STATS);
   mockListMovements.mockResolvedValue(MOVEMENT_PAGE);
   mockListStock.mockResolvedValue(STOCK_PAGE);
+  mockExportMovementsExcel.mockResolvedValue({
+    fileName: '流水导出_2026-11-29.xlsx',
+    base64: 'UEsDBAoAAAAA',
+    rowCount: 2,
+  });
+  mockDeliverExcelFile.mockResolvedValue(undefined);
 });
 
 test('首页渲染今日入库/出库统计并显示最后刷新时间', async () => {
@@ -187,6 +206,155 @@ test('流水页加载更多追加下一页', async () => {
   await waitFor(() => expect(view.getByText('镀锌钢丝4.0')).toBeTruthy());
   expect(mockListMovements).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
   expect(view.getByText('已显示全部 2 条')).toBeTruthy();
+});
+
+test('流水页导出默认上海业务当天，可改日期并交付真实文件，不受列表筛选限制', async () => {
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+
+  const dateInput = view.getByTestId('export-date-input');
+  const today = todayInShanghai();
+  expect(dateInput.props.value).toBe(today);
+  expect(view.getByText('不含工人姓名')).toBeTruthy();
+
+  await fireEvent.changeText(view.getByLabelText('搜索物料、工人或去向'), '钢丝');
+  await fireEvent.changeText(view.getByLabelText('开始日期'), '2026-11-01');
+  await fireEvent.changeText(view.getByLabelText('结束日期'), '2026-11-28');
+  await fireEvent.press(view.getByText('查询'));
+  await waitFor(() =>
+    expect(mockListMovements).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keyword: '钢丝', from: '2026-11-01', to: '2026-11-28' }),
+    ),
+  );
+
+  await fireEvent.changeText(dateInput, '2026-11-29');
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+  expect(await view.findByText('确认导出当天流水')).toBeTruthy();
+  expect(view.getByText(/不导出工人姓名/)).toBeTruthy();
+  await fireEvent.press(view.getByTestId('export-confirm-button'));
+
+  await waitFor(() => expect(mockExportMovementsExcel).toHaveBeenCalledWith('2026-11-29'));
+  expect(mockExportMovementsExcel).toHaveBeenCalledTimes(1);
+  expect(mockDeliverExcelFile).toHaveBeenCalledWith(
+    expect.objectContaining({ fileName: '流水导出_2026-11-29.xlsx' }),
+    '2026-11-29',
+  );
+  expect(await view.findByText('Excel 已生成')).toBeTruthy();
+  expect(view.getByText(/共 2 条记录/)).toBeTruthy();
+});
+
+test('流水页导出支持前一天/后一天/今天修正业务日期', async () => {
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+  const dateInput = view.getByTestId('export-date-input');
+  const today = todayInShanghai();
+
+  await fireEvent.press(view.getByTestId('export-date-prev'));
+  expect(view.getByTestId('export-date-input').props.value).toBe(
+    shiftBusinessDate(today, -1),
+  );
+  await fireEvent.press(view.getByTestId('export-date-next'));
+  expect(view.getByTestId('export-date-input').props.value).toBe(today);
+  await fireEvent.changeText(dateInput, '2026-11-20');
+  await fireEvent.press(view.getByTestId('export-date-today'));
+  expect(view.getByTestId('export-date-input').props.value).toBe(today);
+});
+
+test('流水页导出取消后不请求接口', async () => {
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+  await fireEvent.changeText(view.getByTestId('export-date-input'), '2026-11-29');
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+  expect(await view.findByText('确认导出当天流水')).toBeTruthy();
+  await fireEvent.press(view.getByTestId('export-cancel-button'));
+
+  expect(view.queryByText('确认导出当天流水')).toBeNull();
+  expect(mockExportMovementsExcel).not.toHaveBeenCalled();
+  expect(mockDeliverExcelFile).not.toHaveBeenCalled();
+});
+
+test('流水页导出零记录仍交付带表头的空表并提示', async () => {
+  mockExportMovementsExcel.mockResolvedValue({
+    fileName: '流水导出.xlsx',
+    base64: 'UEsDBAoAAAAA',
+    rowCount: 0,
+  });
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+  await fireEvent.changeText(view.getByTestId('export-date-input'), '2026-11-29');
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+  await fireEvent.press(view.getByTestId('export-confirm-button'));
+
+  await waitFor(() =>
+    expect(mockDeliverExcelFile).toHaveBeenCalledWith(
+      expect.objectContaining({ rowCount: 0 }),
+      '2026-11-29',
+    ),
+  );
+  expect(await view.findByText('当天没有记录，已生成空表')).toBeTruthy();
+  expect(view.getByText(/有效的 \.xlsx/)).toBeTruthy();
+});
+
+test('流水页导出失败展示错误并可重试', async () => {
+  mockExportMovementsExcel
+    .mockRejectedValueOnce(new ApiError('NETWORK_ERROR', '网络不可用'))
+    .mockResolvedValueOnce({
+      fileName: '流水导出.xlsx',
+      base64: 'UEsDBAoAAAAA',
+      rowCount: 1,
+    });
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+  await fireEvent.changeText(view.getByTestId('export-date-input'), '2026-11-29');
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+  await fireEvent.press(view.getByTestId('export-confirm-button'));
+
+  expect(await view.findByText('网络不可用')).toBeTruthy();
+  expect(mockDeliverExcelFile).not.toHaveBeenCalled();
+
+  await fireEvent.press(view.getByText('重试'));
+  await waitFor(() => expect(mockExportMovementsExcel).toHaveBeenCalledTimes(2));
+  expect(await view.findByText('Excel 已生成')).toBeTruthy();
+});
+
+test('流水页导出提交中禁用按钮并避免重复请求', async () => {
+  let resolveExport!: (value: MovementExcelExport) => void;
+  mockExportMovementsExcel.mockReturnValue(
+    new Promise<MovementExcelExport>((resolve) => {
+      resolveExport = resolve;
+    }),
+  );
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+  await fireEvent.changeText(view.getByTestId('export-date-input'), '2026-11-29');
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+  await fireEvent.press(view.getByTestId('export-confirm-button'));
+
+  expect(await view.findByText('正在生成…')).toBeTruthy();
+  const button = view.getByTestId('export-excel-button');
+  expect(button.props.accessibilityState.disabled).toBe(true);
+  await fireEvent.press(button);
+  expect(mockExportMovementsExcel).toHaveBeenCalledTimes(1);
+
+  resolveExport({
+    fileName: '流水导出.xlsx',
+    base64: 'UEsDBAoAAAAA',
+    rowCount: 1,
+  });
+  expect(await view.findByText('Excel 已生成')).toBeTruthy();
+  expect(view.getByTestId('export-excel-button').props.accessibilityState.disabled).toBe(false);
+});
+
+test('流水页导出日期无效时不发请求', async () => {
+  const view = await render(<MovementsScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('钢丝2.0');
+  await fireEvent.changeText(view.getByTestId('export-date-input'), '2026-02-30');
+
+  expect(view.getByTestId('export-date-error')).toBeTruthy();
+  expect(view.getByTestId('export-excel-button').props.accessibilityState.disabled).toBe(true);
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+  expect(mockExportMovementsExcel).not.toHaveBeenCalled();
+  expect(view.queryByText('确认导出当天流水')).toBeNull();
 });
 
 test('结存页按物料名称展示数量与重量，并支持按时间查询', async () => {
