@@ -73,7 +73,7 @@ function errorTitle(code: string): string {
     return '网络不可用，导出未生成';
   }
   if (code === 'TIMEOUT') {
-    return '请求超时，结果未知';
+    return '请求超时，导出未生成';
   }
   if (code === 'VALIDATION_ERROR') {
     return '业务日期无效';
@@ -238,7 +238,7 @@ export function MovementExportDialog({
         <div className="export-callout">
           <Icon name="info" size={16} />
           <div>
-            按<strong>业务日期</strong>导出当天全部入库 / 出库，生成新的 <code>.xlsx</code> 工作簿；
+            按<strong>业务日期</strong>读取当天全部入库 / 出库，在本机生成新的 <code>.xlsx</code> 工作簿；
             不受流水列表的查询条件、方向筛选或分页限制。
           </div>
         </div>
@@ -271,7 +271,7 @@ export function MovementExportDialog({
             <dt>工作表</dt>
             <dd>明细表（第 5 个工作表，表头第 2 行）</dd>
             <dt>生成方式</dt>
-            <dd>新建 .xlsx，保存时由你选择位置；不覆盖原模板或已有文件</dd>
+            <dd>读取所选日期的流水后在本机生成新 .xlsx，保存时由你选择位置；不覆盖原模板或已有文件</dd>
             <dt>数据范围</dt>
             <dd>所选日期全部入库 / 出库；当天无流水时生成仅含表头的空表</dd>
             <dt>工人姓名</dt>
@@ -327,7 +327,7 @@ export function MovementExportDialog({
 
         {busy ? (
           <p className="export-subnote" role="status">
-            正在生成 {date} 的流水工作簿…
+            正在读取 {date} 的流水并在本机生成工作簿…
           </p>
         ) : null}
 

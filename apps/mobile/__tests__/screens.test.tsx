@@ -221,6 +221,11 @@ test('流水页导出默认上海业务当天，可改日期并交付真实文�
   const today = todayInShanghai();
   expect(dateInput.props.value).toBe(today);
   expect(view.getByText('不含工人姓名')).toBeTruthy();
+  expect(
+    view.getByText(
+      '选择业务日期（北京时间），读取当天全部入库/出库记录，在本机生成 .xlsx 文件；不受上方列表筛选影响。',
+    ),
+  ).toBeTruthy();
 
   await fireEvent.changeText(view.getByLabelText('搜索物料、工人或去向'), '钢丝');
   await fireEvent.changeText(view.getByLabelText('开始日期'), '2026-11-01');

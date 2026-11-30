@@ -31,6 +31,15 @@
 - 分页 `pageSize=20`（与真实 API 默认值一致）；「加载更多」追加下一页，`onEndReached`
   也会触发同一入口（带并发保护）。
 
+### Excel 导出（本机生成）
+
+- 流水页按业务日期（默认上海当天）读取当天全部入库/出库，由 shared 的
+  `exportMovementsExcel(date)` 在本机生成 `.xlsx`，不依赖服务端生成文件或分片下载。
+- 生成结果仍为 `{ fileName, base64, rowCount }`：`expo-file-system` 以 base64 写入 App
+  私有缓存，再由 `expo-sharing` 交给 Android 系统分享/保存面板；不覆盖原表。
+- Android Hermes 侧只透传 base64 字符串，不用 `Buffer` / `atob` 二次解码；shared 改造后
+  需重跑 `npm run export:android` 并在真机导出一次，确认引用的生成库不含 Node/Web 专用 API。
+
 ## 2. 目录
 
 ```text

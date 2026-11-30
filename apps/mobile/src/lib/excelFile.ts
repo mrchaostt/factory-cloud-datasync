@@ -5,11 +5,11 @@ const UNSAFE_FILE_NAME = /[\u0000-\u001f\u007f/\\:*?"<>|]/g;
 const MAX_STEM_LENGTH = 80;
 
 /**
- * 服务端文件名只作为建议名：取 basename、去危险字符、强制 .xlsx，
+ * 导出文件名只作为建议名：取 basename、去危险字符、强制 .xlsx，
  * 空名或异常名回落到 movements-<业务日>.xlsx。
  */
-export function buildExportFileName(serverFileName: string, occurredOn: string): string {
-  const baseName = serverFileName.split(/[\\/]/).pop() ?? '';
+export function buildExportFileName(exportFileName: string, occurredOn: string): string {
+  const baseName = exportFileName.split(/[\\/]/).pop() ?? '';
   const withoutExtension = baseName.replace(/\.(xlsx|xls)$/i, '');
   let stem = withoutExtension
     .replace(UNSAFE_FILE_NAME, '_')

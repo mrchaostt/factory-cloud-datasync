@@ -9,7 +9,7 @@ export const XLSX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /**
- * 把服务端返回的 base64 写成 App 缓存目录里的真实 .xlsx，再交给系统分享/保存面板。
+ * 把导出的 base64 写成 App 缓存目录里的真实 .xlsx，再交给系统分享/保存面板。
  * 缓存目录在 App 私有空间内；每次导出先清掉上一次的临时副本，避免残留。
  */
 export async function deliverExcelFile(
@@ -17,10 +17,10 @@ export async function deliverExcelFile(
   occurredOn: string,
 ): Promise<void> {
   if (result.base64.length === 0) {
-    throw new Error('服务端返回的 Excel 文件为空。');
+    throw new Error('生成的 Excel 文件为空。');
   }
   if (!Number.isInteger(result.rowCount) || result.rowCount < 0) {
-    throw new Error('服务端返回的记录数无效。');
+    throw new Error('生成的记录数无效。');
   }
 
   if (!(await Sharing.isAvailableAsync())) {

@@ -149,7 +149,7 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
         </View>
       </View>
       <Text style={styles.subtitle}>
-        选择业务日期（北京时间），导出当天全部入库/出库记录，不受上方列表筛选影响。
+        选择业务日期（北京时间），读取当天全部入库/出库记录，在本机生成 .xlsx 文件；不受上方列表筛选影响。
       </Text>
 
       <View style={styles.dateRow}>
@@ -204,7 +204,9 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
         </Text>
       )}
 
-      <Text style={styles.note}>另存为新的 .xlsx，不覆盖原表；任何列都不写入工人姓名。</Text>
+      <Text style={styles.note}>
+        另存为新的 .xlsx，不覆盖原表；文件在本机生成后交给系统分享/保存面板，任何列都不写入工人姓名。
+      </Text>
 
       <Pressable
         accessibilityRole="button"
@@ -250,7 +252,7 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
         <View style={styles.warning}>
           <Feather name="shield" size={14} color={colors.warn} />
           <Text style={styles.warningText}>
-            不导出工人姓名；生成新的 .xlsx，不覆盖任何原表。
+            不导出工人姓名；在本机生成新的 .xlsx，不覆盖任何原表。
           </Text>
         </View>
         <View style={styles.actions}>

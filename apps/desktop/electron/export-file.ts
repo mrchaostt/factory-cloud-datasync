@@ -69,7 +69,7 @@ export function uniqueExportFilePath(
   return candidate;
 }
 
-/** 校验云端返回的 base64 确实是 .xlsx；不解析工作簿内容，写入前至少确认不是任意文件 */
+/** 校验导出生成的 base64 确实是 .xlsx；不解析工作簿内容，写入前至少确认不是任意文件 */
 export function decodeExportBase64(base64: string): Buffer | null {
   if (base64.length === 0 || base64.length > MAX_BASE64_LENGTH) {
     return null;

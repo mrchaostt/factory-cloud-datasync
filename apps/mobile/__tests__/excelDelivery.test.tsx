@@ -98,10 +98,10 @@ test('把 base64 写成缓存目录里的真实 .xlsx 后交给系统分享', as
 test('空文件或非法记录数在写盘前拒绝', async () => {
   await expect(
     deliverExcelFile({ ...RESULT, base64: '' }, '2026-11-29'),
-  ).rejects.toThrow('服务端返回的 Excel 文件为空。');
+  ).rejects.toThrow('生成的 Excel 文件为空。');
   await expect(
     deliverExcelFile({ ...RESULT, rowCount: -1 }, '2026-11-29'),
-  ).rejects.toThrow('服务端返回的记录数无效。');
+  ).rejects.toThrow('生成的记录数无效。');
 
   expect(mockIsAvailableAsync).not.toHaveBeenCalled();
   expect(mockDirectoryCreate).not.toHaveBeenCalled();
