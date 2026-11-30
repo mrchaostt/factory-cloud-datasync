@@ -1,6 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { MovementExcelExport } from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction, type BannerTone } from './Banner';
 import { ModalSheet } from './ModalSheet';
@@ -12,7 +13,6 @@ import {
 } from '../lib/businessDate';
 import { deliverExcelFile } from '../lib/excelDelivery';
 import { formatDateFullCNFromISO } from '../lib/format';
-import type { MovementExcelExport } from '../types';
 import { colors, radius } from '../theme';
 
 export interface ExcelExportCardProps {

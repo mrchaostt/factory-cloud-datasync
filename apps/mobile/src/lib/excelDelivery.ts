@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import type { MovementExcelExport } from '../types';
+import type { MovementExcelExport } from '@factory-cloud-datasnyc/shared';
 import { buildExportFileName } from './excelFile';
 
 const EXPORT_DIRECTORY = 'movements-export';

@@ -10,10 +10,3 @@ export interface SearchValues {
   from: string;
   to: string;
 }
-
-/** shared 卡固定契约：单业务日 Excel 导出结果 */
-export interface MovementExcelExport {
-  fileName: string;
-  base64: string;
-  rowCount: number;
-}

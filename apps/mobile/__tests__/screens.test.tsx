@@ -1,14 +1,19 @@
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ApiError } from '@factory-cloud-datasnyc/shared';
-import type { Movement, Paginated, StatsToday, StockRow } from '@factory-cloud-datasnyc/shared';
+import type {
+  Movement,
+  MovementExcelExport,
+  Paginated,
+  StatsToday,
+  StockRow,
+} from '@factory-cloud-datasnyc/shared';
 import { saveStoredSession } from '../src/auth/tokenStore';
 import { HomeScreen } from '../src/screens/HomeScreen';
 import { LoginScreen } from '../src/screens/LoginScreen';
 import { MovementsScreen } from '../src/screens/MovementsScreen';
 import { StockScreen } from '../src/screens/StockScreen';
 import { shiftBusinessDate, todayInShanghai } from '../src/lib/businessDate';
-import type { MovementExcelExport } from '../src/types';
 
 const mockStatsToday = jest.fn<() => Promise<StatsToday>>();
 const mockListMovements = jest.fn<(query: unknown) => Promise<Paginated<Movement>>>();
