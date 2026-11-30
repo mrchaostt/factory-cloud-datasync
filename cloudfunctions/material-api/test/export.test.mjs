@@ -812,13 +812,14 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
 
     const queryXml = files.get('xl/worksheets/sheet4.xml').toString('utf8');
     const queryCells = parseCells(queryXml, sharedStrings);
-    assert.equal(queryCells.get('C6').type, 's', '查询汇总也要精确包含高精度行');
-    assert.equal(queryCells.get('C6').value, precise);
-    assert.equal(queryCells.get('C7').type, undefined);
-    assert.equal(queryCells.get('C7').value, '2.000');
-    assert.equal(queryCells.get('C8').type, 's');
-    assert.equal(queryCells.get('C8').value, '123456789012343.678');
-    assert.ok(queryCells.get('F1').value.includes('精确计算'));
+    assert.ok(queryCells.get('C6').formula, '高精度数量也要保留可筛选的查询公式');
+    assert.equal(queryCells.get('C6').value, undefined, '查询结果不得退回导出时静态值');
+    assert.ok(queryCells.get('C7').formula);
+    assert.equal(queryCells.get('C7').value, undefined);
+    assert.ok(queryCells.get('C8').formula);
+    assert.equal(queryCells.get('C8').value, undefined);
+    assert.ok(queryCells.get('F1').value.includes('隐藏分段公式'));
+    assertNoCachedFormulaValues(queryXml);
 
     assert.equal(sharedXml.includes('\u0001'), false, '非法 XML 控制字符必须替换');
     assert.match(sharedXml, /_x005F_x0041_/, '字面 _xHHHH_ 必须转义，避免被 Excel 解码');

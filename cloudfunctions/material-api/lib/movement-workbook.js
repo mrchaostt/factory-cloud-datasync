@@ -215,6 +215,24 @@ function cellStaticDecimal(shared, ref, style, milli) {
     : cellString(shared, ref, style, text);
 }
 
+/**
+ * 查询页要支持日期/商品筛选下的精确求和。超过 15 位有效数字的数量在明细里只能按文本保存，
+ * SUMIFS 会忽略文本，因此把「数量 × 1000」拆成「高位 + 低位 7 位 + 小数 3 位」三个数值段。
+ * 业务数量为正数（录入校验 > 0），每段都在 Excel 精确整数范围内，查询公式再逐段进位/借位。
+ */
+const QUANTITY_SEGMENT_BASE = 10000000n;
+
+function splitQuantitySegments(quantity) {
+  const milli = decimalToMilli(quantity, 'quantity');
+  const fraction = milli % MILLI;
+  const integer = milli / MILLI;
+  return {
+    high: (integer / QUANTITY_SEGMENT_BASE).toString(),
+    low: (integer % QUANTITY_SEGMENT_BASE).toString(),
+    fraction: fraction.toString(),
+  };
+}
+
 function createStringTable() {
   const indexes = new Map();
   const values = [];
@@ -267,7 +285,7 @@ function worksheetXml({ sheetData, columns, autoFilter, merges, validations, dim
     ? `<cols>${columns
         .map(
           (column) =>
-            `<col min="${column.min}" max="${column.max}" width="${column.width}" customWidth="1"/>`,
+            `<col min="${column.min}" max="${column.max}" width="${column.width}" customWidth="1"${column.hidden ? ' hidden="1"' : ''}/>`,
         )
         .join('')}</cols>`
     : '';
@@ -292,7 +310,7 @@ function uniqueMaterialNames(rows) {
   return [...new Set(rows.map((row) => String(row.material_name)))].sort();
 }
 
-function buildDetailSheet(shared, rows, names) {
+function buildDetailSheet(shared, rows, names, hasInexactQuantity) {
   const lastRow = Math.max(2, rows.length + 2);
   const cells = [];
   const titleCells = cellString(shared, 'A1', STYLE.title, '出入库明细');
@@ -324,8 +342,24 @@ function buildDetailSheet(shared, rows, names) {
       isIn
         ? cellBlank(cellRef(9, rowIndex), STYLE.outWeight)
         : cellDecimal(shared, cellRef(9, rowIndex), STYLE.outWeight, weight, 'weightKg'),
-    ].join('');
-    cells.push(rowXml(rowIndex, rowCells));
+    ];
+    if (hasInexactQuantity) {
+      const segments = splitQuantitySegments(quantity);
+      if (isIn) {
+        rowCells.push(
+          cellNumber(cellRef(10, rowIndex), STYLE.number, segments.high),
+          cellNumber(cellRef(11, rowIndex), STYLE.number, segments.low),
+          cellNumber(cellRef(12, rowIndex), STYLE.number, segments.fraction),
+        );
+      } else {
+        rowCells.push(
+          cellNumber(cellRef(13, rowIndex), STYLE.number, segments.high),
+          cellNumber(cellRef(14, rowIndex), STYLE.number, segments.low),
+          cellNumber(cellRef(15, rowIndex), STYLE.number, segments.fraction),
+        );
+      }
+    }
+    cells.push(rowXml(rowIndex, rowCells.join('')));
   });
   const validations =
     names.length === 0
@@ -338,7 +372,7 @@ function buildDetailSheet(shared, rows, names) {
         ];
   return worksheetXml({
     sheetData: cells.join(''),
-    dimension: `A1:I${lastRow}`,
+    dimension: `A1:${hasInexactQuantity ? 'O' : 'I'}${lastRow}`,
     columns: [
       { min: 1, max: 1, width: 12 },
       { min: 2, max: 2, width: 11 },
@@ -347,6 +381,7 @@ function buildDetailSheet(shared, rows, names) {
       { min: 5, max: 6, width: 10 },
       { min: 7, max: 7, width: 14 },
       { min: 8, max: 9, width: 12 },
+      ...(hasInexactQuantity ? [{ min: 10, max: 15, width: 8, hidden: true }] : []),
     ],
     autoFilter: `A2:I${lastRow}`,
     validations,
@@ -481,9 +516,55 @@ function querySumFormula(range) {
   return `IF($B$3="",IF($D$3="",SUM(明细表!${range}),SUMIFS(明细表!${range},明细表!$C$2:$C$999995,${criteria})),IF($D$3="",SUMIFS(明细表!${range},明细表!$A$2:$A$999995,$B$3),SUMIFS(明细表!${range},明细表!$A$2:$A$999995,$B$3,明细表!$C$2:$C$999995,${criteria})))`;
 }
 
+/** 把「高位 + 低位 7 位 + 小数 3 位」还原成与静态文本一致的十进制字符串。 */
+function queryQuantityTextFormula(highRef, lowRef, fractionRef) {
+  return `IF(${highRef}=0,IF(${lowRef}=0,"0",TEXT(${lowRef},"0")),TEXT(${highRef},"0")&TEXT(${lowRef},"0000000"))&"."&TEXT(${fractionRef},"000")`;
+}
+
+/**
+ * 查询页隐藏的中间公式：先用 SUMIFS 分段求和（保留日期/商品筛选），再逐段进位；
+ * 库存用两段逐位比较后做借位减法，正负都按同一套文本规则输出。
+ */
+function buildQueryHelperRows() {
+  const helper = (ref, formula) => cellFormula(ref, STYLE.formula, formula);
+  return [
+    rowXml(10, helper('H10', querySumFormula('J$2:J$999995')) + helper('I10', querySumFormula('M$2:M$999995'))),
+    rowXml(11, helper('H11', querySumFormula('K$2:K$999995')) + helper('I11', querySumFormula('N$2:N$999995'))),
+    rowXml(12, helper('H12', querySumFormula('L$2:L$999995')) + helper('I12', querySumFormula('O$2:O$999995'))),
+    rowXml(13, helper('H13', 'MOD(H12,1000)') + helper('I13', 'MOD(I12,1000)')),
+    rowXml(
+      14,
+      helper('H14', 'MOD(H11+INT(H12/1000),10000000)') +
+        helper('I14', 'MOD(I11+INT(I12/1000),10000000)'),
+    ),
+    rowXml(
+      15,
+      helper('H15', 'H10+INT((H11+INT(H12/1000))/10000000)') +
+        helper('I15', 'I10+INT((I11+INT(I12/1000))/10000000)'),
+    ),
+    rowXml(
+      16,
+      helper(
+        'H16',
+        'IF(OR(H15>I15,AND(H15=I15,H14>I14),AND(H15=I15,H14=I14,H13>=I13)),1,-1)',
+      ),
+    ),
+    rowXml(17, helper('H17', 'H13-I13') + helper('I17', 'I13-H13')),
+    rowXml(18, helper('H18', 'IF(H17<0,H17+1000,H17)') + helper('I18', 'IF(I17<0,I17+1000,I17)')),
+    rowXml(19, helper('H19', 'IF(H17<0,1,0)') + helper('I19', 'IF(I17<0,1,0)')),
+    rowXml(20, helper('H20', 'H14-I14-H19') + helper('I20', 'I14-H14-I19')),
+    rowXml(
+      21,
+      helper('H21', 'IF(H20<0,H20+10000000,H20)') +
+        helper('I21', 'IF(I20<0,I20+10000000,I20)'),
+    ),
+    rowXml(22, helper('H22', 'IF(H20<0,1,0)') + helper('I22', 'IF(I20<0,1,0)')),
+    rowXml(23, helper('H23', 'H15-I15-H22') + helper('I23', 'I15-H15-I22')),
+  ];
+}
+
 function buildQuerySheet(shared, names, rows) {
   const hasInexactQuantity = rows.some((row) => !isExcelExactDecimal(String(row.quantity ?? '')));
-  const totals = hasInexactQuantity ? materialTotals(rows, null) : null;
   const titleCells = [cellString(shared, 'B1', STYLE.title, '查询条件')];
   if (hasInexactQuantity) {
     titleCells.push(
@@ -491,7 +572,7 @@ function buildQuerySheet(shared, names, rows) {
         shared,
         'F1',
         STYLE.note,
-        '含超过 15 位有效数字的数量时，查询结果为导出时按空条件精确计算；按条件筛选请使用明细表。',
+        '含超过 15 位有效数字的数量时，查询结果由隐藏分段公式精确汇总，仍支持日期与商品名称筛选。',
       ),
     );
   }
@@ -499,15 +580,19 @@ function buildQuerySheet(shared, names, rows) {
     ? [
         rowXml(
           6,
-          `${cellString(shared, 'B6', STYLE.label, '入库')}${cellStaticDecimal(shared, 'C6', STYLE.formula, totals.inQty)}`,
+          `${cellString(shared, 'B6', STYLE.label, '入库')}${cellFormula('C6', STYLE.formula, queryQuantityTextFormula('H15', 'H14', 'H13'))}`,
         ),
         rowXml(
           7,
-          `${cellString(shared, 'B7', STYLE.label, '出库')}${cellStaticDecimal(shared, 'C7', STYLE.formula, totals.outQty)}`,
+          `${cellString(shared, 'B7', STYLE.label, '出库')}${cellFormula('C7', STYLE.formula, queryQuantityTextFormula('I15', 'I14', 'I13'))}`,
         ),
         rowXml(
           8,
-          `${cellString(shared, 'B8', STYLE.label, '库存')}${cellStaticDecimal(shared, 'C8', STYLE.formula, totals.balanceQty)}`,
+          `${cellString(shared, 'B8', STYLE.label, '库存')}${cellFormula(
+            'C8',
+            STYLE.formula,
+            `IF(H16>=0,${queryQuantityTextFormula('H23', 'H21', 'H18')},"-"&${queryQuantityTextFormula('I23', 'I21', 'I18')})`,
+          )}`,
         ),
       ]
     : [
@@ -535,6 +620,7 @@ function buildQuerySheet(shared, names, rows) {
     ),
     rowXml(4, cellString(shared, 'B4', STYLE.header, '查询结果')),
     ...resultCells,
+    ...(hasInexactQuantity ? buildQueryHelperRows() : []),
   ];
   const validations =
     names.length === 0
@@ -547,8 +633,13 @@ function buildQuerySheet(shared, names, rows) {
         ];
   return worksheetXml({
     sheetData: cells.join(''),
-    dimension: `B1:${hasInexactQuantity ? 'F' : 'D'}8`,
-    columns: [{ min: 2, max: 4, width: 14 }],
+    dimension: `B1:${hasInexactQuantity ? 'I23' : 'D8'}`,
+    columns: hasInexactQuantity
+      ? [
+          { min: 2, max: 4, width: 14 },
+          { min: 8, max: 9, width: 12, hidden: true },
+        ]
+      : [{ min: 2, max: 4, width: 14 }],
     merges: ['B4:C5'],
     validations,
   });
@@ -824,13 +915,16 @@ export function buildMovementsWorkbook({ occurredOn, rows, generatedAt = new Dat
     occurred_on: row.occurred_on ?? occurredOn,
   }));
   const names = uniqueMaterialNames(normalizedRows);
+  const hasInexactQuantity = normalizedRows.some(
+    (row) => !isExcelExactDecimal(String(row.quantity ?? '')),
+  );
   const shared = createStringTable();
   const sheets = [
     emptySheet(),
     buildHelpSheet(shared),
     buildSummarySheet(shared, names, normalizedRows),
     buildQuerySheet(shared, names, normalizedRows),
-    buildDetailSheet(shared, normalizedRows, names),
+    buildDetailSheet(shared, normalizedRows, names, hasInexactQuantity),
     buildNamesSheet(shared, names),
     buildSheet1(shared),
     emptySheet(),
