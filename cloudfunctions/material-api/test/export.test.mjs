@@ -13,7 +13,7 @@ import pg from 'pg';
 import { hashPassword } from '../../../scripts/lib/password.mjs';
 import { applyMigrations } from '../../../scripts/lib/pg.mjs';
 
-import { EXPORT_BATCH_SIZE, createStore } from '../db/store.js';
+import { EXPORT_BATCH_SIZE, createStore, literal } from '../db/store.js';
 import { createPgExecutor, createPgStore } from './helpers/pg-executor.mjs';
 import { unzip } from './helpers/unzip.mjs';
 import {
@@ -553,6 +553,116 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     } finally {
       bulkServer.closeIdleConnections();
       await new Promise((ok) => bulkServer.close(() => ok()));
+    }
+  });
+
+  await t.test('并发同数量改动：取到的行不是同一快照就拒绝', { timeout: 300_000 }, async () => {
+    const material = await client.query(
+      `insert into materials (name) values ('并发物料') returning id`,
+    );
+    const materialId = material.rows[0].id;
+    const insertDay = async (day) => {
+      await client.query(
+        `insert into movements
+           (direction, occurred_on, material_id, material_name, worker_id, worker_name,
+            destination, quantity, weight_kg, created_by, updated_by)
+         select case when g % 2 = 0 then 'in' else 'out' end,
+                $1::date, $2::uuid, '并发物料', null, null, null,
+                (g % 97 + 1)::numeric(18,3), (g % 31 + 1)::numeric(18,3),
+                $3::uuid, $3::uuid
+           from generate_series(1, 1500) as g`,
+        [day, materialId, loggerId],
+      );
+    };
+
+    const rejectionDay = '2026-11-25';
+    await insertDay(rejectionDay);
+    let mutated = false;
+    const pgExecutor = createPgExecutor(client);
+    const racingExecutor = {
+      async query(sql) {
+        if (!mutated && sql.includes('limit ')) {
+          mutated = true;
+          const updated = await pgExecutor.query(
+            `update movements
+                set quantity = quantity + 0.001
+              where id = (
+                select id from movements
+                 where occurred_on = ${literal(rejectionDay)}::date
+                   and deleted_at is null
+                 order by id
+                 limit 1
+              )
+              returning id`,
+          );
+          assert.equal(updated.rows.length, 1, '并发测试应改到一行');
+        }
+        return pgExecutor.query(sql);
+      },
+    };
+    const rejectionServer = api.createServer({ store: createStore(racingExecutor) });
+    await new Promise((ok) => rejectionServer.listen(0, '127.0.0.1', ok));
+    const rejectionAddress = rejectionServer.address();
+    assert.ok(rejectionAddress && typeof rejectionAddress === 'object');
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${rejectionAddress.port}/movements/export?date=${rejectionDay}`,
+        { headers: { Authorization: `Bearer ${loggerToken}` } },
+      );
+      const result = { status: response.status, body: JSON.parse(await response.text()) };
+      assert.equal(mutated, true);
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal(result.body.error.code, 'CONFLICT');
+      assert.match(result.body.error.message, /导出期间流水发生变化/);
+      assert.equal(result.body.error.details.expected, 1500);
+      assert.equal(result.body.error.details.received, 1500);
+      assert.equal(result.body.data, undefined);
+    } finally {
+      rejectionServer.closeIdleConnections();
+      await new Promise((ok) => rejectionServer.close(() => ok()));
+    }
+
+    const snapshotDay = '2026-11-24';
+    await insertDay(snapshotDay);
+    let mutatedAfterFetch = false;
+    const snapshotExecutor = {
+      async query(sql) {
+        const result = await pgExecutor.query(sql);
+        if (!mutatedAfterFetch && sql.includes('limit ') && result.rows.length < EXPORT_BATCH_SIZE) {
+          mutatedAfterFetch = true;
+          const updated = await pgExecutor.query(
+            `update movements
+                set quantity = quantity + 0.001
+              where id = (
+                select id from movements
+                 where occurred_on = ${literal(snapshotDay)}::date
+                   and deleted_at is null
+                 order by id
+                 limit 1
+              )
+              returning id`,
+          );
+          assert.equal(updated.rows.length, 1, '并发测试应改到一行');
+        }
+        return result;
+      },
+    };
+    const snapshotServer = api.createServer({ store: createStore(snapshotExecutor) });
+    await new Promise((ok) => snapshotServer.listen(0, '127.0.0.1', ok));
+    const snapshotAddress = snapshotServer.address();
+    assert.ok(snapshotAddress && typeof snapshotAddress === 'object');
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${snapshotAddress.port}/movements/export?date=${snapshotDay}`,
+        { headers: { Authorization: `Bearer ${loggerToken}` } },
+      );
+      const result = { status: response.status, body: JSON.parse(await response.text()) };
+      assert.equal(mutatedAfterFetch, true);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.data.rowCount, 1500, '改动发生在取全之后，返回的仍是原快照');
+    } finally {
+      snapshotServer.closeIdleConnections();
+      await new Promise((ok) => snapshotServer.close(() => ok()));
     }
   });
 

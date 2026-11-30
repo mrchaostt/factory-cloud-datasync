@@ -14,7 +14,7 @@ db/index.js           默认 store 装配（运行时临时凭据）
 lib/movement-workbook.js  按业务日生成同构 XLSX（零依赖 OOXML + ZIP；仅允许列，无工人/创建人/去向）
 scf_bootstrap         SCF 启动脚本（LF、执行位、/var/lang/node24/bin/node）
 test/api.test.mjs     嵌入式 PostgreSQL 集成测试（HTTP 全链路 + §9 语义）
-test/export.test.mjs  导出接口集成测试（权限/日期/姓名排除/XLSX 结构/分批完整导出/字面匹配/高精度与 XML 转义）
+test/export.test.mjs  导出接口集成测试（权限/日期/姓名排除/XLSX 结构/分批快照导出/并发改动拒绝/字面匹配/高精度与 XML 转义）
 test/execute-pgsql.test.mjs  适配层单测（签名向量、归一、错误映射、超时不重试）
 test/quick-fallback.test.mjs 常用物料冷启动兜底与频次优先
 ```

@@ -7,12 +7,33 @@
  * 这里再做一次格式断言，避免把未校验的值拼进 SQL。
  */
 
+import { createHash } from 'node:crypto';
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
 
 /** 单次 ExecutePGSql 的稳定分页大小：远低于平台响应上限，避免大结果集被网关截断。 */
 export const EXPORT_BATCH_SIZE = 1000;
+
+/**
+ * 每行导出投影的指纹。jsonb 数组带转义，物料名里出现分隔符也不会拼出歧义。
+ * 同一表达式用于快照 SQL 和分页 SQL，本地再把分页返回的行指纹按同样顺序拼起来校验。
+ */
+const EXPORT_ROW_HASH = `encode(sha256(convert_to(jsonb_build_array(m.id::text, m.material_name, m.direction, m.quantity::numeric(18,3)::text, m.weight_kg::numeric(18,3)::text)::text, 'UTF8')), 'hex')`;
+
+function sha256Text(value) {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+/** 导出期间有效投影发生变化：调用方应明确拒绝，而不是返回混合快照或残缺文件。 */
+export class ExportSnapshotChangedError extends Error {
+  constructor(details = {}) {
+    super('导出期间流水发生变化，请重试。');
+    this.name = 'ExportSnapshotChangedError';
+    this.details = details;
+  }
+}
 
 /** 字符串字面量：E'' 同时兼容 standard_conforming_strings 开/关两种服务端设置。 */
 export function literal(value) {
@@ -202,21 +223,48 @@ export function createStore(db) {
 
     /**
      * 单日导出：只取导出允许的列（物料名/方向/数量/重量）。
-     * ExecutePGSql 单次返回有载荷边界，因此按稳定排序键（物料名/方向/数量/重量/id）分批取全，
-     * 最后用总数核对；少取、平台截断或并发变化都会显式报错，绝不返回残缺数组。
+     *
+     * ExecutePGSql 每次调用都是独立事务，不能跨页共享快照。这里用「一次快照指纹 + 稳定分页」：
+     * - 首条 SQL 在同一个语句快照里返回总数与全量投影的 sha256 指纹（只扫描一次，不逐页聚合）；
+     * - 分页按 (物料名/方向/数量/重量/id) 稳定排序，每行带回同一表达式的行指纹；
+     * - 本地按相同顺序拼接行指纹再算 sha256，必须与首条快照完全一致。
+     * 这样并发新增/删除/修改即使总数不变、甚至改完又改回，只要实际取到的行不是首条 SQL
+     * 看到的那个精确快照，就会显式报错；不依赖「总数相等」这种会漏行/重复的判断。
      */
     async exportMovements({ occurredOn, batchSize = EXPORT_BATCH_SIZE }) {
       if (!Number.isInteger(batchSize) || batchSize < 1) {
         throw new TypeError(`导出查询 batchSize 非法：${String(batchSize)}`);
       }
       const whereSql = `m.deleted_at is null and m.occurred_on = ${dateLiteral(occurredOn)}`;
-      const countResult = await query(`select count(*)::int as total from movements m where ${whereSql}`);
-      const total = Number(countResult.rows[0]?.total ?? 0);
+      const snapshotResult = await query(
+        `with day as (
+           select m.id,
+                  m.material_name,
+                  m.direction,
+                  m.quantity,
+                  m.weight_kg,
+                  ${EXPORT_ROW_HASH} as row_hash
+             from movements m
+            where ${whereSql}
+         )
+         select count(*)::int as total,
+                coalesce(
+                  encode(sha256(convert_to(string_agg(row_hash, '' order by material_name asc, direction asc, quantity asc, weight_kg asc, id asc), 'UTF8')), 'hex'),
+                  encode(sha256(convert_to('', 'UTF8')), 'hex')
+                ) as fingerprint
+           from day`,
+      );
+      const total = Number(snapshotResult.rows[0]?.total ?? 0);
+      const snapshotFingerprint = String(snapshotResult.rows[0]?.fingerprint ?? '');
       if (total === 0) {
+        if (snapshotFingerprint !== sha256Text('')) {
+          throw new ExportSnapshotChangedError({ expected: 0, received: 0 });
+        }
         return { total: 0, rows: [] };
       }
 
       const rows = [];
+      const rowHashes = [];
       let cursor = null;
       for (;;) {
         const cursorSql =
@@ -228,7 +276,8 @@ export function createStore(db) {
                   m.direction,
                   m.quantity::numeric(18,3)::text as quantity,
                   m.weight_kg::numeric(18,3)::text as weight_kg,
-                  m.id
+                  m.id,
+                  ${EXPORT_ROW_HASH} as row_hash
              from movements m
             where ${whereSql}
               ${cursorSql}
@@ -245,11 +294,17 @@ export function createStore(db) {
             quantity: row.quantity,
             weight_kg: row.weight_kg,
           });
+          rowHashes.push(row.row_hash);
         }
         cursor = batch[batch.length - 1];
         if (rows.length >= total || batch.length < batchSize) {
           break;
         }
+      }
+
+      const fetchedFingerprint = sha256Text(rowHashes.join(''));
+      if (rows.length !== total || fetchedFingerprint !== snapshotFingerprint) {
+        throw new ExportSnapshotChangedError({ expected: total, received: rows.length });
       }
       return { total, rows };
     },
