@@ -309,6 +309,153 @@ export function createStore(db) {
       return { total, rows };
     },
 
+    /**
+     * 大文件导出暂存（job 状态为 building 时不可读）。
+     * 先建 job，再逐片写入 export_chunks，全部写完才 publish 成 ready；任何一步失败都由调用方删除 job。
+     */
+    async beginExportJob({
+      exportId,
+      ownerId,
+      occurredOn,
+      fileName,
+      rowCount,
+      totalBytes,
+      sha256,
+      chunkSize,
+      totalChunks,
+      ttlSeconds,
+    }) {
+      for (const [name, value] of [
+        ['rowCount', rowCount],
+        ['totalBytes', totalBytes],
+        ['chunkSize', chunkSize],
+        ['totalChunks', totalChunks],
+        ['ttlSeconds', ttlSeconds],
+      ]) {
+        if (!Number.isInteger(value) || value < 0) {
+          throw new TypeError(`导出暂存 ${name} 非法：${String(value)}`);
+        }
+      }
+      if (totalBytes <= 0 || chunkSize <= 0 || totalChunks <= 0 || ttlSeconds <= 0) {
+        throw new TypeError('导出暂存的大小与有效期必须大于 0。');
+      }
+      if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) {
+        throw new TypeError('导出暂存 sha256 非法。');
+      }
+      await query(
+        `with cleanup as (
+           delete from export_jobs
+            where expires_at <= now()
+          returning 1
+         ), inserted as (
+           insert into export_jobs
+             (id, owner_id, occurred_on, file_name, row_count, total_bytes, sha256,
+              chunk_size, total_chunks, expires_at)
+           values
+             (${uuidLiteral(exportId)}, ${uuidLiteral(ownerId)}, ${dateLiteral(occurredOn)},
+              ${literal(fileName)}, ${literal(rowCount)}, ${literal(totalBytes)}, ${literal(sha256)},
+              ${literal(chunkSize)}, ${literal(totalChunks)},
+              now() + make_interval(secs => ${literal(ttlSeconds)}))
+           returning id
+         )
+         select count(*)::int as inserted from inserted`,
+      );
+    },
+
+    async appendExportChunk({ exportId, index, content, byteSize, sha256 }) {
+      if (!Number.isInteger(index) || index < 0) {
+        throw new TypeError(`导出分片序号非法：${String(index)}`);
+      }
+      if (!Number.isInteger(byteSize) || byteSize <= 0) {
+        throw new TypeError(`导出分片大小非法：${String(byteSize)}`);
+      }
+      if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) {
+        throw new TypeError('导出分片 sha256 非法。');
+      }
+      if (typeof content !== 'string' || content === '') {
+        throw new TypeError('导出分片内容不能为空。');
+      }
+      await query(
+        `with inserted as (
+           insert into export_chunks (job_id, chunk_index, content, byte_size, sha256)
+           values (${uuidLiteral(exportId)}, ${literal(index)}, ${literal(content)},
+                   ${literal(byteSize)}, ${literal(sha256)})
+           returning 1
+         )
+         select count(*)::int as inserted from inserted`,
+      );
+    },
+
+    /** 只有分片数量、序号区间都与声明一致才发布；返回 false 表示不是完整文件。 */
+    async publishExportJob(exportId) {
+      const { rows } = await query(
+        `with job as (
+           select j.id, j.total_chunks
+             from export_jobs j
+            where j.id = ${uuidLiteral(exportId)}
+              and j.status = 'building'
+              and (select count(*) from export_chunks c where c.job_id = j.id) = j.total_chunks
+              and (select min(c.chunk_index) from export_chunks c where c.job_id = j.id) = 0
+              and (select max(c.chunk_index) from export_chunks c where c.job_id = j.id) = j.total_chunks - 1
+         ), updated as (
+           update export_jobs j
+              set status = 'ready',
+                  ready_at = now()
+             from job
+            where j.id = job.id
+          returning j.id
+         )
+         select count(*)::int as published from updated`,
+      );
+      return (rows[0]?.published ?? 0) > 0;
+    },
+
+    async deleteExportJob(exportId) {
+      await query(
+        `with deleted as (
+           delete from export_jobs
+            where id = ${uuidLiteral(exportId)}
+          returning 1
+         )
+         select count(*)::int as deleted from deleted`,
+      );
+    },
+
+    /** 读取一个分片；非所有者、未发布、已过期都返回 null，不泄露 job 是否存在。 */
+    async findExportChunk({ exportId, ownerId, index }) {
+      if (!Number.isInteger(index) || index < 0) {
+        throw new TypeError(`导出分片序号非法：${String(index)}`);
+      }
+      const { rows } = await query(
+        `select c.chunk_index,
+                c.content,
+                c.byte_size,
+                c.sha256,
+                j.total_chunks
+           from export_chunks c
+           join export_jobs j on j.id = c.job_id
+          where c.job_id = ${uuidLiteral(exportId)}
+            and c.chunk_index = ${literal(index)}
+            and j.owner_id = ${uuidLiteral(ownerId)}
+            and j.status = 'ready'
+            and j.expires_at > now()`,
+      );
+      return rows[0] ?? null;
+    },
+
+    /** 显式清理过期暂存；beginExportJob 也会顺手清理，正常无需单独调用。 */
+    async deleteExpiredExportJobs() {
+      const { rows } = await query(
+        `with deleted as (
+           delete from export_jobs
+            where expires_at <= now()
+          returning 1
+         )
+         select count(*)::int as deleted from deleted`,
+      );
+      return rows[0]?.deleted ?? 0;
+    },
+
     async listStock({ keyword, from, to, page, pageSize }) {
       const conditions = ['m.deleted_at is null'];
       if (keyword !== '') {

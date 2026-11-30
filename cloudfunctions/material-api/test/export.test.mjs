@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -223,7 +223,8 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
 
   Object.assign(process.env, { JWT_SECRET });
   const api = await import('../index.js');
-  const server = api.createServer({ store: createPgStore(client) });
+  const store = createPgStore(client);
+  const server = api.createServer({ store });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
@@ -553,6 +554,173 @@ test('导出接口：权限/日期/姓名排除/真实 XLSX 结构/全部匹配�
     } finally {
       bulkServer.closeIdleConnections();
       await new Promise((ok) => bulkServer.close(() => ok()));
+    }
+  });
+
+  const largeDay = '2026-11-20';
+
+  await t.test('单日导出超过 6MB：分块暂存完整交付，单片响应低于平台上限', { timeout: 300_000 }, async (t) => {
+    const largeMaterial = await client.query(
+      `insert into materials (name) values ('大文件物料') returning id`,
+    );
+    const largeMaterialId = largeMaterial.rows[0].id;
+    const largeRowCount = 120_000;
+    await client.query(
+      `insert into movements
+         (direction, occurred_on, material_id, material_name, worker_id, worker_name,
+          destination, quantity, weight_kg, created_by, updated_by)
+       select case when g % 2 = 0 then 'in' else 'out' end,
+              $3::date, $1::uuid,
+              '大文件物料-' || g || '-' || md5(g::text) || md5((g * 7)::text),
+              null, null, null,
+              (g % 997 + 1)::numeric(18,3), (g % 89 + 1)::numeric(18,3),
+              $2::uuid, $2::uuid
+         from generate_series(1, $4) as g`,
+      [largeMaterialId, loggerId, largeDay, largeRowCount],
+    );
+
+    const startedAt = Date.now();
+    const result = await request('GET', `/movements/export?date=${largeDay}`, { token: loggerToken });
+    assert.equal(result.status, 200, result.text);
+    const data = result.body.data;
+    assert.equal(data.base64, undefined, '超过内联阈值时不应在首个响应里携带文件');
+    assert.equal(data.fileName, `出入库明细-${largeDay}.xlsx`);
+    assert.equal(data.rowCount, largeRowCount);
+    assert.ok(data.totalBytes > 6 * 1024 * 1024, `实际文件应超过 6MB，实际 ${data.totalBytes}`);
+    assert.ok(data.totalChunks > 1);
+    assert.ok(
+      result.text.length < 6 * 1024 * 1024,
+      `首个响应必须低于平台 6MB 上限，实际 ${result.text.length}`,
+    );
+
+    const chunks = [];
+    let totalBytes = 0;
+    for (let index = 0; index < data.totalChunks; index += 1) {
+      const chunkResult = await request(
+        'GET',
+        `/movements/export/${data.exportId}/chunks/${index}`,
+        { token: loggerToken },
+      );
+      assert.equal(chunkResult.status, 200, chunkResult.text);
+      assert.ok(
+        chunkResult.text.length < 6 * 1024 * 1024,
+        `分片 ${index} 响应必须低于 6MB，实际 ${chunkResult.text.length}`,
+      );
+      const chunk = chunkResult.body.data;
+      assert.equal(chunk.exportId, data.exportId);
+      assert.equal(chunk.index, index, '分片必须按请求顺序返回');
+      assert.equal(chunk.totalChunks, data.totalChunks);
+      const bytes = Buffer.from(chunk.base64, 'base64');
+      assert.equal(bytes.length, chunk.size);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), chunk.sha256);
+      chunks.push(bytes);
+      totalBytes += bytes.length;
+    }
+
+    const file = Buffer.concat(chunks);
+    assert.equal(totalBytes, data.totalBytes);
+    assert.equal(file.length, data.totalBytes);
+    assert.equal(createHash('sha256').update(file).digest('hex'), data.sha256);
+    assert.equal(file.subarray(0, 2).toString('latin1'), 'PK');
+    const { files, workbook } = decodeWorkbook({ base64: file.toString('base64') });
+    assert.deepEqual(workbookSheetNames(workbook), SHEET_NAMES);
+    const detailRows = rowsOf(files.get('xl/worksheets/sheet5.xml').toString('utf8'));
+    assert.equal(detailRows.length, largeRowCount + 2, '拼回后的工作簿必须包含全部明细行');
+    t.diagnostic(
+      `大文件导出：${data.totalBytes} bytes / ${data.totalChunks} 片 / 首响应 ${result.text.length} bytes / ${Date.now() - startedAt}ms`,
+    );
+
+    const chunkPath = `/movements/export/${data.exportId}/chunks/0`;
+    const anonymous = await request('GET', chunkPath);
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.body.error.code, 'UNAUTHORIZED');
+
+    const otherOwner = await request('GET', chunkPath, { token: adminToken });
+    assert.equal(otherOwner.status, 404, '非所有者不能读取分片');
+    assert.equal(otherOwner.body.error.code, 'NOT_FOUND');
+
+    const mobileLogger = await request('GET', chunkPath, {
+      token: loggerToken,
+      headers: { 'x-client-type': 'mobile' },
+    });
+    assert.equal(mobileLogger.status, 403);
+    assert.equal(mobileLogger.body.error.code, 'FORBIDDEN');
+
+    const invalidId = await request('GET', '/movements/export/not-a-uuid/chunks/0', {
+      token: loggerToken,
+    });
+    assert.equal(invalidId.status, 404);
+    const invalidIndex = await request(
+      'GET',
+      `/movements/export/${data.exportId}/chunks/${data.totalChunks}`,
+      { token: loggerToken },
+    );
+    assert.equal(invalidIndex.status, 404);
+
+    // 未发布（building）的 job 不可读：构建失败不会暴露半文件
+    await client.query(`update export_jobs set status = 'building' where id = $1`, [data.exportId]);
+    const unpublished = await request('GET', chunkPath, { token: loggerToken });
+    assert.equal(unpublished.status, 404);
+    await client.query(`update export_jobs set status = 'ready' where id = $1`, [data.exportId]);
+
+    // 过期后不可读，且下一次清理会同时删掉 job 与分片
+    await client.query(
+      `update export_jobs set expires_at = now() - interval '1 minute' where id = $1`,
+      [data.exportId],
+    );
+    const expired = await request('GET', chunkPath, { token: loggerToken });
+    assert.equal(expired.status, 404);
+    assert.equal(expired.body.error.code, 'NOT_FOUND');
+    const deleted = await store.deleteExpiredExportJobs();
+    assert.ok(deleted >= 1);
+    const remaining = await client.query(
+      `select (select count(*) from export_jobs where id = $1)::int as jobs,
+              (select count(*) from export_chunks where job_id = $1)::int as chunks`,
+      [data.exportId],
+    );
+    assert.equal(remaining.rows[0].jobs, 0);
+    assert.equal(remaining.rows[0].chunks, 0, '过期清理必须级联删除分片');
+  });
+
+  await t.test('大文件暂存中途失败：删除未发布 job，不留下可下载半文件', { timeout: 300_000 }, async () => {
+    let failedJobId = null;
+    const failingStore = {
+      ...store,
+      async beginExportJob(input) {
+        failedJobId = input.exportId;
+        return store.beginExportJob(input);
+      },
+      async appendExportChunk(input) {
+        if (input.index === 1) {
+          throw new Error('模拟分片写入失败');
+        }
+        return store.appendExportChunk(input);
+      },
+    };
+    const failingServer = api.createServer({ store: failingStore });
+    await new Promise((ok) => failingServer.listen(0, '127.0.0.1', ok));
+    const failingAddress = failingServer.address();
+    assert.ok(failingAddress && typeof failingAddress === 'object');
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${failingAddress.port}/movements/export?date=${largeDay}`,
+        { headers: { Authorization: `Bearer ${loggerToken}` } },
+      );
+      const result = { status: response.status, body: JSON.parse(await response.text()) };
+      assert.equal(result.status, 500, JSON.stringify(result.body));
+      assert.equal(result.body.error.code, 'INTERNAL_ERROR');
+      assert.equal(result.body.data, undefined);
+      assert.ok(failedJobId);
+      const remaining = await client.query(
+        `select (select count(*) from export_jobs where id = $1)::int as jobs,
+                (select count(*) from export_chunks where job_id = $1)::int as chunks`,
+        [failedJobId],
+      );
+      assert.equal(remaining.rows[0].jobs, 0, '失败后必须删除未发布的 job');
+      assert.equal(remaining.rows[0].chunks, 0, '失败后必须级联删除已写入的分片');
+    } finally {
+      failingServer.closeIdleConnections();
+      await new Promise((ok) => failingServer.close(() => ok()));
     }
   });
 

@@ -28,8 +28,29 @@ import type {
   WorkerPatch,
   WorkerProductionResult,
 } from './dto.js';
+import { base64ToBytes, bytesToBase64, sha256Hex } from './binary.js';
 import { ApiError } from './errors.js';
 import { normalizePageParams } from './validation.js';
+
+/** 大文件导出清单：文件本体不随首个响应返回，客户端按 totalChunks 逐片下载。 */
+interface MovementExcelExportManifest {
+  fileName: string;
+  rowCount: number;
+  exportId: string;
+  totalChunks: number;
+  totalBytes: number;
+  chunkSize: number;
+  sha256: string;
+}
+
+interface MovementExcelExportChunk {
+  exportId: string;
+  index: number;
+  base64: string;
+  size: number;
+  sha256: string;
+  totalChunks: number;
+}
 
 export interface ApiResponseLike {
   ok: boolean;
@@ -151,11 +172,26 @@ export class ApiClient {
     await this.#request<null>('DELETE', `/movements/${encodeURIComponent(id)}`);
   }
 
-  /** 按业务日导出全部未删除流水为 XLSX；日期为 YYYY-MM-DD，不受列表分页/筛选影响 */
+  /**
+   * 按业务日导出全部未删除流水为 XLSX；日期为 YYYY-MM-DD，不受列表分页/筛选影响。
+   *
+   * 小文件服务端直接返回 { fileName, base64, rowCount }；超过单响应上限时返回分块清单，
+   * 本方法会按顺序下载全部分片、校验序号/长度/SHA-256 后再拼回同一返回结构，
+   * 调用方（桌面端/手机端）无需感知传输方式；任一分片失败都不会返回半文件。
+   */
   async exportMovementsExcel(occurredOn: string): Promise<MovementExcelExport> {
-    return this.#request<MovementExcelExport>('GET', '/movements/export', {
-      query: { date: occurredOn },
-    });
+    const result = await this.#request<MovementExcelExport | MovementExcelExportManifest>(
+      'GET',
+      '/movements/export',
+      { query: { date: occurredOn } },
+    );
+    if (isInlineExport(result)) {
+      return result;
+    }
+    if (!isExportManifest(result)) {
+      throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。');
+    }
+    return this.#downloadStagedExport(result);
   }
 
   async listStock(query: StockQuery = {}): Promise<Paginated<StockRow>> {
@@ -246,6 +282,50 @@ export class ApiClient {
     await this.#request<null>('POST', `/users/${encodeURIComponent(id)}/reset-password`, {
       body: input,
     });
+  }
+
+  async #downloadStagedExport(manifest: MovementExcelExportManifest): Promise<MovementExcelExport> {
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    for (let index = 0; index < manifest.totalChunks; index += 1) {
+      const chunk = await this.#request<MovementExcelExportChunk>(
+        'GET',
+        `/movements/export/${encodeURIComponent(manifest.exportId)}/chunks/${index}`,
+      );
+      if (
+        !isExportChunk(chunk) ||
+        chunk.exportId !== manifest.exportId ||
+        chunk.index !== index ||
+        chunk.totalChunks !== manifest.totalChunks ||
+        chunk.size !== expectedChunkSize(manifest, index)
+      ) {
+        throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
+      }
+      const bytes = decodeChunk(chunk.base64);
+      if (bytes.length !== chunk.size || sha256Hex(bytes) !== chunk.sha256) {
+        throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
+      }
+      chunks.push(bytes);
+      totalBytes += bytes.length;
+    }
+    if (totalBytes !== manifest.totalBytes) {
+      throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
+    }
+
+    const file = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      file.set(chunk, offset);
+      offset += chunk.length;
+    }
+    if (sha256Hex(file) !== manifest.sha256) {
+      throw new ApiError('INTERNAL_ERROR', '导出文件校验失败，已取消下载。');
+    }
+    return {
+      fileName: manifest.fileName,
+      base64: bytesToBase64(file),
+      rowCount: manifest.rowCount,
+    };
   }
 
   async #request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
@@ -341,4 +421,70 @@ function toApiError(status: number, payload: unknown): ApiError {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isInlineExport(value: unknown): value is MovementExcelExport {
+  return (
+    isRecord(value) &&
+    typeof value.fileName === 'string' &&
+    typeof value.base64 === 'string' &&
+    typeof value.rowCount === 'number'
+  );
+}
+
+function isExportManifest(value: unknown): value is MovementExcelExportManifest {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const { fileName, rowCount, exportId, totalChunks, totalBytes, chunkSize, sha256 } = value;
+  return (
+    typeof fileName === 'string' &&
+    isNonNegativeInteger(rowCount) &&
+    typeof exportId === 'string' &&
+    exportId.length > 0 &&
+    isPositiveInteger(totalChunks) &&
+    isPositiveInteger(totalBytes) &&
+    isPositiveInteger(chunkSize) &&
+    typeof sha256 === 'string' &&
+    /^[0-9a-f]{64}$/.test(sha256) &&
+    totalChunks === Math.ceil(totalBytes / chunkSize)
+  );
+}
+
+function isExportChunk(value: unknown): value is MovementExcelExportChunk {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const { exportId, index, base64, size, sha256, totalChunks } = value;
+  return (
+    typeof exportId === 'string' &&
+    isNonNegativeInteger(index) &&
+    typeof base64 === 'string' &&
+    isPositiveInteger(size) &&
+    typeof sha256 === 'string' &&
+    /^[0-9a-f]{64}$/.test(sha256) &&
+    isPositiveInteger(totalChunks)
+  );
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function expectedChunkSize(manifest: MovementExcelExportManifest, index: number): number {
+  return index === manifest.totalChunks - 1
+    ? manifest.totalBytes - manifest.chunkSize * (manifest.totalChunks - 1)
+    : manifest.chunkSize;
+}
+
+function decodeChunk(base64: string): Uint8Array {
+  try {
+    return base64ToBytes(base64);
+  } catch {
+    throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
+  }
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import type { ApiRequestInitLike } from '../src/index.js';
@@ -216,6 +217,124 @@ test('导出流水 Excel：固定 GET /movements/export?date=YYYY-MM-DD 并返�
   assert.equal(url.searchParams.size, 1);
   assert.equal(calls[0]?.init.method, 'GET');
   assert.equal(calls[0]?.init.headers.Authorization, 'Bearer jwt');
+});
+
+function sha256Hex(buffer: Buffer): string {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function stagedExportFixture() {
+  const file = Buffer.from('PK\u0003\u0004 大文件导出分片测试内容'.repeat(7), 'utf8');
+  const chunkSize = 16;
+  const totalChunks = Math.ceil(file.length / chunkSize);
+  const manifest = {
+    fileName: '出入库明细-2026-11-30.xlsx',
+    rowCount: 42,
+    exportId: '11111111-1111-4111-8111-111111111111',
+    totalChunks,
+    totalBytes: file.length,
+    chunkSize,
+    sha256: sha256Hex(file),
+  };
+  const chunks = Array.from({ length: totalChunks }, (_value, index) => {
+    const bytes = file.subarray(index * chunkSize, (index + 1) * chunkSize);
+    return {
+      exportId: manifest.exportId,
+      index,
+      base64: bytes.toString('base64'),
+      size: bytes.length,
+      sha256: sha256Hex(bytes),
+      totalChunks,
+    };
+  });
+  return { file, manifest, chunks };
+}
+
+test('导出大文件：按清单顺序下载分片、校验 SHA-256 后拼回原 base64 契约', async () => {
+  const { file, manifest, chunks } = stagedExportFixture();
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com/material-api/',
+    token: 'jwt',
+    fetchImpl: recordingFetch((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith('/movements/export')) {
+        return jsonResponse({ data: manifest });
+      }
+      const match = /\/chunks\/(\d+)$/.exec(parsed.pathname);
+      assert.ok(match, `未知导出路径：${parsed.pathname}`);
+      const index = Number(match[1]);
+      return jsonResponse({ data: chunks[index] });
+    }, calls),
+  });
+
+  const result = await client.exportMovementsExcel('2026-11-30');
+  assert.deepEqual(result, {
+    fileName: manifest.fileName,
+    base64: file.toString('base64'),
+    rowCount: manifest.rowCount,
+  });
+  assert.equal(calls.length, 1 + manifest.totalChunks);
+  for (let index = 0; index < manifest.totalChunks; index += 1) {
+    const url = new URL(calls[index + 1]?.url ?? '');
+    assert.equal(
+      url.pathname,
+      `/material-api/movements/export/${manifest.exportId}/chunks/${index}`,
+      '必须按 0..totalChunks-1 的顺序下载',
+    );
+    assert.equal(calls[index + 1]?.init.headers.Authorization, 'Bearer jwt');
+  }
+});
+
+test('导出大文件：分片损坏、序号错乱或中途过期时不返回半文件', async () => {
+  const { manifest, chunks } = stagedExportFixture();
+
+  const createClient = (
+    responder: (index: number) => { ok: boolean; status: number; text(): Promise<string> },
+  ) =>
+    new ApiClient({
+      baseUrl: 'https://api.example.com',
+      token: 'jwt',
+      fetchImpl: async (url) => {
+        if (url.endsWith('/movements/export?date=2026-11-30')) {
+          return jsonResponse({ data: manifest });
+        }
+        const match = /\/chunks\/(\d+)$/.exec(url);
+        assert.ok(match);
+        return responder(Number(match[1]));
+      },
+    });
+
+  const corrupted = createClient((index) =>
+    jsonResponse({
+      data:
+        index === 1
+          ? { ...chunks[index], base64: Buffer.from('xxxxxxxxxxxxxxxx').toString('base64') }
+          : chunks[index],
+    }),
+  );
+  await assert.rejects(
+    corrupted.exportMovementsExcel('2026-11-30'),
+    (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+  );
+
+  const outOfOrder = createClient((index) =>
+    jsonResponse({ data: index === 0 ? { ...chunks[0], index: 1 } : chunks[index] }),
+  );
+  await assert.rejects(
+    outOfOrder.exportMovementsExcel('2026-11-30'),
+    (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+  );
+
+  const expired = createClient((index) =>
+    index === 2
+      ? jsonResponse({ error: { code: 'NOT_FOUND', message: '导出文件不存在或已过期。' } }, 404)
+      : jsonResponse({ data: chunks[index] }),
+  );
+  await assert.rejects(
+    expired.exportMovementsExcel('2026-11-30'),
+    (error: unknown) => isApiError(error) && error.code === 'NOT_FOUND',
+  );
 });
 
 test('物料接口：搜索、新建、按方向 Top10', async () => {
