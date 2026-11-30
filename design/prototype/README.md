@@ -7,6 +7,7 @@ Windows 桌面端与 Android 手机端静态 HTML 原型（已同步第二期全
   - **入库工人与多规格录入 / 出库去向**：入库必填工人（支持同名按编号区分、直接新建工人）并支持多规格动态增行（1 行走 `createMovement`，多行走 `createMovementsBatch`）；出库隐藏工人并必填「出库去向（1~100 字）」；流水表列头更新为「工人 / 去向」，支持按工人筛选及关键字同时匹配物料/工人/去向。
   - **工人管理与纯入库产量统计**：桌面端左侧新增「工人」页，手机端底部新增「工人」Tab；支持搜索（姓名/编号/电话）、显示已离厂、新增/编辑（含电话号码）/软删离厂/恢复在厂，查看单个工人的纯入库产量统计（不含出库）按成品规格汇总与入库明细。
   - **老板账号管理与自助改密**：手机端仅限老板账号（`admin`）登录（`logger` 登录拦截）；桌面端老板登录额外展示「账号」页，手机端新增「管理」Tab；老板账号全局唯一（不可新增、不可停用、不可删除、不可切换角色），仅可新增/启停/重置密码/软删录入员（`logger`）；两端均支持自助修改当前账号密码（密码最短 6 位，改后强制重登）。
+  - **导出到 Excel 预览（纯演示）**：桌面端「流水」新增「导出到 Excel」入口；预览沿用已应用的日期/方向/工人/关键字筛选，并明确导出**全部筛选结果**而非当前页。预览展示目标工作簿 `简易出入库表(1).xlsx`、工作表 `明细表`、字段映射、不导出工人姓名、待确认映射与「模拟导出（演示）」结果；不联网、不读取/写入或下载 Excel，正式写入策略待确认。
 - 权限矩阵：
   - `logger`（录入员，如 `logger` / `logger02`）：桌面端可登录（首页/流水/结存/工人/自助改密，无「账号」页）；手机端禁止登录。
   - `admin`（老板，如 `admin`）：桌面端可登录（额外可见「账号」管理页）；手机端可登录（5 Tab：首页/流水只读/结存/工人管理与产量/老板管理页）。
@@ -65,12 +66,13 @@ design/prototype/
 │   │   ├── decimal.js       # 十进制字符串定点运算（BigInt，3 位小数）
 │   │   ├── demo-data.js     # 演示数据（Excel 物料名称种子 + 17 条流水）
 │   │   └── store.js         # 内存数据层：模拟 API（延迟/鉴权/错误码/库存校验/候选）
-│   ├── components/          # 16 个组件，每个文件一个组件
+│   ├── components/          # 17 个组件，每个文件一个组件
 │   │   ├── banner.js            ├── stat-card.js        ├── stock-table.js
 │   │   ├── modal.js             ├── empty-state.js      ├── material-selector.js
 │   │   ├── toast.js             ├── pagination.js       ├── balance-hint.js
 │   │   ├── search-bar.js        ├── movement-table.js   ├── movement-form.js
 │   │   ├── movement-list.js     ├── refresh-stamp.js    ├── pull-refresh.js
+│   │   ├── worker-selector.js   ├── export-preview.js
 │   │   └── demo-panel.js    # 演示开关（原型工具，不进入产品）
 │   ├── desktop-app.js       # 桌面端页面组装：登录/首页/流水/结存
 │   └── mobile-app.js        # 手机端页面组装：登录/首页/流水/结存
@@ -103,7 +105,7 @@ design/prototype/
 | Android | 结存 | `mobile.html?page=stock` | 搜索、加载更多、下拉刷新，数量与重量均显示 |
 
 URL 参数：
-`page=login|home|movements|stock` 指定首屏（登录后跳转）；`open=create-in|create-out|edit:<id>|delete:<id>` 直接打开表单或删确认；`demo=empty|offline|401|timeout|newcode|insufficient` 预置演示状态。
+`page=login|home|movements|stock` 指定首屏（登录后跳转）；`open=create-in|create-out|edit:<id>|delete:<id>|export` 直接打开表单、删确认或导出预览；`demo=empty|offline|401|timeout|newcode|insufficient` 预置演示状态。
 
 ---
 
@@ -135,7 +137,7 @@ URL 参数：
 下表「组件」列为文件名（kebab-case），**实际导出名为 camelCase**：`stat-card → statCard`、`empty-state → emptyState`、
 `search-bar → searchBar`、`movement-table → movementTable`、`movement-list → movementList`、`stock-table → stockTable`、
 `material-selector → materialSelector`、`balance-hint → balanceHint`、`movement-form → movementForm`、
-`refresh-stamp → refreshStamp`、`pull-refresh → pullRefresh`、`demo-panel → demoPanel`；
+`refresh-stamp → refreshStamp`、`pull-refresh → pullRefresh`、`export-preview → exportPreview`、`demo-panel → demoPanel`；
 `banner`、`modal`、`toast`、`pagination` 同名。示例：`Proto.components.statCard({...})`。
 入参即契约，组件内部不读取全局 store、不发请求。
 
@@ -154,6 +156,7 @@ URL 参数：
 | `material-selector` | `js/components/material-selector.js` | 物料搜索选择器：按名称搜索、键盘上下/回车、选中确认（点击/输入/↑↓ 才展开，获焦不自动展开）；空关键字时平铺当前方向常用 Top10（不分组、不分类别，`pinned` 可传函数以随方向变化）；无精确匹配时给出「新建物料『X』」入口 | `{ value?, placeholder?, pinned?: string[] \| (() => string[]), getMatches?(keyword): string[], onPick?(name), onCreate?(keyword), onInput?(keyword), hintText?, emptyText? }` | `{ el, inputEl, focus(), open(keyword?), close(), getValue(), setValue(name) }` |
 | `balance-hint` | `js/components/balance-hint.js` | 当前结存块（出库必显）：数量、重量、是否超过可出库量；编辑态可标注「不含本条」 | `{ name, quantity, weightKg, exists, excludingSelf?, compare?: { quantity, weightKg } }` | `HTMLElement` |
 | `movement-form` | `js/components/movement-form.js` | 入库/出库表单：物料选择器 + 当前方向 10 个常用 chips（点击即选中）+ 数量 + 重量（单条录入）、方向联动文案、本地校验、提交中禁用（含 chips 与物料框）、错误提示保留内容、保存并继续、新物料确认（新增与编辑同一确认流）、编辑显示修改人；编辑出库时结存基准扣除本条 | `{ mode: 'create'\|'edit', direction, draft?, record?, today?, quickMaterials(direction): string[], searchMaterials(keyword): string[], isKnownMaterial(name): boolean, ensureMaterial(name): Promise<string\|null>, resolveBalance(name), onSubmit(payload), onError?(err, payload), onSaved({intent,payload}), onCancel() }` | `{ el, focusMaterial(), getValue(), isDirty() }` |
+| `export-preview` | `js/components/export-preview.js` | 导出到 Excel 的预览内容：导出范围（全部页 / 已应用筛选）、目标工作簿与工作表、字段映射、不会改动项、待确认映射、示例行与纯本地「模拟导出」结果；不访问 store、不发请求、不读写文件 | `{ scope: { title, total, page, pageSize, filters }, target, fields, guarantees?, pending?, samples?, onSimulate? }` | `{ el, simulate() }` |
 | `refresh-stamp` | `js/components/refresh-stamp.js` | 数据时间/刷新状态，可带刷新按钮 | `{ at: Date\|null, refreshing?, error?, label?, compact?, onRefresh? }` | `HTMLElement` |
 | `pull-refresh` | `js/components/pull-refresh.js` | 手机端下拉刷新手势与状态（下拉刷新/松开刷新/刷新中） | `{ scrollEl, onRefresh(): Promise\|void, threshold? }` | `{ busy(bool), destroy() }` |
 | `demo-panel` | `js/components/demo-panel.js` | 原型演示开关（非产品功能） | `{ switches: Array<{key,label,checked}>, onToggle(key,checked), onReset?, hint? }` | `HTMLElement` |
@@ -173,7 +176,7 @@ URL 参数：
 |---|---|
 | 桌面登录 | `banner`（登录失败） |
 | 桌面首页 | `stat-card`、`banner`、`refresh-stamp` |
-| 桌面流水 | `search-bar`、`movement-table`、`pagination`、`empty-state`、`modal`（表单/删除/新建物料）、`movement-form`、`material-selector`、`balance-hint`、`toast`、`banner` |
+| 桌面流水 | `search-bar`、`movement-table`、`pagination`、`empty-state`、`modal`（表单/删除/新建物料/导出预览）、`movement-form`、`material-selector`、`balance-hint`、`export-preview`、`toast`、`banner` |
 | 桌面结存 | `search-bar`、`stock-table`、`pagination`、`empty-state` |
 | 手机登录 | `banner` |
 | 手机首页 | `stat-card`(mobile)、`refresh-stamp`、`banner` |
@@ -339,13 +342,31 @@ GET /stock?page&pageSize&keyword
 
 - 不做真实 API、Electron/Expo 工程、云函数、数据库迁移
 - 不做离线缓存/补传、冲突合并、实时推送
-- 不做账号管理、设备管理、导出、批次、单价金额、多仓库、审批
+- 不做真实导出/下载（仅保留预览与模拟结果）、设备管理、批次、单价金额、多仓库、审批
 - 不做物料类别标签、批量导入、物料编码/规格字段（按 #7-1 已移除）
 - 手机端不提供任何写入口（含长按菜单），登录后仅 GET
 
 ---
 
-## 11. 实跑验证记录
+## 11. 导出到 Excel 预览（纯演示）
+
+入口：`desktop.html?page=movements&open=export`，或在桌面端「流水」右上点「导出到 Excel」。
+
+- **范围**：沿用流水页已点「查询」后生效的关键字/方向/工人/起止日期筛选；预览显示筛选后的全量条数（所有页），并明确「不是只导出当前页」。无筛选时为「全部流水（所有页）」。工人筛选只影响选行，不写入姓名。
+- **目标（只读检查 `简易出入库表(1).xlsx`）**：
+  - 工作簿：仓库根目录 `简易出入库表(1).xlsx`
+  - 工作表：`明细表`（第 5 个工作表）
+  - 结构：表头第 2 行；数据自第 3 行起，现有 11,577 条有效数据，另有 1 行空行；最后占用到第 11,580 行
+  - 预览建议从第 11,581 行起追加；正式策略待确认
+- **计划写入字段（待确认）**：A 日期、C 商品名称、E 入库、F 出库、H 入库重量、I 出库重量；按方向只填一侧，另一侧留空。
+- **不写入 / 不导出**：B 编号（规则待确认）、D 单价（云端无单价）、G 备注（出库去向是否写入待确认）、工人姓名/创建人（仅筛选与云端统计）、出库去向（暂无对应列）。
+- **不会改动**：已有「明细表」行与「商品名称」表已有名称；不写入工人姓名，也不按姓名匹配已有人员（工人表与 Excel 姓名口径可能不一致）；建议另存副本，不覆盖原文件。
+- **尚未决定**：出库去向→G 备注、新物料是否补录「商品名称」、B 编号规则、日期类型/格式、重复导入判重与覆盖策略、写原文件还是另存副本。
+- **模拟结果**：点「模拟导出（演示）」只在弹窗内显示「模拟完成（仅演示）」与预计追加条数/行号；不联网、不读写或下载 Excel。
+
+---
+
+## 12. 实跑验证记录
 
 环境：macOS + Chrome `--headless=new`，通过 DevTools Protocol 驱动真实点击，逐页逐状态断言，同时收集 `Runtime.exceptionThrown` / `console.error` / `Log.entryAdded`。
 两个脚本都会先执行 `Emulation.setFocusEmulationEnabled { enabled: true }` + `Page.bringToFront`，让 headless 触发真实 focus/blur 事件——
@@ -356,6 +377,7 @@ cd design/prototype && python3 -m http.server 8899     # 静态服务
 # 另一个终端用 CDP 驱动 Chrome（脚本为一次性验证脚本，未提交）
 node /tmp/proto-test-7-1.mjs       # 主流程 107 项
 node /tmp/proto-regress-7-1.mjs    # 深链、编辑态与主数据写入回归 42 项
+# 导出预览：本次一次性脚本（未提交），Chrome headless + file:// 直开，37 + 5 项
 ```
 
 结果：
@@ -389,6 +411,13 @@ mobile:  无编辑/删除/新增按钮，长按菜单被阻止
 mobile:  断网 / 401 提示 + 重新登录回到原页面；空数据空态
 result:  107 passed, 0 failed（主流程）
 
+export: 桌面 ?page=movements&open=export 登录后打开预览：范围「全部流水（所有页）」17 条，不是当前页；目标 简易出入库表(1).xlsx / 明细表（第 5 个工作表，表头第 2 行，建议第 11,581 行起追加）
+export: 字段映射显示 A/C/E/F/H/I 计划写入，B/D/G/工人姓名/出库去向不写入或暂不写入；示例为演示数据且不含工人姓名
+export: 点「模拟导出（演示）」显示 17 条、第 11,581–11,597 行，并注明未读取、写入或下载任何 Excel 文件
+export: 筛选「钢丝2.0」后预览继承筛选（3 条，所有页）；按工人筛选时只显示编号 `#w-01`，弹窗内不出现工人姓名；翻到第 2 页打开仍显示 17 条并注明导出不受分页限制
+export: 空数据演示下预览为 0 条且不提供模拟导出按钮；手机端无导出入口；两端均无 JS 报错
+result:  37 passed, 0 failed（导出预览主流程）；5 passed, 0 failed（空数据 + 手机端冒烟）
+
 regress: 手机 ?page=movements / ?page=stock 登录后落在对应页（active tab 与列表一致）
 regress: 手机 ?page=stock&demo=401 → 401 → 重新登录 → 回到结存页且正常加载，不再是 401 循环
 regress: 桌面 ?open=create-out&demo=insufficient 打开即预填 钢丝2.0 / 10.000 / 0.500，保存得 409「可用结存 5.000 件 / 0.750 千克」
@@ -402,7 +431,7 @@ regress: 编辑 mv-001 确认新建 → 保存成功、搜索该名称命中 1 �
 regress: store 单测：createMaterial 重名 → VALIDATION_ERROR「物料「钢丝2.0」已存在。」；viewer → FORBIDDEN 且未写入
 regress: store 单测：updateMovement / createMovement 用未知名称 → VALIDATION_ERROR「不在物料主数据里」，mv-001 名称不变、主数据未新增
 regress: viewer 走 UI 编辑改未知名称 → 表单内「没有新建物料的权限」，表单保留、流水仍 17 条
-regress: 入口 index.html 11 行状态链接齐全（14 条直达链接）
+regress: 入口 index.html 状态 / 二期 / 导出预览链接齐全（含一键导出预览）
 regress: 桌面 ?demo=401（不带 open）重登后正常进首页，不重复置位
 result:  42 passed, 0 failed；两端无 JS 运行时报错
 ```
@@ -418,7 +447,7 @@ result:  42 passed, 0 failed；两端无 JS 运行时报错
 
 | 页面 | 必查点 | 通过标准 |
 |---|---|---|
-| 入口 `index.html` | 两端卡片、11 状态链接 | 11 行链接均可点击且落到目标状态；`?page=movements\|stock` 登录后落在对应页 |
+| 入口 `index.html` | 两端卡片、状态与二期链接 | 必现状态、二期与导出预览链接均可点击且落到目标状态；`?page=movements\|stock` 登录后落在对应页 |
 | 桌面登录 | 空密码/错密码 | 红色「用户名或密码不正确」 |
 | 桌面首页 | 两卡数值与日期 | 记录数/数量/重量均 3 位小数，单位件/千克 |
 | 桌面流水 | 筛选 + 翻页 + 空态 | 关键字只按物料名称过滤；共 N 条与页码一致；筛选无结果时给空态 |
@@ -436,6 +465,7 @@ result:  42 passed, 0 failed；两端无 JS 运行时报错
 | 桌面结存 | 分页 | 与流水同一翻页控件；第 2 页只显示剩余行，页间不重复；搜索后回到第 1 页 |
 | 桌面流水 | 按页取数 | 翻页/筛选时筛选条不重建（输入不丢），只换列表与页码；共 N 条口径与实际总条数一致 |
 | 桌面流水/结存 | 重置 | 点「重置」后关键字/方向/起止日期输入框本身清空（DOM 值为空），列表回第 1 页全量 |
+| 桌面流水 | 导出到 Excel 预览 | 范围显示「全部流水」或「当前筛选结果（所有页）」及总条数，明确不限于当前页；目标为 `简易出入库表(1).xlsx` / `明细表`；工人姓名不导出；点「模拟导出（演示）」只出结果，不读写或下载 Excel |
 | 桌面表单 | 打开与提交 | 打开表单、保存并继续都不自动展开下拉（chips + 数量/重量 + 保存按钮同屏）；提交中 chips 与物料框禁用，点 chip 不改物料 |
 | 手机全部页面 | 写入口 | 无新增/编辑/删除按钮、无长按菜单、无 FAB |
 | 手机流水/结存 | 刷新 | 头部常驻最后刷新时间；下拉出现「刷新中…」；加载更多累加 |
