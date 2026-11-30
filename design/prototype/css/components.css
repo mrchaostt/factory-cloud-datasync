@@ -1655,3 +1655,200 @@
 .m-back-btn:hover {
   color: var(--brand);
 }
+
+/* ============ export-preview 导出预览（纯演示） ============ */
+.modal--export {
+  --modal-width: 860px;
+}
+
+.export-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 4px;
+}
+
+.export-callout {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #cfe0eb;
+  border-radius: var(--radius);
+  background: var(--brand-tint);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.export-callout .ic {
+  margin-top: 2px;
+  color: var(--brand);
+}
+
+.export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.export-section__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.export-kv {
+  margin: 0;
+}
+
+.export-subnote {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.export-table code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.export-table--fields {
+  min-width: 760px;
+  table-layout: auto;
+}
+
+.export-table--fields th,
+.export-table--fields td {
+  padding: 8px 10px;
+}
+
+.export-table--fields th:nth-child(1),
+.export-table--fields td:nth-child(1) {
+  width: 64px;
+  white-space: nowrap;
+}
+
+.export-table--fields th:nth-child(2),
+.export-table--fields td:nth-child(2) {
+  width: 112px;
+  white-space: nowrap;
+}
+
+.export-table--fields th:nth-child(3),
+.export-table--fields td:nth-child(3) {
+  width: 112px;
+  white-space: nowrap;
+}
+
+.export-table--fields th:nth-child(4),
+.export-table--fields td:nth-child(4) {
+  min-width: 220px;
+}
+
+.export-table--fields th:nth-child(5),
+.export-table--fields td:nth-child(5) {
+  width: 86px;
+  white-space: nowrap;
+}
+
+.export-table__head {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.export-table__note {
+  min-width: 180px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.export-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.export-tag--write {
+  border: 1px solid var(--in-line);
+  background: var(--in-tint);
+  color: var(--in);
+}
+
+.export-tag--off {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+
+.export-tag--hold {
+  border: 1px solid var(--warn-line);
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.export-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.export-list li::marker {
+  color: var(--ink-4);
+}
+
+.export-dir {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.export-dir--in {
+  color: var(--in);
+}
+
+.export-dir--out {
+  color: var(--out);
+}
+
+.export-result {
+  padding: 11px 12px;
+  border: 1px solid var(--in-line);
+  border-radius: var(--radius);
+  background: var(--in-tint);
+}
+
+.export-result__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--in);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.export-result__msg {
+  margin-top: 6px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.export-result__note {
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
