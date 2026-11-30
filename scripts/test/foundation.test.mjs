@@ -109,7 +109,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     await rm(databaseDir, { recursive: true, force: true });
   });
 
-  await t.test('迁移建立 users / materials / movements / workers 等业务表且列类型符合 D1', async () => {
+  await t.test('迁移建立 users / materials / movements / workers 四表且列类型符合 D1', async () => {
     const applied = await applyMigrations(client, MIGRATIONS_DIR);
     assert.deepEqual(applied, [
       '20261127121753_init.sql',
@@ -120,7 +120,6 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128160000_workers_and_accounts.sql',
       '20261128170000_worker_productions_and_destination.sql',
       '20261128220000_worker_phone_and_roles.sql',
-      '20261130120000_export_chunk_staging.sql',
     ]);
 
     const tables = await client.query(
@@ -128,16 +127,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
     assert.deepEqual(
       tables.rows.map((row) => row.table_name),
-      [
-        'export_chunks',
-        'export_jobs',
-        'material_quick_seed',
-        'materials',
-        'movements',
-        'users',
-        'worker_productions',
-        'workers',
-      ],
+      ['material_quick_seed', 'materials', 'movements', 'users', 'worker_productions', 'workers'],
     );
 
     const seedRows = await client.query(

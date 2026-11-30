@@ -9,15 +9,12 @@
 ```text
 index.js              HTTP 路由、JWT、字段校验、错误信封（契约与 packages/shared 一致）
 db/execute-pgsql.js   TC3 签名、超时、结果归一（numeric 保字符串）、错误映射
-db/store.js           全部 SQL 与字面量转义；写路径调用服务端函数 apply_movement；导出大文件分块暂存
+db/store.js           全部 SQL 与字面量转义；写路径调用服务端函数 apply_movement
 db/index.js           默认 store 装配（运行时临时凭据）
-lib/movement-workbook.js  按业务日生成同构 XLSX（零依赖 OOXML + ZIP；仅允许列，无工人/创建人/去向）
 scf_bootstrap         SCF 启动脚本（LF、执行位、/var/lang/node24/bin/node）
 test/api.test.mjs     嵌入式 PostgreSQL 集成测试（HTTP 全链路 + §9 语义）
-test/export.test.mjs  导出接口集成测试（权限/日期/姓名排除/XLSX 结构/分批快照导出/并发改动拒绝/字面匹配/高精度与 XML 转义/超过 6MB 分块完整交付/失败与过期）
 test/execute-pgsql.test.mjs  适配层单测（签名向量、归一、错误映射、超时不重试）
 test/quick-fallback.test.mjs 常用物料冷启动兜底与频次优先
-test/movement-workbook-query.test.mjs 查询页整数/高精度公式求值测试
 ```
 
 ## 环境变量
@@ -87,43 +84,6 @@ PL/pgSQL 用单行 JSON 放进 `RAISE ... MESSAGE`（平台只透传 MESSAGE 与
 种子落在独立小表（迁移 `20261128140000_material_quick_seed.sql`），不写 `materials`、不伪造 `movements`，
 并对 `anon` / `authenticated` 收回读权限、开启 RLS（与 P0 口径一致）。
 
-## 导出超过 6MB：数据库分块暂存
-
-平台对 HTTP 云函数单次响应有约 6MB 上限，直接把整个 XLSX 放 base64 会在网关被截断。
-`GET /movements/export?date=YYYY-MM-DD` 现在按体积二选一：
-
-| 序列化后响应 | 行为 |
-|---|---|
-| ≤ 5MiB | 原样返回 `{ fileName, base64, rowCount }`（小文件兼容，桌面/手机无需改动） |
-| > 5MiB | 生成完整 XLSX 后写入短期分块暂存，返回小清单 `{ fileName, rowCount, exportId, totalChunks, totalBytes, chunkSize, sha256 }` |
-
-客户端 `ApiClient.exportMovementsExcel(date)` 检测到清单后，按 `0..totalChunks-1`
-逐片请求 `GET /movements/export/<exportId>/chunks/<index>`（需同一登录账号），校验：
-
-1. 分片序号、总数与清单一致，且严格按顺序下载；
-2. 每片解码长度等于声明值，单片的 SHA-256 与清单一致；
-3. 拼回后的总字节数与整文件 SHA-256 与清单一致。
-
-任一校验或请求失败都会抛错，不会把半文件交给页面；分片下载失败/过期也按 404 处理。
-
-暂存设计（迁移 `20261130120000_export_chunk_staging.sql`）：
-
-- `export_jobs`：所有者、业务日、文件大小、分片数、整文件 sha256、`status`（building/ready/failed）、
-  `expires_at`（默认 15 分钟）；`export_chunks` 按 `(job_id, chunk_index)` 存 base64 小片，外键级联删除；
-- 单次写库只写 1MiB 原始字节（base64 约 1.34MiB），不把整文件塞进一条 SQL；
-- 全部 `totalChunks` 写完后才把 job 置为 `ready`，读接口只认 `ready` 且未过期且
-  `owner_id = 当前用户` 的 job，构建失败会立即删除 job，进程中断则由下一次导出/显式清理删除过期数据；
-- 不使用云函数 `/tmp`、内存或实例亲和保存跨请求状态，任意实例都能读取同一份分块；
-- 新表与业务表同口径：开启 RLS 并收回 `anon` / `authenticated` 的全部表权限。
-
-剩余平台边界（未做“只提高上限”的假修复）：
-
-- 首个导出请求仍要在一次函数调用内完成取数、生成 XLSX、逐片写库；受函数 30s 超时与
-  256MB 内存限制，超大单日导出（粗估数百个 1MiB 分片）可能超过函数超时，需要再评估云存储直传；
-- 每个分片是一次 `ExecutePGSql` 往返，暂存写库与下载都受平台 20 次/秒限频约束；
-- 客户端超时按“单次请求”计算：首次导出请求至少 45s（覆盖函数 30s 预算），普通接口与分片下载仍用默认 15s；
-  每个分片响应都远低于 6MB。
-
 ## 部署与迁移
 
 ```bash
@@ -141,9 +101,6 @@ tcb deploy --only gateway
 curl -s https://<app 域>/material-api/health   # {"data":{"status":"ok","database":"up"}}
 ```
 
-顺序要求：`20261130120000_export_chunk_staging.sql` 是新增表，必须先执行迁移再部署函数；
-旧函数不引用新表，迁移本身可先行，回滚只回滚函数即可。迁移不修改既有业务数据。
-
 ## 本地测试
 
 本地没有云 API 临时凭据，也不允许直连云 PG，因此集成测试把 `store` 注入成
@@ -154,11 +111,9 @@ curl -s https://<app 域>/material-api/health   # {"data":{"status":"ok","databa
 # 仓库根：npm ci --workspaces=false（或 npm install）
 node --test cloudfunctions/material-api/test/api.test.mjs \
            cloudfunctions/material-api/test/execute-pgsql.test.mjs \
-           cloudfunctions/material-api/test/quick-fallback.test.mjs \
-           cloudfunctions/material-api/test/export.test.mjs \
-           cloudfunctions/material-api/test/movement-workbook-query.test.mjs
-# 或（material-api 不在根 workspaces 中，需进入目录）
-cd cloudfunctions/material-api && npm test
+           cloudfunctions/material-api/test/quick-fallback.test.mjs
+# 或
+npm test -w material-api
 ```
 
 本地直接 `node index.js` 需要真实运行时凭据（`TENCENTCLOUD_*`），仅用于排障。

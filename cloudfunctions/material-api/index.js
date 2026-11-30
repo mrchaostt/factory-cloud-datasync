@@ -5,22 +5,13 @@
  * 契约与字段校验口径对齐 packages/shared（DTO、validation、ERROR_CODES）；
  * 云函数部署包必须独立可运行，因此校验逻辑在此按同一口径实现，不在运行时依赖 monorepo 包。
  */
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  randomUUID,
-  scrypt as scryptCallback,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { createDefaultStore } from './db/index.js';
 import { mapSqlError } from './db/execute-pgsql.js';
-import { ExportSnapshotChangedError } from './db/store.js';
-import { buildMovementsWorkbook } from './lib/movement-workbook.js';
 
 const scrypt = promisify(scryptCallback);
 
@@ -47,16 +38,6 @@ const DISPLAY_NAME_MAX_LENGTH = 50;
 const PASSWORD_MIN_LENGTH = 6;
 /** 按工人一次录入多条规格产量：与前端表单口径一致，超出上限整单拒绝 */
 const MAX_BATCH_ITEMS = 50;
-
-/**
- * 导出响应策略：
- * - 云函数单次响应上限约 6MB；内联 base64 序列化后不超过 5MiB 时保持原响应形态；
- * - 超过时改为数据库分块暂存，返回小清单，由客户端逐片下载后自行拼回同一 XLSX；
- * - 单片 1MiB（base64 约 1.34MiB），既远低于响应上限，也让单次写库 SQL 保持小载荷。
- */
-const EXPORT_INLINE_MAX_BYTES = 5 * 1024 * 1024;
-const EXPORT_CHUNK_BYTES = 1024 * 1024;
-const EXPORT_STAGING_TTL_SECONDS = 15 * 60;
 
 class RequestError extends Error {
   constructor(code, status, message, details = {}) {
@@ -641,16 +622,6 @@ function respondError(res, error) {
     });
     return;
   }
-  if (error instanceof ExportSnapshotChangedError) {
-    sendJson(res, 409, {
-      error: {
-        code: 'CONFLICT',
-        message: error.message,
-        details: error.details ?? {},
-      },
-    });
-    return;
-  }
   const mapped = mapSqlError(error);
   if (mapped) {
     if (mapped.status >= 500) {
@@ -1031,138 +1002,6 @@ async function handleDeleteMovement(req, res, id, store) {
   sendData(res, 200, null);
 }
 
-function exportFileSha256(buffer) {
-  return createHash('sha256').update(buffer).digest('hex');
-}
-
-/**
- * 大文件暂存：逐片小载荷写库，全部写完才发布。
- * 失败时尽力删除 job（分片随外键级联删除），不留可下载的半文件；进程被杀时由过期清理兜底。
- */
-async function stageExportFile({ store, ownerId, occurredOn, fileName, rowCount, buffer }) {
-  const exportId = randomUUID();
-  const totalBytes = buffer.length;
-  const totalChunks = Math.ceil(totalBytes / EXPORT_CHUNK_BYTES);
-  const sha256 = exportFileSha256(buffer);
-  await store.beginExportJob({
-    exportId,
-    ownerId,
-    occurredOn,
-    fileName,
-    rowCount,
-    totalBytes,
-    sha256,
-    chunkSize: EXPORT_CHUNK_BYTES,
-    totalChunks,
-    ttlSeconds: EXPORT_STAGING_TTL_SECONDS,
-  });
-  try {
-    for (let index = 0; index < totalChunks; index += 1) {
-      const chunk = buffer.subarray(index * EXPORT_CHUNK_BYTES, (index + 1) * EXPORT_CHUNK_BYTES);
-      await store.appendExportChunk({
-        exportId,
-        index,
-        content: chunk.toString('base64'),
-        byteSize: chunk.length,
-        sha256: exportFileSha256(chunk),
-      });
-    }
-    if (!(await store.publishExportJob(exportId))) {
-      throw new Error('导出分片未完整发布。');
-    }
-  } catch (error) {
-    try {
-      await store.deleteExportJob(exportId);
-    } catch (cleanupError) {
-      console.error(
-        '[material-api] 导出暂存清理失败：',
-        cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-      );
-    }
-    throw error;
-  }
-  return {
-    fileName,
-    rowCount,
-    exportId,
-    totalChunks,
-    totalBytes,
-    chunkSize: EXPORT_CHUNK_BYTES,
-    sha256,
-  };
-}
-
-/**
- * 按业务日导出全部有效流水为 XLSX。
- * - 只认 date 一个参数，不继承列表的 keyword/direction/from/to/page，避免 UI 筛选影响导出范围；
- * - 鉴权与 /movements 一致：登录即可读，手机端仍受 admin 限制；
- * - 数据层按稳定排序键分批取全，总数与实取行数不一致时显式报错，不生成残缺文件；
- * - 小文件原样返回 base64；超过响应上限时返回分块清单，客户端逐片下载后拼回同一文件。
- */
-async function handleExportMovements(req, res, searchParams, store) {
-  const user = await authenticate(req, store);
-  const raw = searchParams.get('date');
-  if (raw === null || raw === '') {
-    throw validationError('date 必须是 YYYY-MM-DD 的有效日期。', { field: 'date' });
-  }
-  if (!isOccurredOn(raw)) {
-    throw validationError('date 必须是 YYYY-MM-DD 的有效日期。', { field: 'date' });
-  }
-
-  const { rows, total } = await store.exportMovements({ occurredOn: raw });
-  if (rows.length !== total) {
-    throw new RequestError('INTERNAL_ERROR', 500, '导出数据不完整，已拒绝生成文件。', {
-      expected: total,
-      received: rows.length,
-    });
-  }
-
-  const { buffer, rowCount } = buildMovementsWorkbook({ occurredOn: raw, rows });
-  const fileName = `出入库明细-${raw}.xlsx`;
-  const inline = { fileName, base64: buffer.toString('base64'), rowCount };
-  if (Buffer.byteLength(JSON.stringify({ data: inline })) <= EXPORT_INLINE_MAX_BYTES) {
-    sendData(res, 200, inline);
-    return;
-  }
-
-  const manifest = await stageExportFile({
-    store,
-    ownerId: user.id,
-    occurredOn: raw,
-    fileName,
-    rowCount,
-    buffer,
-  });
-  sendData(res, 200, manifest);
-}
-
-/**
- * 下载大文件导出的单个分片。
- * 鉴权口径同导出接口；非所有者、未发布、已过期一律按不存在处理，客户端拿不到半成品。
- */
-async function handleExportChunk(req, res, exportId, indexText, store) {
-  const user = await authenticate(req, store);
-  if (!isUuid(exportId)) {
-    throw notFound('导出文件不存在或已过期。');
-  }
-  const index = Number(indexText);
-  if (!Number.isInteger(index) || index < 0 || String(index) !== indexText) {
-    throw validationError('分片序号必须是非负整数。', { field: 'index' });
-  }
-  const chunk = await store.findExportChunk({ exportId, ownerId: user.id, index });
-  if (!chunk) {
-    throw notFound('导出文件不存在或已过期。');
-  }
-  sendData(res, 200, {
-    exportId,
-    index: chunk.chunk_index,
-    base64: chunk.content,
-    size: chunk.byte_size,
-    sha256: chunk.sha256,
-    totalChunks: chunk.total_chunks,
-  });
-}
-
 // ---------------------------------------------------------------------------
 // 工人主数据与工人产量：admin / logger 均可读写（权限只区分「能否登录/能否管账号」）
 // ---------------------------------------------------------------------------
@@ -1488,19 +1327,6 @@ async function handleRequest(req, res, store) {
   }
   if (method === 'POST' && path === '/movements/batch') {
     return handleCreateMovementBatch(req, res, store);
-  }
-  if (method === 'GET' && path === '/movements/export') {
-    return handleExportMovements(req, res, url.searchParams, store);
-  }
-  const exportChunkMatch = /^\/movements\/export\/([^/]+)\/chunks\/([^/]+)$/.exec(path);
-  if (method === 'GET' && exportChunkMatch) {
-    return handleExportChunk(
-      req,
-      res,
-      decodePathId(exportChunkMatch[1]),
-      decodePathId(exportChunkMatch[2]),
-      store,
-    );
   }
   const movementMatch = /^\/movements\/([^/]+)$/.exec(path);
   if (movementMatch) {
