@@ -29,7 +29,8 @@ function mkBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
       setConfig: vi.fn(async (patch: { apiBaseUrl?: string }) => ({
         ok: true,
         config: { apiBaseUrl: patch.apiBaseUrl ?? 'http://127.0.0.1:3000' }
-      }))
+      })),
+      saveExport: vi.fn(async () => ({ saved: true, canceled: false, fileName: '导出.xlsx' }))
     } satisfies DesktopBridge,
     overrides
   );

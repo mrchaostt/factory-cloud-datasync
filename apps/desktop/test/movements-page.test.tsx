@@ -3,7 +3,16 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@factory-cloud-datasnyc/shared';
 import { MovementsPage } from '../src/pages/MovementsPage';
-import { createFakeApi, mkMovement, mkPage, mkWorker, pageProps, renderWithApi } from './helpers';
+import { shanghaiDateISO } from '../src/lib/format';
+import {
+  createFakeApi,
+  mkMovement,
+  mkMovementExport,
+  mkPage,
+  mkWorker,
+  pageProps,
+  renderWithApi
+} from './helpers';
 
 const WORKER = mkWorker('w-1', '张三');
 
@@ -217,6 +226,42 @@ describe('MovementsPage', () => {
     await screen.findByText('暂无流水记录');
     expect(screen.queryByRole('button', { name: /新增入库/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /新增出库/ })).not.toBeInTheDocument();
+  });
+
+  it('导出入口按上海业务当天导出，不受列表日期筛选影响', async () => {
+    const exportMovementsExcel = vi.fn(async () => mkMovementExport());
+    const saveExport = vi.fn(async () => ({
+      saved: true,
+      canceled: false,
+      fileName: '出入库流水.xlsx'
+    }));
+    const api = createFakeApi({
+      listMovements: vi.fn(async () => mkPage(PAGE_1, 1, 20, 25)),
+      exportMovementsExcel
+    });
+    renderWithApi(
+      <MovementsPage
+        {...pageProps}
+        actorLabel={(id) => id}
+        saveExport={saveExport}
+      />,
+      api
+    );
+    await screen.findByText('物料1');
+
+    const user = userEvent.setup();
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-01' } });
+    fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-27' } });
+    await user.click(screen.getByRole('button', { name: '查询' }));
+
+    await user.click(screen.getByRole('button', { name: '导出到 Excel' }));
+    const expectedDate = shanghaiDateISO();
+    expect(screen.getByLabelText(/业务日期/)).toHaveValue(expectedDate);
+    expect(screen.getByText('明细表（第 5 个工作表，表头第 2 行）')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '生成并保存…' }));
+    await waitFor(() => expect(exportMovementsExcel).toHaveBeenCalledWith(expectedDate));
+    expect(saveExport).toHaveBeenCalledTimes(1);
   });
 
   it('401 给出重新登录动作', async () => {

@@ -12,6 +12,33 @@ export function dateISO(date: Date = new Date()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+const SHANGHAI_DATE = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
+/** 云端业务日口径：Asia/Shanghai 的 YYYY-MM-DD，不随本机时区变化 */
+export function shanghaiDateISO(date: Date = new Date()): string {
+  let year = '';
+  let month = '';
+  let day = '';
+  for (const part of SHANGHAI_DATE.formatToParts(date)) {
+    if (part.type === 'year') {
+      year = part.value;
+    } else if (part.type === 'month') {
+      month = part.value;
+    } else if (part.type === 'day') {
+      day = part.value;
+    }
+  }
+  if (!year || !month || !day) {
+    throw new Error('无法解析上海业务日期。');
+  }
+  return `${year}-${month}-${day}`;
+}
+
 export function dateFullCN(date: Date = new Date()): string {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEK[date.getDay()]}`;
 }

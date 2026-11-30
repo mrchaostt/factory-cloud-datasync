@@ -1207,3 +1207,150 @@
   width: 150px;
   flex: 0 0 auto;
 }
+
+/* ============ movement export ============ */
+.export-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 4px;
+}
+
+.export-callout {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #cfe0eb;
+  border-radius: var(--radius);
+  background: var(--brand-tint);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.export-callout .ic {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--brand);
+}
+
+.export-callout code,
+.export-table code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.export-callout code {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.export-table code {
+  background: var(--surface-2);
+}
+
+.export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.export-section__title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.export-kv {
+  margin: 0;
+}
+
+.export-subnote {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.export-table--fields {
+  min-width: 700px;
+}
+
+.export-table--fields th,
+.export-table--fields td {
+  padding: 8px 10px;
+}
+
+.export-table--fields th:nth-child(1),
+.export-table--fields td:nth-child(1) {
+  width: 86px;
+  white-space: nowrap;
+}
+
+.export-table--fields th:nth-child(2),
+.export-table--fields td:nth-child(2) {
+  width: 138px;
+  white-space: nowrap;
+}
+
+.export-table--fields th:nth-child(3),
+.export-table--fields td:nth-child(3) {
+  width: 96px;
+  white-space: nowrap;
+}
+
+.export-table--fields th:nth-child(5),
+.export-table--fields td:nth-child(5) {
+  width: 78px;
+  white-space: nowrap;
+}
+
+.export-table__head {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.export-table__note {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.export-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.export-tag--write {
+  border: 1px solid var(--in-line);
+  background: var(--in-tint);
+  color: var(--in);
+}
+
+.export-tag--off {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+
+.export-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.export-list li::marker {
+  color: var(--ink-4);
+}

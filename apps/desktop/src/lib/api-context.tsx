@@ -7,6 +7,7 @@ import type {
   Material,
   Movement,
   MovementBatchInput,
+  MovementExcelExport,
   MovementInput,
   MovementPatch,
   MovementQuery,
@@ -29,6 +30,7 @@ export interface DesktopApi {
   login(username: string, password: string): Promise<LoginResult>;
   statsToday(): Promise<StatsToday>;
   listMovements(query?: MovementQuery): Promise<Paginated<Movement>>;
+  exportMovementsExcel(occurredOn: string): Promise<MovementExcelExport>;
   createMovement(input: MovementInput): Promise<Movement>;
   createMovementsBatch(input: MovementBatchInput): Promise<Movement[]>;
   updateMovement(id: string, patch: MovementPatch): Promise<Movement>;

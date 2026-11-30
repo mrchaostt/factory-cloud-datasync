@@ -48,10 +48,11 @@ npm run dev        # 仅 Vite 浏览器预览（无 preload，登录态只留内
 
 ## 安全口径
 
-- `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；preload 仅通过 `contextBridge` 暴露 5 个方法。
+- `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；preload 仅通过 `contextBridge` 暴露 6 个方法（会话 3、配置 2、导出另存 1）。
 - 生产 CSP：`default-src 'self'; script-src 'self'; connect-src http: https:`；禁止 window.open 与外部导航。
 - 登录态用 `safeStorage` **异步 API**（`isAsyncEncryptionAvailable / encryptStringAsync / decryptStringAsync`）加密后写 `session.bin`；
   加密不可用时 `saveSession` 返回 `persisted:false`，token 仅留内存并在界面提示「关闭应用后需要重新登录」，绝不写明文。
+- 导出 Excel 只把 `{ fileName, base64 }` 交给主进程，由主进程弹另存对话框并写到用户选定路径；渲染进程没有 `fs`，也不能指定路径。
 - 写请求不做自动重试；超时提示「结果未知，请先刷新流水核对」。
 
 ## 交互与状态（对齐原型 11 项）
