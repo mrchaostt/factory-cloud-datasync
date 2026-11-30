@@ -28,28 +28,20 @@ import type {
   WorkerPatch,
   WorkerProductionResult,
 } from './dto.js';
-import { base64ToBytes, bytesToBase64, sha256Hex } from './binary.js';
+import { bytesToBase64 } from './binary.js';
+import { buildMovementsWorkbook } from './movement-workbook.js';
+import type { MovementWorkbook } from './movement-workbook.js';
 import { ApiError } from './errors.js';
-import { normalizePageParams } from './validation.js';
+import { isDirection, isOccurredOn, normalizePageParams } from './validation.js';
 
-/** 大文件导出清单：文件本体不随首个响应返回，客户端按 totalChunks 逐片下载。 */
-interface MovementExcelExportManifest {
-  fileName: string;
-  rowCount: number;
-  exportId: string;
-  totalChunks: number;
-  totalBytes: number;
-  chunkSize: number;
-  sha256: string;
-}
-
-interface MovementExcelExportChunk {
-  exportId: string;
-  index: number;
-  base64: string;
-  size: number;
-  sha256: string;
-  totalChunks: number;
+/** 导出只依赖流水里的这些字段，其余（工人/创建人/时间）既不读取也不写入工作簿。 */
+interface MovementRowForExport {
+  id: string;
+  occurredOn: string;
+  materialName: string;
+  direction: Direction;
+  quantity: string;
+  weightKg: string;
 }
 
 export interface ApiResponseLike {
@@ -75,7 +67,6 @@ export interface ApiClientOptions {
   clientType?: ClientType;
   /**
    * 默认 15s；小于 10s 会被抬到 10s，避免慢网络下过早失败。
-   * 按日导出的首个请求至少 45s，传入更长的值仍然以传入值为准。
    */
   timeoutMs?: number;
   fetchImpl?: FetchLike;
@@ -85,12 +76,8 @@ export const DEFAULT_TIMEOUT_MS = 15_000;
 
 export const MIN_TIMEOUT_MS = 10_000;
 
-/**
- * 按日导出的首个请求要一次性完成取数、生成 XLSX 和分块暂存，明显慢于普通接口
- * （本地 12 万行约 24.7s）。独立放宽到 45s 覆盖云函数 30s 预算；普通接口与
- * 后续分片下载仍用客户端默认超时，自定义的更长时限保持不变。
- */
-export const EXPORT_REQUEST_TIMEOUT_MS = 45_000;
+/** 按日导出逐页读取流水时每页的行数（接口上限）。 */
+const EXPORT_PAGE_SIZE = 100;
 
 const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init);
 
@@ -98,8 +85,6 @@ interface RequestOptions {
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   auth?: boolean;
-  /** 仅本次请求生效的超时，实际取它与客户端默认值中的较大者 */
-  timeoutMs?: number;
 }
 
 /**
@@ -187,23 +172,40 @@ export class ApiClient {
   /**
    * 按业务日导出全部未删除流水为 XLSX；日期为 YYYY-MM-DD，不受列表分页/筛选影响。
    *
-   * 小文件服务端直接返回 { fileName, base64, rowCount }；超过单响应上限时返回分块清单，
-   * 本方法会按顺序下载全部分片、校验序号/长度/SHA-256 后再拼回同一返回结构，
-   * 调用方（桌面端/手机端）无需感知传输方式；任一分片失败都不会返回半文件。
+   * 数据全部经现有的 `GET /movements?from=to=date` 分页接口读取，XLSX 在本机生成后
+   * 仍返回与云端导出相同的 `{ fileName, base64, rowCount }` 契约，调用方无需感知变化。
+   *
+   * 跨页一致性：接口没有快照隔离，这里逐页核对 `total` 不变、行 ID 不重复、
+   * `occurredOn` 都等于导出日，且短页只允许出现在取满 `total` 之后；任一项不满足即抛错，
+   * 不返回残缺文件。无法检测的场景见 `#readDayMovements` 的说明。
    */
   async exportMovementsExcel(occurredOn: string): Promise<MovementExcelExport> {
-    const result = await this.#request<MovementExcelExport | MovementExcelExportManifest>(
-      'GET',
-      '/movements/export',
-      { query: { date: occurredOn }, timeoutMs: EXPORT_REQUEST_TIMEOUT_MS },
-    );
-    if (isInlineExport(result)) {
-      return result;
+    if (!isOccurredOn(occurredOn)) {
+      throw new ApiError('VALIDATION_ERROR', 'date 必须是 YYYY-MM-DD 的有效日期。', {
+        details: { field: 'date' },
+      });
     }
-    if (!isExportManifest(result)) {
-      throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。');
+    const movements = await this.#readDayMovements(occurredOn);
+    let workbook: MovementWorkbook;
+    try {
+      workbook = buildMovementsWorkbook({
+        occurredOn,
+        rows: movements.map((movement) => ({
+          occurredOn: movement.occurredOn,
+          materialName: movement.materialName,
+          direction: movement.direction,
+          quantity: movement.quantity,
+          weightKg: movement.weightKg,
+        })),
+      });
+    } catch (error) {
+      throw new ApiError('INTERNAL_ERROR', '导出数据格式不正确，无法生成 Excel。', { cause: error });
     }
-    return this.#downloadStagedExport(result);
+    return {
+      fileName: `出入库明细-${occurredOn}.xlsx`,
+      base64: bytesToBase64(workbook.bytes),
+      rowCount: workbook.rowCount,
+    };
   }
 
   async listStock(query: StockQuery = {}): Promise<Paginated<StockRow>> {
@@ -296,48 +298,77 @@ export class ApiClient {
     });
   }
 
-  async #downloadStagedExport(manifest: MovementExcelExportManifest): Promise<MovementExcelExport> {
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    for (let index = 0; index < manifest.totalChunks; index += 1) {
-      const chunk = await this.#request<MovementExcelExportChunk>(
-        'GET',
-        `/movements/export/${encodeURIComponent(manifest.exportId)}/chunks/${index}`,
-      );
+  /**
+   * 逐页读取单日全部流水并做跨页一致性校验。
+   *
+   * 接口按 `occurred_on desc, id desc` 稳定排序，且 from=to=date 时 occurred_on 恒定，
+   * 同一数据集内分页顺序确定，因此可以靠结构信号发现导出期间的并发变更：
+   * - 各页返回的 `total` 必须一致；
+   * - 同一 `id` 不得出现两次（并发插入把某行挤到下一页时会重复）；
+   * - 每行 `occurredOn` 必须等于导出日；
+   * - 只允许在已取满 `total` 后出现短页，否则说明数据在读取中减少。
+   *
+   * 接口没有快照隔离，以下场景无法检测（只能接受后由用户重试）：
+   * - 同总数下「删一行 + 增一行」，且新增行的 id 恰好补在其它分页窗口之外；
+   * - 已读行被并发修改了数量/重量/物料名（id、日期都不变）；
+   * - 数据在第 1 页之后整体替换为另一批同总数、同日期且 id 完全不重叠的行。
+   */
+  async #readDayMovements(occurredOn: string): Promise<MovementRowForExport[]> {
+    const movements: MovementRowForExport[] = [];
+    const seenIds = new Set<string>();
+    let total: number | null = null;
+    for (let page = 1; ; page += 1) {
+      const result = await this.listMovements({
+        from: occurredOn,
+        to: occurredOn,
+        page,
+        pageSize: EXPORT_PAGE_SIZE,
+      });
       if (
-        !isExportChunk(chunk) ||
-        chunk.exportId !== manifest.exportId ||
-        chunk.index !== index ||
-        chunk.totalChunks !== manifest.totalChunks ||
-        chunk.size !== expectedChunkSize(manifest, index)
+        !isRecord(result) ||
+        !Array.isArray(result.items) ||
+        !isNonNegativeInteger(result.total) ||
+        result.page !== page ||
+        result.pageSize !== EXPORT_PAGE_SIZE
       ) {
-        throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
+        throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。');
       }
-      const bytes = decodeChunk(chunk.base64);
-      if (bytes.length !== chunk.size || sha256Hex(bytes) !== chunk.sha256) {
-        throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
+      if (result.items.length > EXPORT_PAGE_SIZE) {
+        throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。');
       }
-      chunks.push(bytes);
-      totalBytes += bytes.length;
+      if (total === null) {
+        total = result.total;
+      } else if (result.total !== total) {
+        throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
+      }
+      for (const item of result.items) {
+        if (!isMovementRow(item)) {
+          throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。');
+        }
+        if (item.occurredOn !== occurredOn) {
+          throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
+        }
+        if (seenIds.has(item.id)) {
+          throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
+        }
+        seenIds.add(item.id);
+        movements.push(item);
+      }
+      if (result.items.length < EXPORT_PAGE_SIZE) {
+        // 过早短页：还没取满 total 就没有数据了，说明有行在读取期间被删除/移动
+        if (movements.length !== total) {
+          throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
+        }
+        break;
+      }
+      if (movements.length >= total) {
+        if (movements.length !== total) {
+          throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
+        }
+        break;
+      }
     }
-    if (totalBytes !== manifest.totalBytes) {
-      throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
-    }
-
-    const file = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      file.set(chunk, offset);
-      offset += chunk.length;
-    }
-    if (sha256Hex(file) !== manifest.sha256) {
-      throw new ApiError('INTERNAL_ERROR', '导出文件校验失败，已取消下载。');
-    }
-    return {
-      fileName: manifest.fileName,
-      base64: bytesToBase64(file),
-      rowCount: manifest.rowCount,
-    };
+    return movements;
   }
 
   async #request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
@@ -359,8 +390,7 @@ export class ApiClient {
     }
 
     const controller = new AbortController();
-    const timeoutMs = Math.max(this.#timeoutMs, options.timeoutMs ?? 0);
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
     let response: ApiResponseLike;
     let text: string;
     try {
@@ -436,68 +466,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isInlineExport(value: unknown): value is MovementExcelExport {
-  return (
-    isRecord(value) &&
-    typeof value.fileName === 'string' &&
-    typeof value.base64 === 'string' &&
-    typeof value.rowCount === 'number'
-  );
-}
-
-function isExportManifest(value: unknown): value is MovementExcelExportManifest {
+function isMovementRow(value: unknown): value is MovementRowForExport {
   if (!isRecord(value)) {
     return false;
   }
-  const { fileName, rowCount, exportId, totalChunks, totalBytes, chunkSize, sha256 } = value;
+  const { id, occurredOn, materialName, direction, quantity, weightKg } = value;
   return (
-    typeof fileName === 'string' &&
-    isNonNegativeInteger(rowCount) &&
-    typeof exportId === 'string' &&
-    exportId.length > 0 &&
-    isPositiveInteger(totalChunks) &&
-    isPositiveInteger(totalBytes) &&
-    isPositiveInteger(chunkSize) &&
-    typeof sha256 === 'string' &&
-    /^[0-9a-f]{64}$/.test(sha256) &&
-    totalChunks === Math.ceil(totalBytes / chunkSize)
-  );
-}
-
-function isExportChunk(value: unknown): value is MovementExcelExportChunk {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const { exportId, index, base64, size, sha256, totalChunks } = value;
-  return (
-    typeof exportId === 'string' &&
-    isNonNegativeInteger(index) &&
-    typeof base64 === 'string' &&
-    isPositiveInteger(size) &&
-    typeof sha256 === 'string' &&
-    /^[0-9a-f]{64}$/.test(sha256) &&
-    isPositiveInteger(totalChunks)
+    typeof id === 'string' &&
+    id.length > 0 &&
+    typeof occurredOn === 'string' &&
+    typeof materialName === 'string' &&
+    isDirection(direction) &&
+    typeof quantity === 'string' &&
+    typeof weightKg === 'string'
   );
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function expectedChunkSize(manifest: MovementExcelExportManifest, index: number): number {
-  return index === manifest.totalChunks - 1
-    ? manifest.totalBytes - manifest.chunkSize * (manifest.totalChunks - 1)
-    : manifest.chunkSize;
-}
-
-function decodeChunk(base64: string): Uint8Array {
-  try {
-    return base64ToBytes(base64);
-  } catch {
-    throw new ApiError('INTERNAL_ERROR', '导出文件分片校验失败，已取消下载。');
-  }
 }

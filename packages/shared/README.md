@@ -1,7 +1,7 @@
 # @factory-cloud-datasnyc/shared
 
-桌面端（Electron）、手机端（Expo）与云函数 `material-api` 共用的 DTO、字段校验和 API 客户端。
-只放契约，不放业务逻辑；库存计算、权限判定、名称快照回填全部在云函数与数据库完成。
+桌面端（Electron）、手机端（Expo）与云函数 `material-api` 共用的 DTO、字段校验、API 客户端与按日导出 XLSX 生成器。
+库存计算、权限判定、名称快照回填全部在云函数与数据库完成；导出工作簿在客户端本机生成。
 
 ```bash
 npm run build -w @factory-cloud-datasnyc/shared   # tsc → dist/
@@ -78,8 +78,13 @@ Content-Type: application/json
 
 ## 5. 客户端行为
 
-- 超时默认 15s，最低 10s（`timeoutMs` 传更小值会被抬到 10s）；`exportMovementsExcel` 的首个请求至少 45s，
-  自定义更长时限仍以传入值为准，分片下载继续用默认超时。
+- 超时默认 15s，最低 10s（`timeoutMs` 传更小值会被抬到 10s），所有请求同一口径。
+- `exportMovementsExcel(date)` 用 `GET /movements?from=to=date` 每页 100 行读全当天流水，
+  在本机生成与原云端导出同构的 XLSX（10 个工作表、明细 9 列、查询/汇总公式、高精度分段），
+  仍返回 `{ fileName, base64, rowCount }`，调用方无需改动。
+- 导出不继承列表的搜索/方向筛选；逐页核对 `total` 不变、行 ID 不重复、`occurredOn` 等于导出日，
+  且只允许在取满 `total` 后出现短页，不一致直接抛 `INTERNAL_ERROR`，不返回残缺文件。
+  接口没有快照隔离，并发修改已读行内容等场景无法检测（详见 `api-client.ts` 注释）。
 - 任何请求都**不自动重试**；写请求超时 / 断网后由页面提示用户刷新核对。
 - `setToken(null)` 清空登录态；缺 token 调受保护接口直接抛 `UNAUTHORIZED`，不发请求。
 - `fetchImpl` 可注入，桌面 / 手机 / 测试共用同一实现。
