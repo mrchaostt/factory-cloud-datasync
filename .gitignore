@@ -9,3 +9,8 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+
+# 本地业务数据与构建产物，禁止推送到远程
+*.xlsx
+apps/mobile/android/
+d.ts
