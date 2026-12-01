@@ -55,6 +55,51 @@ export interface ExportSaveResult {
   message?: string;
 }
 
+/** 本地同步账本条目状态：pending 待推送、synced 已入账留底、failed 需人工处理 */
+export type SyncJournalStatus = 'pending' | 'synced' | 'failed';
+
+/** 账本里的一条物料明细；quantity / weightKg 保持三位小数的十进制字符串 */
+export interface SyncJournalItem {
+  materialId: string;
+  materialName: string;
+  quantity: string;
+  weightKg: string;
+}
+
+/** sync-journal.json 的条目：离线提交先预写本地，再按 clientRequestId 幂等推送 */
+export interface SyncJournalEntry {
+  clientRequestId: string;
+  createdAt: string;
+  updatedAt: string;
+  status: SyncJournalStatus;
+  direction: 'in' | 'out';
+  occurredOn: string;
+  workerId: string | null;
+  workerName: string | null;
+  destination: string | null;
+  items: SyncJournalItem[];
+  errorCode: string | null;
+  errorMessage: string | null;
+  syncedIds: string[];
+}
+
+/** master-cache.json：离线可用的主数据快照，updatedAt 为 null 表示尚未缓存 */
+export interface MasterCacheSnapshot {
+  materials: Array<{ id: string; name: string }>;
+  quickIn: Array<{ id: string; name: string }>;
+  quickOut: Array<{ id: string; name: string }>;
+  workers: Array<{
+    id: string;
+    name: string;
+    phone: string | null;
+    active: boolean;
+    createdAt: string;
+    updatedAt: string;
+    deactivatedAt: string | null;
+  }>;
+  updatedAt: string | null;
+}
+
 export interface DesktopBridge {
   loadSession(): Promise<SessionLoadResult>;
   saveSession(session: SessionEnvelope): Promise<SessionSaveResult>;
@@ -62,6 +107,14 @@ export interface DesktopBridge {
   getConfig(): Promise<DesktopConfig>;
   setConfig(patch: Partial<DesktopConfig>): Promise<ConfigSetResult>;
   saveExport(input: ExportSaveInput): Promise<ExportSaveResult>;
+  /**
+   * 本地离线持久化。设为可选：浏览器预览与既有单测的手写 mock 没有这几项，
+   * 调用方统一用 src/lib/bridge 的读写辅助做内存降级。
+   */
+  loadSyncJournal?(): Promise<SyncJournalEntry[]>;
+  saveSyncJournal?(entries: SyncJournalEntry[]): Promise<void>;
+  loadMasterCache?(): Promise<MasterCacheSnapshot | null>;
+  saveMasterCache?(cache: MasterCacheSnapshot): Promise<void>;
 }
 
 export const IPC_CHANNELS = {
@@ -70,5 +123,9 @@ export const IPC_CHANNELS = {
   sessionClear: 'desktop:session:clear',
   configGet: 'desktop:config:get',
   configSet: 'desktop:config:set',
-  saveExport: 'desktop:export:save'
+  saveExport: 'desktop:export:save',
+  syncJournalLoad: 'desktop:sync-journal:load',
+  syncJournalSave: 'desktop:sync-journal:save',
+  masterCacheLoad: 'desktop:master-cache:load',
+  masterCacheSave: 'desktop:master-cache:save'
 } as const;

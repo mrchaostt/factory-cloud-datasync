@@ -108,7 +108,7 @@ export function HomePage({
 
       <div className="home-foot">
         <Icon name="info" size={14} />
-        数据来自云端：打开页面、切换页面或点「刷新」都会重新请求；断网时不保存，也不做离线缓存。
+        数据以云端为准；本机同步维护本地预写账本与主数据缓存，断网也可继续录入入库/出库，联网后自动按「先入后出」同步。
       </div>
     </div>
   );

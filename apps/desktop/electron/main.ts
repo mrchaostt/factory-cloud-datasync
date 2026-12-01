@@ -9,6 +9,7 @@ import {
   uniqueExportFilePath,
   writeExportFileExclusive
 } from './export-file';
+import { OfflineStore } from './offline-store';
 import { isSessionEnvelope, SessionStore } from './token-store';
 
 const isDev = !app.isPackaged;
@@ -16,7 +17,7 @@ const isDev = !app.isPackaged;
 app.setName('FactoryMaterial');
 let mainWindow: BrowserWindow | null = null;
 
-function registerIpc(config: ConfigStore, tokens: SessionStore): void {
+function registerIpc(config: ConfigStore, tokens: SessionStore, offline: OfflineStore): void {
   ipcMain.handle(IPC_CHANNELS.sessionLoad, async () => ({
     session: await tokens.load(),
     encryptionAvailable: await tokens.isEncryptionAvailable()
@@ -49,6 +50,19 @@ function registerIpc(config: ConfigStore, tokens: SessionStore): void {
         message: error instanceof Error ? error.message : '保存连接设置失败。'
       };
     }
+  });
+
+  // 离线账本与主数据缓存只读写 userData 下的固定文件；路径由主进程决定，渲染进程不能指定。
+  ipcMain.handle(IPC_CHANNELS.syncJournalLoad, () => offline.loadSyncJournal());
+
+  ipcMain.handle(IPC_CHANNELS.syncJournalSave, (_event, entries: unknown) => {
+    offline.saveSyncJournal(entries);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.masterCacheLoad, () => offline.loadMasterCache());
+
+  ipcMain.handle(IPC_CHANNELS.masterCacheSave, (_event, cache: unknown) => {
+    offline.saveMasterCache(cache);
   });
 
   // 导出文件只走「用户选择位置的另存对话框」：渲染进程既拿不到 fs，也不能指定路径。
@@ -156,8 +170,11 @@ if (!gotLock) {
     const userDataDir = app.getPath('userData');
     const config = new ConfigStore(path.join(userDataDir, 'config.json'), process.env.API_BASE_URL);
     const tokens = new SessionStore(path.join(userDataDir, 'session.bin'), safeStorage);
+    // 启动即建立空账本/缓存文件，离线提交前落盘路径一定存在
+    const offline = new OfflineStore(userDataDir);
+    offline.initialize();
 
-    registerIpc(config, tokens);
+    registerIpc(config, tokens, offline);
 
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
       callback(false);

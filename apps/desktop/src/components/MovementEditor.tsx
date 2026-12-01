@@ -10,8 +10,10 @@ import { asApiError } from '../lib/errors';
 import { Modal } from './Modal';
 import {
   MovementForm,
+  type CachedMaster,
   type MovementDraft,
-  type MovementSavedSummary
+  type MovementSavedSummary,
+  type MovementSubmitPayload
 } from './MovementForm';
 import { useToast } from './Toast';
 
@@ -33,6 +35,14 @@ export interface MovementEditorProps {
   onSaved(intent: 'save' | 'continue', summary: MovementSavedSummary): void;
   onRequireLogin(draft: MovementDraft): void;
   onTimeout(): void;
+  /** 离线模式：仅可选择已缓存的物料与在厂工人，保存写入本地账本 */
+  offline?: boolean;
+  /** 离线缓存主数据 */
+  cachedMaster?: CachedMaster | null;
+  /** 自定义提交入口（离线账本）；未传时保持 api.createMovement / createMovementsBatch */
+  onSubmitMovement?: (
+    payload: MovementSubmitPayload
+  ) => Promise<{ offlineQueued: boolean }>;
 }
 
 interface PendingCreate {
@@ -49,7 +59,10 @@ export function MovementEditor({
   onClose,
   onSaved,
   onRequireLogin,
-  onTimeout
+  onTimeout,
+  offline = false,
+  cachedMaster = null,
+  onSubmitMovement
 }: MovementEditorProps) {
   const toast = useToast();
   const [pendingCreate, setPendingCreate] = useState<PendingCreate | null>(null);
@@ -120,6 +133,9 @@ export function MovementEditor({
             onCancel={onClose}
             onRequireLogin={onRequireLogin}
             onTimeout={onTimeout}
+            offline={offline}
+            cachedMaster={cachedMaster}
+            onSubmitMovement={onSubmitMovement}
           />
         ) : null}
       </Modal>

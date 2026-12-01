@@ -120,14 +120,23 @@ describe('MovementForm', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('工人姓名'));
   });
 
-  it('出库隐藏工人、出库去向必填：空去向时保存阻断提示并聚焦出库去向框', async () => {
-    setup({ direction: 'out' });
+  it('出库隐藏工人、出库去向可空：留空可直接提交 destination: null', async () => {
+    const { api, onSaved } = setup({ direction: 'out' });
     expect(screen.queryByLabelText('工人姓名')).not.toBeInTheDocument();
     const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
+    await user.type(screen.getByLabelText('第 1 条出库数量'), '1');
+    await user.type(screen.getByLabelText('第 1 条出库重量'), '0.100');
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(screen.getByText('请填写出库去向。')).toBeInTheDocument();
-    expect(screen.getByLabelText('出库去向')).toHaveClass('is-invalid');
-    expect(document.activeElement).toBe(screen.getByLabelText('出库去向'));
+    await waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith(
+        'continue',
+        expect.objectContaining({ direction: 'out', count: 1 })
+      )
+    );
+    expect(api.createMovement).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: 'out', destination: null })
+    );
   });
 
   it('出库选中物料后显示当前结存（单位为吨）', async () => {
@@ -184,10 +193,13 @@ describe('MovementForm', () => {
     await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith('save', {
-        direction: 'out',
-        count: 1
-      })
+      expect(onSaved).toHaveBeenCalledWith(
+        'continue',
+        expect.objectContaining({
+          direction: 'out',
+          count: 1
+        })
+      )
     );
     expect(api.createMovement).toHaveBeenCalledWith({
       direction: 'out',
@@ -210,10 +222,13 @@ describe('MovementForm', () => {
     await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith('save', {
-        direction: 'in',
-        count: 1
-      })
+      expect(onSaved).toHaveBeenCalledWith(
+        'continue',
+        expect.objectContaining({
+          direction: 'in',
+          count: 1
+        })
+      )
     );
     expect(api.createMovement).toHaveBeenCalledWith({
       direction: 'in',
@@ -275,7 +290,10 @@ describe('MovementForm', () => {
       })
     );
     expect(api.createMovement).not.toHaveBeenCalled();
-    expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 2 });
+    expect(onSaved).toHaveBeenCalledWith(
+      'continue',
+      expect.objectContaining({ direction: 'out', count: 2 })
+    );
   });
 
   it('多规格可添加和删除行，删除后回到单行', async () => {
@@ -433,7 +451,10 @@ describe('MovementForm', () => {
 
     await waitFor(() => expect(ensureMaterial).toHaveBeenCalledWith('镀锌钢丝4.0'));
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 1 })
+      expect(onSaved).toHaveBeenCalledWith(
+        'continue',
+        expect.objectContaining({ direction: 'out', count: 1 })
+      )
     );
     expect(api.createMovement).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -543,7 +564,12 @@ describe('MovementForm', () => {
     expect((screen.getByLabelText('第 1 条出库数量') as HTMLInputElement).value).toBe('120');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 1 }));
+    await waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith(
+        'continue',
+        expect.objectContaining({ direction: 'out', count: 1 })
+      )
+    );
     expect(api.createMovement).toHaveBeenCalledWith(
       expect.objectContaining({
         quantity: '120',

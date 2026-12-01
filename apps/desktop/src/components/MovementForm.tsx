@@ -58,6 +58,37 @@ export interface MovementSavedSummary {
   direction: Direction;
   /** 本次保存的规格行数（批量录入 > 1） */
   count: number;
+  /** 离线保存：已写入本地账本并等待联网同步 */
+  offlineQueued?: boolean;
+}
+
+export interface MovementSubmitMeta {
+  materialId: string;
+  materialName: string;
+  quantity: string;
+  weightKg: string;
+}
+
+export type MovementSubmitPayload =
+  | {
+      batch: false;
+      input: MovementInput;
+      itemsMeta: MovementSubmitMeta[];
+      workerName: string | null;
+    }
+  | {
+      batch: true;
+      input: MovementBatchInput;
+      itemsMeta: MovementSubmitMeta[];
+      workerName: string | null;
+    };
+
+/** 离线缓存主数据：离线时常用物料、搜索与在厂工人都从这里读取 */
+export interface CachedMaster {
+  materials: Material[];
+  quickIn: Material[];
+  quickOut: Material[];
+  workers: Worker[];
 }
 
 export interface MovementFormProps {
@@ -72,7 +103,20 @@ export interface MovementFormProps {
   onCancel?(): void;
   onRequireLogin(draft: MovementDraft): void;
   onTimeout(): void;
+  /** 离线模式：仅可选择已缓存的物料与在厂工人，保存写入本地账本 */
+  offline?: boolean;
+  /** 离线缓存主数据 */
+  cachedMaster?: CachedMaster | null;
+  /** 自定义提交入口（离线账本）；未传时保持 api.createMovement / createMovementsBatch */
+  onSubmitMovement?: (
+    payload: MovementSubmitPayload
+  ) => Promise<{ offlineQueued: boolean }>;
 }
+
+const OFFLINE_BANNER_MESSAGE =
+  '当前离线：仅可选择已缓存的物料与在厂工人，保存后写入本地账本，联网后自动同步';
+const OFFLINE_MATERIAL_MESSAGE = '离线模式不支持新建物料，请选择本地缓存中的规格';
+const OFFLINE_WORKER_MESSAGE = '离线模式不能新建工人，请选择本地缓存的在厂工人';
 
 type FormError =
   | {
@@ -256,8 +300,12 @@ export function MovementForm({
   actorLabel,
   ensureMaterial,
   onSaved,
+  onCancel,
   onRequireLogin,
-  onTimeout
+  onTimeout,
+  offline = false,
+  cachedMaster = null,
+  onSubmitMovement
 }: MovementFormProps) {
   const nextLineKey = useRef(0);
 
@@ -295,6 +343,7 @@ export function MovementForm({
   });
   const [activeLineKey, setActiveLineKey] = useState(lines[0]?.key ?? 0);
   const [quick, setQuick] = useState<Material[]>([]);
+  const [activeWorkers, setActiveWorkers] = useState<Worker[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const [invalidTarget, setInvalidTarget] = useState<InvalidTarget | null>(null);
@@ -324,8 +373,12 @@ export function MovementForm({
   const directionLabel = isIn ? '入库' : '出库';
   const dateLabel = isIn ? '入库日期' : '出库日期';
 
-  // 当前方向常用 Top10：chips 与下拉默认候选同源
+  // 当前方向常用 Top10：chips 与下拉默认候选同源；离线读本地缓存
   useEffect(() => {
+    if (offline) {
+      setQuick(direction === 'in' ? (cachedMaster?.quickIn ?? []) : (cachedMaster?.quickOut ?? []));
+      return;
+    }
     let active = true;
     api
       .quickMaterials(direction)
@@ -342,16 +395,65 @@ export function MovementForm({
     return () => {
       active = false;
     };
-  }, [api, direction]);
+  }, [api, direction, offline, cachedMaster]);
+
+  // 在厂工人快捷芯片：在线读活跃工人，离线读本地缓存
+  useEffect(() => {
+    if (!isIn) {
+      return;
+    }
+    const cachedActive = (cachedMaster?.workers ?? []).filter((worker) => worker.active);
+    if (offline) {
+      setActiveWorkers(cachedActive);
+      return;
+    }
+    let active = true;
+    api
+      .listWorkers({ includeInactive: false })
+      .then((list) => {
+        if (active) {
+          setActiveWorkers(list.filter((worker) => worker.active));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setActiveWorkers(cachedActive);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, isIn, offline, cachedMaster]);
 
   const searchMaterials = useCallback(
-    async (keyword: string) => sortMaterialsByRelevance(await api.listMaterials(keyword), keyword),
-    [api]
+    async (keyword: string) => {
+      if (offline) {
+        const lowered = keyword.trim().toLowerCase();
+        const cached = (cachedMaster?.materials ?? []).filter(
+          (material) => !lowered || material.name.toLowerCase().includes(lowered)
+        );
+        return sortMaterialsByRelevance(cached, keyword);
+      }
+      return sortMaterialsByRelevance(await api.listMaterials(keyword), keyword);
+    },
+    [api, offline, cachedMaster]
   );
 
   const searchWorkers = useCallback(
-    async (keyword: string) => api.listWorkers({ keyword }),
-    [api]
+    async (keyword: string) => {
+      if (offline) {
+        const lowered = keyword.trim().toLowerCase();
+        return (cachedMaster?.workers ?? []).filter(
+          (worker) =>
+            worker.active !== false &&
+            (!lowered ||
+              worker.name.toLowerCase().includes(lowered) ||
+              (worker.phone ?? '').toLowerCase().includes(lowered))
+        );
+      }
+      return api.listWorkers({ keyword });
+    },
+    [api, offline, cachedMaster]
   );
 
   const collectDraft = (): MovementDraft => ({
@@ -422,12 +524,11 @@ export function MovementForm({
       }
     } else {
       const trimmedDest = destination.trim();
-      if (!trimmedDest) {
-        return { target: { rowKey: null, field: 'destination' }, message: '请填写出库去向。' };
-      }
-      const destError = validateDestination(trimmedDest);
-      if (destError) {
-        return { target: { rowKey: null, field: 'destination' }, message: destError };
+      if (trimmedDest) {
+        const destError = validateDestination(trimmedDest);
+        if (destError) {
+          return { target: { rowKey: null, field: 'destination' }, message: destError };
+        }
       }
     }
     const targetLines = effectiveLines();
@@ -490,7 +591,16 @@ export function MovementForm({
     applyMaterial(target.key, material, true);
   };
 
+  const showOfflineNotice = (message: string) => {
+    setError({ kind: 'banner', tone: 'warn', title: '离线模式', message });
+  };
+
   const createMaterialForLine = async (lineKey: number, keyword: string) => {
+    if (offline) {
+      showOfflineNotice(OFFLINE_MATERIAL_MESSAGE);
+      setInvalidTarget({ rowKey: lineKey, field: 'materialName' });
+      return;
+    }
     try {
       const created = await ensureMaterial(keyword);
       if (created) {
@@ -502,6 +612,10 @@ export function MovementForm({
   };
 
   const createWorker = async (keyword: string) => {
+    if (offline) {
+      showOfflineNotice(OFFLINE_WORKER_MESSAGE);
+      return;
+    }
     try {
       const created = await api.createWorker({ name: keyword });
       setSelectedWorker(created);
@@ -533,7 +647,7 @@ export function MovementForm({
     if (!keyword) {
       return { ok: false, reason: 'empty' };
     }
-    const list = await api.listWorkers({ keyword });
+    const list = await searchWorkers(keyword);
     const exactMatches = list.filter(
       (item) => item.name.trim().toLowerCase() === keyword.toLowerCase()
     );
@@ -553,12 +667,21 @@ export function MovementForm({
     if (line.selected && line.selected.name.trim() === name) {
       return line.selected;
     }
-    const list = await api.listMaterials(name);
+    const list = offline
+      ? (cachedMaster?.materials ?? []).filter(
+          (item) => item.name.trim().toLowerCase() === name.toLowerCase()
+        )
+      : await api.listMaterials(name);
     const lowered = name.toLowerCase();
     const found = list.find((item) => item.name.trim().toLowerCase() === lowered) ?? null;
     if (found) {
       applyMaterial(line.key, found, false);
       return found;
+    }
+    if (offline) {
+      showOfflineNotice(OFFLINE_MATERIAL_MESSAGE);
+      setInvalidTarget({ rowKey: line.key, field: 'materialName' });
+      return null;
     }
     const created = await ensureMaterial(name);
     if (created) {
@@ -687,6 +810,7 @@ export function MovementForm({
     try {
       let worker: Worker | null = null;
       const trimmedDestination = destination.trim();
+      const destinationValue = trimmedDestination === '' ? null : trimmedDestination;
       if (direction === 'in') {
         const workerResult = await resolveWorker();
         if (!workerResult.ok) {
@@ -696,7 +820,9 @@ export function MovementForm({
             message:
               workerResult.reason === 'ambiguous'
                 ? '存在多名同名工人，请从下拉列表中按编号选择具体工人。'
-                : '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
+                : offline
+                  ? '请选择工人：只能从本地缓存的在厂工人中选择。'
+                  : '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
           });
           return;
         }
@@ -723,6 +849,18 @@ export function MovementForm({
         return { materialId: material.id, quantity, weightKg };
       });
 
+      const itemsMeta: MovementSubmitMeta[] = resolved.map(({ line, material }) => ({
+        materialId: material.id,
+        materialName: material.name,
+        quantity: line.quantity.trim(),
+        weightKg: normalizeDecimal(line.weightKg.trim()) ?? line.weightKg.trim()
+      }));
+      const workerName =
+        direction === 'in'
+          ? (worker?.name ?? selectedWorker?.name ?? workerText.trim()) || null
+          : null;
+
+      let offlineQueued = false;
       if (mode === 'edit' && record) {
         const only = items[0];
         if (!only) {
@@ -743,7 +881,7 @@ export function MovementForm({
             : {
                 direction: 'out',
                 occurredOn,
-                destination: trimmedDestination,
+                destination: destinationValue,
                 materialId: only.materialId,
                 quantity: only.quantity,
                 weightKg: only.weightKg
@@ -755,7 +893,7 @@ export function MovementForm({
           setSubmitting(false);
           return;
         }
-        const payload: MovementInput =
+        const input: MovementInput =
           direction === 'in'
             ? {
                 direction: 'in',
@@ -768,14 +906,24 @@ export function MovementForm({
             : {
                 direction: 'out',
                 occurredOn,
-                destination: trimmedDestination,
+                destination: destinationValue,
                 materialId: only.materialId,
                 quantity: only.quantity,
                 weightKg: only.weightKg
               };
-        await api.createMovement(payload);
+        if (onSubmitMovement) {
+          const result = await onSubmitMovement({
+            batch: false,
+            input,
+            itemsMeta,
+            workerName
+          });
+          offlineQueued = result.offlineQueued;
+        } else {
+          await api.createMovement(input);
+        }
       } else {
-        const batch: MovementBatchInput =
+        const input: MovementBatchInput =
           direction === 'in'
             ? {
                 direction: 'in',
@@ -786,18 +934,51 @@ export function MovementForm({
             : {
                 direction: 'out',
                 occurredOn,
-                destination: trimmedDestination,
+                destination: destinationValue,
                 items
               };
-        await api.createMovementsBatch(batch);
+        if (onSubmitMovement) {
+          const result = await onSubmitMovement({
+            batch: true,
+            input,
+            itemsMeta,
+            workerName
+          });
+          offlineQueued = result.offlineQueued;
+        } else {
+          await api.createMovementsBatch(input);
+        }
       }
 
       setSubmitting(false);
-      onSaved('save', { direction, count: items.length });
+      if (mode === 'edit') {
+        onSaved('save', { direction, count: items.length });
+      } else {
+        resetForNext();
+        onSaved('continue', { direction, count: items.length, offlineQueued });
+      }
     } catch (err) {
       setSubmitting(false);
       renderApiError(asApiError(err), collectDraft());
     }
+  };
+
+  const resetForNext = () => {
+    setSelectedWorker(null);
+    setWorkerText('');
+    setDestination('');
+    const line = makeLine(nextLineKey.current++);
+    setLines([line]);
+    setActiveLineKey(line.key);
+    setError(null);
+    setInvalidTarget(null);
+    window.setTimeout(() => {
+      if (direction === 'in') {
+        workerInputRef.current?.focus();
+      } else {
+        line.materialRef.current?.focus();
+      }
+    }, 0);
   };
 
   const addLine = () => {
@@ -822,6 +1003,20 @@ export function MovementForm({
   const multipleLines = lines.length > 1;
   const targetLines = mode === 'create' ? effectiveLines() : lines;
   const showLineNumber = multipleLines;
+  const workerNameCounts = new Map<string, number>();
+  for (const worker of activeWorkers) {
+    const key = worker.name.trim();
+    workerNameCounts.set(key, (workerNameCounts.get(key) ?? 0) + 1);
+  }
+  const pickWorker = (worker: Worker) => {
+    if (submitting) {
+      return;
+    }
+    setSelectedWorker(worker);
+    setWorkerText(worker.name);
+    setError(null);
+    setInvalidTarget(null);
+  };
 
   return (
     <form
@@ -832,6 +1027,11 @@ export function MovementForm({
         void submit();
       }}
     >
+      {offline ? (
+        <div className="form__offline" style={{ marginBottom: 14 }}>
+          <Banner tone="warn" title="离线模式" message={OFFLINE_BANNER_MESSAGE} />
+        </div>
+      ) : null}
       <div className="form__error" aria-live="assertive">
         {error?.kind === 'stock' ? stockErrorPanel(error.info) : null}
         {error?.kind === 'banner' ? (
@@ -876,26 +1076,47 @@ export function MovementForm({
               invalid={invalidTarget?.field === 'worker'}
               inputRef={workerInputRef}
               search={searchWorkers}
+              allowCreate={!offline}
+              offline={offline}
+              cachedWorkers={cachedMaster?.workers}
               onChangeText={(text) => {
                 setWorkerText(text);
                 if (!selectedWorker || selectedWorker.name !== text.trim()) {
                   setSelectedWorker(null);
                 }
               }}
-              onPick={(worker) => {
-                setSelectedWorker(worker);
-                setWorkerText(worker.name);
-                setError(null);
-              }}
+              onPick={pickWorker}
               onCreate={(keyword) => {
                 void createWorker(keyword);
               }}
             />
+            {activeWorkers.length ? (
+              <div className="quick-picks worker-picks" role="group" aria-label="在厂工人快捷选择">
+                <span className="quick-picks__label worker-picks__label">在厂工人</span>
+                {activeWorkers.map((worker) => {
+                  const duplicate = (workerNameCounts.get(worker.name.trim()) ?? 0) > 1;
+                  const active = selectedWorker?.id === worker.id;
+                  return (
+                    <button
+                      key={worker.id}
+                      type="button"
+                      className={`quick-pick worker-pick${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      title={`选用 ${worker.name} #${worker.id}`}
+                      disabled={submitting}
+                      onClick={() => pickWorker(worker)}
+                    >
+                      {duplicate ? `${worker.name} #${worker.id.slice(0, 4)}` : worker.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="field form__row--full">
             <label className="field__label" htmlFor="movement-destination">
-              <span className="req">*</span>出库去向
+              出库去向
             </label>
             <input
               id="movement-destination"
@@ -903,7 +1124,7 @@ export function MovementForm({
               className={`input${invalidTarget?.field === 'destination' ? ' is-invalid' : ''}`}
               type="text"
               maxLength={DESTINATION_MAX_LENGTH}
-              placeholder="例如：XX公司 / 张三"
+              placeholder="选填，如：XX公司 / 张总（可留空）"
               value={destination}
               aria-label="出库去向"
               disabled={submitting}
@@ -915,7 +1136,7 @@ export function MovementForm({
               }}
             />
             <div className="field__hint">
-              填写本次出库的客户、公司或领料人（最多 {DESTINATION_MAX_LENGTH} 字）。
+              选填：可留空，或填写本次出库的客户、公司或领料人（最多 {DESTINATION_MAX_LENGTH} 字）。
             </div>
           </div>
         )}
@@ -928,12 +1149,6 @@ export function MovementForm({
                 {targetLines.length} 条规格 · {isIn ? '同一工人同一单据' : '同一去向同一单据'}
               </span>
             </div>
-            {mode === 'create' ? (
-              <button type="button" className="btn btn--sm" disabled={submitting} onClick={addLine}>
-                <Icon name="plus" size={13} />
-                添加一条规格
-              </button>
-            ) : null}
           </div>
 
           {quick.length ? (
@@ -1002,6 +1217,7 @@ export function MovementForm({
                         value={line.materialText}
                         selected={line.selected}
                         pinned={quick}
+                        hintText={offline ? '离线模式：仅可选择本地缓存物料' : undefined}
                         disabled={submitting}
                         invalid={lineInvalid && invalidTarget?.field === 'materialName'}
                         ariaLabel={showLineNumber ? `第 ${index + 1} 条规格物料名称` : '物料名称'}
@@ -1116,6 +1332,18 @@ export function MovementForm({
             })}
           </div>
 
+          {mode === 'create' ? (
+            <button
+              type="button"
+              className="btn btn--ghost lines__add-bottom"
+              disabled={submitting}
+              onClick={addLine}
+            >
+              <Icon name="plus" size={13} />
+              添加一条规格
+            </button>
+          ) : null}
+
           <div className="field__hint">
             {mode === 'edit'
               ? '编辑模式只保留当前这一条；修改后立即影响结存。'
@@ -1145,12 +1373,15 @@ export function MovementForm({
         <div className="form__foot-note">
           {mode === 'edit'
             ? '修改后立即影响结存'
-            : direction === 'out'
-              ? '同一去向可录多条规格；保存成功后自动刷新流水与结存'
-              : '同一工人可录多条规格；保存成功后自动刷新流水与结存'}
+            : '保存后不关闭弹窗，可连续录入下一单；点「关闭」返回主界面'}
         </div>
+        {mode === 'create' && onCancel ? (
+          <button type="button" className="btn" disabled={submitting} onClick={onCancel}>
+            关闭
+          </button>
+        ) : null}
         <button type="submit" className="btn btn--primary" disabled={submitting}>
-          {submitting ? '保存中…' : '保存'}
+          {submitting ? (offline ? '写入本地…' : '保存中…') : offline ? '保存到本地' : '保存'}
         </button>
       </div>
     </form>

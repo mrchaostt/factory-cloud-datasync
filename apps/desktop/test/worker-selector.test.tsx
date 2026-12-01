@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Worker } from '@factory-cloud-datasnyc/shared';
 import { WorkerSelector } from '../src/components/WorkerSelector';
@@ -117,5 +117,28 @@ describe('WorkerSelector', () => {
     expect(screen.queryByRole('option', { name: /新建工人/ })).not.toBeInTheDocument();
     await user.keyboard('{Enter}');
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('已选中工人后再次点击输入框，按空关键字展开全部在厂工人', async () => {
+    const user = userEvent.setup();
+    const w1 = mkWorker('w-1', '张三');
+    const w2 = mkWorker('w-2', '李四');
+    const search = vi.fn(async (kw: string) =>
+      kw ? [w1, w2].filter((w) => w.name.includes(kw)) : [w1, w2]
+    );
+    render(
+      <WorkerSelector
+        value="张三"
+        selected={w1}
+        search={search}
+        onChangeText={() => undefined}
+        onPick={() => undefined}
+        onCreate={() => undefined}
+      />
+    );
+    await user.click(screen.getByLabelText('工人姓名'));
+    await waitFor(() => expect(search).toHaveBeenCalledWith(''));
+    expect(await screen.findByRole('option', { name: '张三' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '李四' })).toBeInTheDocument();
   });
 });

@@ -2,9 +2,11 @@ import type {
   DesktopBridge,
   ExportSaveInput,
   ExportSaveResult,
+  MasterCacheSnapshot,
   SessionEnvelope,
   SessionLoadResult,
-  SessionSaveResult
+  SessionSaveResult,
+  SyncJournalEntry
 } from '../../electron/bridge';
 import { DEFAULT_API_BASE_URL } from './constants';
 
@@ -37,6 +39,10 @@ function downloadInBrowser(input: ExportSaveInput): ExportSaveResult {
   }
 }
 
+/** 浏览器预览与单测里没有磁盘：账本和主数据缓存只留在内存 */
+let memoryJournal: SyncJournalEntry[] = [];
+let memoryMasterCache: MasterCacheSnapshot | null = null;
+
 /**
  * 浏览器预览与单元测试没有 preload：给一个内存实现，
  * 并且 encryptionAvailable 恒为 false（与 safeStorage 不可用时的降级口径一致，绝不落盘）。
@@ -66,14 +72,75 @@ function createMemoryBridge(): DesktopBridge {
     },
     async saveExport(input) {
       return downloadInBrowser(input);
+    },
+    async loadSyncJournal() {
+      return cloneJson(memoryJournal);
+    },
+    async saveSyncJournal(entries) {
+      memoryJournal = cloneJson(entries);
+    },
+    async loadMasterCache() {
+      return memoryMasterCache === null ? null : cloneJson(memoryMasterCache);
+    },
+    async saveMasterCache(cache) {
+      memoryMasterCache = cloneJson(cache);
     }
   };
+}
+
+/** 账本条目都是纯 JSON，用序列化隔离调用方与内存态，避免互相改写 */
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 const memoryBridge = createMemoryBridge();
 
 export function getDesktopBridge(): DesktopBridge {
   return window.desktopBridge ?? memoryBridge;
+}
+
+/**
+ * 以下四个读写辅助统一处理「Electron 提供 / mock 未实现」两种情况：
+ * DesktopBridge 上的方法是可选的（既有单测 mock 未补齐），缺失时退化为内存实现。
+ */
+export async function loadSyncJournal(override?: DesktopBridge): Promise<SyncJournalEntry[]> {
+  const bridge = override ?? getDesktopBridge();
+  if (bridge.loadSyncJournal) {
+    return bridge.loadSyncJournal();
+  }
+  return cloneJson(memoryJournal);
+}
+
+export async function saveSyncJournal(
+  entries: SyncJournalEntry[],
+  override?: DesktopBridge
+): Promise<void> {
+  const bridge = override ?? getDesktopBridge();
+  if (bridge.saveSyncJournal) {
+    await bridge.saveSyncJournal(entries);
+    return;
+  }
+  memoryJournal = cloneJson(entries);
+}
+
+export async function loadMasterCache(override?: DesktopBridge): Promise<MasterCacheSnapshot | null> {
+  const bridge = override ?? getDesktopBridge();
+  if (bridge.loadMasterCache) {
+    return bridge.loadMasterCache();
+  }
+  return memoryMasterCache === null ? null : cloneJson(memoryMasterCache);
+}
+
+export async function saveMasterCache(
+  cache: MasterCacheSnapshot,
+  override?: DesktopBridge
+): Promise<void> {
+  const bridge = override ?? getDesktopBridge();
+  if (bridge.saveMasterCache) {
+    await bridge.saveMasterCache(cache);
+    return;
+  }
+  memoryMasterCache = cloneJson(cache);
 }
 
 /** 浏览器/测试环境与「安全存储不可用」共用同一句提示 */

@@ -1,6 +1,7 @@
 export type {
   ChangePasswordInput,
   ClientType,
+  CreateMaterialOptions,
   CreateUserInput,
   Direction,
   HealthStatus,
@@ -15,9 +16,11 @@ export type {
   MovementPatch,
   MovementQuery,
   Paginated,
+  QuickMaterialsConfigResult,
   QuickMaterialsResult,
   ResetPasswordInput,
   Role,
+  SaveQuickMaterialsConfigInput,
   StatsBucket,
   StatsToday,
   StockQuery,
@@ -42,6 +45,7 @@ export type {
 export { ApiError, CLIENT_ERROR_CODES, ERROR_CODES, isApiError } from './errors.js';
 export type { PageParams, ValidationIssue } from './validation.js';
 export {
+  CLIENT_REQUEST_ID_MAX_LENGTH,
   DECIMAL_PATTERN,
   DEFAULT_PAGE_SIZE,
   DESTINATION_MAX_LENGTH,
@@ -66,6 +70,7 @@ export {
   normalizePageParams,
   normalizeWorkerName,
   normalizeWorkerPhone,
+  validateClientRequestId,
   validateDestination,
   validateMaterialName,
   validateMovementBatchInput,

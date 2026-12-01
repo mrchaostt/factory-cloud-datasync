@@ -120,6 +120,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128160000_workers_and_accounts.sql',
       '20261128170000_worker_productions_and_destination.sql',
       '20261128220000_worker_phone_and_roles.sql',
+      '20261201120000_offline_sync_quick_config_nullable_dest.sql',
     ]);
 
     const tables = await client.query(
@@ -127,7 +128,17 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     );
     assert.deepEqual(
       tables.rows.map((row) => row.table_name),
-      ['material_quick_seed', 'materials', 'movements', 'users', 'worker_productions', 'workers'],
+      [
+        'material_quick_config',
+        'material_quick_config_meta',
+        'material_quick_seed',
+        'materials',
+        'movement_request_dedup',
+        'movements',
+        'users',
+        'worker_productions',
+        'workers',
+      ],
     );
 
     const seedRows = await client.query(

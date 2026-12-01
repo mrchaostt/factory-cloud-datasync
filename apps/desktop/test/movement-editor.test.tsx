@@ -65,7 +65,10 @@ describe('MovementEditor 内联新建物料', () => {
 
     await waitFor(() => expect(api.createMaterial).toHaveBeenCalledWith('镀锌钢丝4.0'));
     await waitFor(() =>
-      expect(onSaved).toHaveBeenCalledWith('save', { direction: 'out', count: 1 })
+      expect(onSaved).toHaveBeenCalledWith(
+        'continue',
+        expect.objectContaining({ direction: 'out', count: 1 })
+      )
     );
     expect(api.createMovement).toHaveBeenCalledWith(
       expect.objectContaining({

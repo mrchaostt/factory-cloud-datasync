@@ -78,7 +78,7 @@ export function LoginPage({ baseUrl, notice, onLogin, onSaveBaseUrl }: LoginPage
               <div className="login-points">
                 <div className="login-point">
                   <Icon name="check" size={14} />
-                  断网不保存，也不生成待发记录
+                  断网可继续录入入库/出库，联网后自动按「先入后出」同步
                 </div>
                 <div className="login-point">
                   <Icon name="check" size={14} />

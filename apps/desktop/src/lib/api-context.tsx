@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type {
   ChangePasswordInput,
+  CreateMaterialOptions,
   CreateUserInput,
   Direction,
   LoginResult,
@@ -12,7 +13,9 @@ import type {
   MovementPatch,
   MovementQuery,
   Paginated,
+  QuickMaterialsConfigResult,
   ResetPasswordInput,
+  SaveQuickMaterialsConfigInput,
   StockQuery,
   StockRow,
   StatsToday,
@@ -38,7 +41,9 @@ export interface DesktopApi {
   listStock(query?: StockQuery): Promise<Paginated<StockRow>>;
   listMaterials(keyword?: string): Promise<Material[]>;
   quickMaterials(direction: Direction): Promise<Material[]>;
-  createMaterial(name: string): Promise<Material>;
+  createMaterial(name: string, options?: CreateMaterialOptions): Promise<Material>;
+  getQuickMaterialsConfig?(): Promise<QuickMaterialsConfigResult>;
+  saveQuickMaterialsConfig?(input: SaveQuickMaterialsConfigInput): Promise<QuickMaterialsConfigResult>;
   listWorkers(query?: { keyword?: string; includeInactive?: boolean }): Promise<Worker[]>;
   createWorker(input: WorkerInput): Promise<Worker>;
   updateWorker(id: string, patch: WorkerPatch): Promise<Worker>;
