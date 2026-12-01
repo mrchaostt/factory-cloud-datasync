@@ -284,10 +284,20 @@ export function createStore(db) {
     },
 
     async quickMaterials(direction) {
-      // 冷启动兜底：实时频次（未删除流水）优先，不足 10 条时用 material_quick_seed 按 rank 补齐。
-      // 兜底只取 materials 里真实存在的同名物料，保证 chips 带可用的 material_id。
+      // 若已通过「设置」自定义该方向常用物料，严格按自定义配置（顺序与显隐）返回；
+      // 否则走冷启动兜底：实时频次（未删除流水）优先，不足 10 条时用 material_quick_seed 按 rank 补齐。
       const { rows } = await query(
-        `with live as (
+        `with meta as (
+           select coalesce(
+             (select configured from material_quick_config_meta where direction = ${literal(direction)}),
+             false
+           ) as is_configured
+         ), custom as (
+           select mat.id as id, mat.name as name, c.rank as ord
+             from material_quick_config c
+             join materials mat on mat.id = c.material_id
+            where c.direction = ${literal(direction)}
+         ), live as (
            select m.material_id as id,
                   mat.name as name,
                   row_number() over (
@@ -302,19 +312,42 @@ export function createStore(db) {
              from material_quick_seed s
              join materials mat on mat.name = s.material_name
             where s.direction = ${literal(direction)}
-         ), merged as (
+         ), fallback as (
            select id, name, ord, 0 as source from live
            union all
            select seed.id, seed.name, seed.ord, 1 as source
              from seed
             where not exists (select 1 from live where live.id = seed.id or live.name = seed.name)
+         ), fallback_top as (
+           select id, name, row_number() over (order by source, ord) as ord
+             from fallback
+            order by source, ord
+            limit 10
          )
          select id, name
-           from merged
-          order by source, ord
-          limit 10`,
+           from (
+             select id, name, ord
+               from custom, meta
+              where meta.is_configured = true
+             union all
+             select id, name, ord
+               from fallback_top, meta
+              where meta.is_configured = false
+           ) ordered_quick
+          order by ord asc`,
       );
       return rows;
+    },
+
+    async saveQuickMaterialsConfig(direction, materialIds, actorId) {
+      const arraySql =
+        materialIds.length > 0
+          ? `ARRAY[${materialIds.map((id) => uuidLiteral(id)).join(', ')}]::uuid[]`
+          : `ARRAY[]::uuid[]`;
+      const { rows } = await query(
+        `select save_material_quick_config(${literal(direction)}, ${arraySql}, ${uuidLiteral(actorId)}) as result`,
+      );
+      return Array.isArray(rows[0]?.result) ? rows[0].result : [];
     },
 
     async listWorkers({ keyword, includeInactive }) {

@@ -11,11 +11,13 @@
  *   isKnownMaterial: (name: string) => boolean,
  *   ensureMaterial: (name: string) => Promise<string|null>,
  *   searchWorkers: (keyword: string) => Array<{ id, name, active }>,
+ *   activeWorkers?: () => Array<{ id, name, phone?, active }>,  // 在厂工人快捷标签；默认回退 searchWorkers('')
  *   onCreateWorker: (name: string) => Promise<{ id, name } | null>,
  *   resolveBalance: (name: string) => ({ exists, quantity, weightKg, name } | null),
+ *   offline?: boolean,                          // 离线模式：仅可选缓存工人/物料，保存写入本地账本
  *   onSubmit: (payload) => Promise<void>,      // 单条：{ ... }；多条：{ batch: true, direction, occurredOn, workerId, destination, items }
  *   onError?: (err, payload) => ({ title?, message?, actions?: Array<{label,tone,onClick}> } | null),
- *   onSaved: ({ intent: 'save'|'continue', payload }) => void,
+ *   onSaved: ({ intent: 'save'|'continue', payload, offlineQueued? }) => void,
  *   onCancel: () => void
  * }
  * 返回：{ el, focusMaterial(), getValue(), isDirty() }
@@ -68,13 +70,19 @@ window.Proto = window.Proto || {};
       isKnownMaterial: function () { return true; },
       ensureMaterial: function (name) { return Promise.resolve(name); },
       searchWorkers: function () { return []; },
+      activeWorkers: null,
       onCreateWorker: function () { return Promise.resolve(null); },
       resolveBalance: function () { return null; },
+      offline: false,
       onSubmit: function () { return Promise.resolve(); },
       onSaved: function () {},
       onError: null,
       onCancel: function () {}
     }, options);
+
+    if (typeof opts.activeWorkers !== 'function') {
+      opts.activeWorkers = function () { return opts.searchWorkers(''); };
+    }
 
     const base = opts.record || {};
     const draft = opts.draft || {};
@@ -118,6 +126,17 @@ window.Proto = window.Proto || {};
 
     const errorSlot = h('div', { class: 'form__error', 'aria-live': 'assertive' });
 
+    function showWarn(message) {
+      P.dom.clear(errorSlot);
+      errorSlot.appendChild(P.components.banner({ tone: 'warn', message: message }));
+    }
+
+    const offlineBanner = opts.offline ? P.components.banner({
+      tone: 'warn',
+      title: '离线模式',
+      message: '当前处于离线模式：保存后将写入本地账本（sync-journal.json），联网后自动按「先入库、后出库」同步；离线仅可选缓存的工人与物料。'
+    }) : null;
+
     /* ---------- 日期 ---------- */
     const dateLabelText = state.direction === 'in' ? '入库日期' : '出库日期';
     const dateInput = h('input', {
@@ -132,9 +151,11 @@ window.Proto = window.Proto || {};
     const workerSelector = P.components.workerSelector({
       value: state.worker,
       getWorkers: function (kw) { return opts.searchWorkers(kw); },
+      allowCreate: !opts.offline,
       onPick: function (w) {
         state.worker = w;
         dirty = true;
+        markWorkerPicks();
       },
       onCreate: async function (name) {
         try {
@@ -146,9 +167,52 @@ window.Proto = window.Proto || {};
       }
     });
 
+    const workerPicks = h('div', { class: 'quick-picks worker-picks' });
+
+    function markWorkerPicks() {
+      const id = state.worker ? state.worker.id : null;
+      Array.prototype.forEach.call(workerPicks.querySelectorAll('.worker-pick'), function (node) {
+        const active = !!id && node.dataset.id === id;
+        node.classList.toggle('is-active', active);
+        node.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    function renderWorkerPicks() {
+      P.dom.clear(workerPicks);
+      if (state.direction !== 'in') return;
+      const list = (typeof opts.activeWorkers === 'function' ? opts.activeWorkers() : []) || [];
+      const active = list.filter(function (w) { return w && w.active !== false; });
+      if (!active.length) return;
+      const nameCounts = {};
+      active.forEach(function (w) {
+        nameCounts[w.name] = (nameCounts[w.name] || 0) + 1;
+      });
+      workerPicks.appendChild(h('span', { class: 'quick-picks__label' }, '在厂工人'));
+      active.forEach(function (w) {
+        const label = nameCounts[w.name] > 1 ? w.name + ' #' + w.id : w.name;
+        workerPicks.appendChild(h('button', {
+          class: 'quick-pick worker-pick',
+          type: 'button',
+          'aria-pressed': 'false',
+          dataset: { id: w.id },
+          title: '选用 ' + w.name + ' #' + w.id,
+          onClick: function () {
+            if (submitting) return;
+            state.worker = { id: w.id, name: w.name };
+            workerSelector.setValue(state.worker);
+            dirty = true;
+            markWorkerPicks();
+          }
+        }, label));
+      });
+      markWorkerPicks();
+    }
+
     const workerField = h('div', { class: 'field form__row--full' }, [
       h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '工人']),
-      workerSelector.el
+      workerSelector.el,
+      workerPicks
     ]);
 
     /* ---------- 出库去向（仅出库） ---------- */
@@ -157,15 +221,15 @@ window.Proto = window.Proto || {};
       type: 'text',
       value: state.destination,
       maxlength: '100',
-      placeholder: '例如：XX公司 / 张三',
+      placeholder: '选填，例如：XX公司 / 张三',
       'aria-label': '出库去向',
       onInput: function (ev) { state.destination = ev.target.value; dirty = true; }
     });
 
     const destField = h('div', { class: 'field form__row--full' }, [
-      h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '出库去向']),
+      h('label', { class: 'field__label' }, '出库去向（选填）'),
       destInput,
-      h('div', { class: 'field__hint' }, '出库必填（1~100 字），填写收货单位或领料人')
+      h('div', { class: 'field__hint' }, '选填：可留空，或填写本次出库的客户、公司或领料人（最多 100 字）。')
     ]);
 
     /* ---------- 常用物料 chips（点选填到当前聚焦行） ---------- */
@@ -209,15 +273,16 @@ window.Proto = window.Proto || {};
     }
 
     /* ---------- 规格明细行 ---------- */
-    const rowsContainer = h('div', { class: 'lines' });
+    const rowsContainer = h('div', { class: 'lines lines__list' });
     const addLineBtn = h('button', {
-      class: 'btn btn--ghost mf-add-btn',
+      class: 'btn btn--ghost mf-add-btn lines__add-bottom',
       type: 'button',
+      style: { width: '100%', marginTop: '8px' },
       onClick: function () {
         if (submitting) return;
         addRow({ materialName: '', quantity: '', weightKg: '' }, true);
       }
-    }, [icon('plus', 13), '添加一条规格']);
+    }, [icon('plus', 15), '添加一条规格']);
 
     async function requestMaterial(name) {
       if (opts.isKnownMaterial(name)) return name;
@@ -284,6 +349,10 @@ window.Proto = window.Proto || {};
           markChips();
         },
         onCreate: async function (keyword) {
+          if (opts.offline) {
+            showWarn('离线模式不支持新建物料，请选择本地缓存中的规格');
+            return;
+          }
           const name = await requestMaterial(keyword);
           if (!name) return;
           ctrl.applyMaterial(name);
@@ -425,19 +494,36 @@ window.Proto = window.Proto || {};
     const metaSlot = h('div', { class: 'form__row--full' });
 
     /* ---------- 底部 ---------- */
+    const closeBtn = opts.mode === 'create' ? h('button', {
+      class: 'btn btn--ghost',
+      type: 'button',
+      onClick: function () {
+        if (submitting) return;
+        opts.onCancel();
+      }
+    }, '关闭') : null;
+
+    function saveLabel() {
+      return opts.offline ? '保存到本地' : '保存';
+    }
+
     const saveBtn = h('button', {
       class: 'btn btn--primary', type: 'button', onClick: function () { submit(); }
-    }, '保存');
+    }, saveLabel());
 
     const footNote = h('div', { class: 'form__foot-note' },
-      opts.mode === 'edit' ? '修改后立即影响结存与工人产量' : '支持单条或多条规格一次提交；空白规格卡自动忽略');
+      opts.mode === 'edit'
+        ? '修改后立即影响结存与工人产量'
+        : '保存后不关闭弹窗，可连续录入下一单；点关闭返回主界面');
 
     const foot = h('div', { class: 'form__foot' }, [
       footNote,
+      closeBtn,
       saveBtn
     ]);
 
     const formEl = h('form', { class: 'form', novalidate: true }, [
+      offlineBanner,
       errorSlot,
       h('div', { class: 'form__grid' }, [
         h('div', { class: 'field form__row--full' }, [
@@ -450,7 +536,7 @@ window.Proto = window.Proto || {};
         h('div', { class: 'field form__row--full' }, [
           chipsSlot,
           rowsContainer,
-          opts.mode === 'create' ? h('div', { class: 'mf-add-row' }, addLineBtn) : null
+          opts.mode === 'create' ? addLineBtn : null
         ]),
         metaSlot
       ]),
@@ -472,10 +558,11 @@ window.Proto = window.Proto || {};
       const isIn = state.direction === 'in';
       workerField.style.display = isIn ? '' : 'none';
       destField.style.display = isIn ? 'none' : '';
-      saveBtn.textContent = '保存';
+      saveBtn.textContent = saveLabel();
 
       refreshRowHeaders();
       renderChips();
+      renderWorkerPicks();
       rowCtrls.forEach(function (ctrl) { ctrl.syncBalance(); });
       syncMeta();
     }
@@ -514,7 +601,7 @@ window.Proto = window.Proto || {};
         occurredOn: state.occurredOn,
         worker: state.worker ? Object.assign({}, state.worker) : null,
         workerId: state.direction === 'in' && state.worker ? state.worker.id : null,
-        destination: state.direction === 'out' ? String(state.destination || '').trim() : null,
+        destination: state.direction === 'out' ? (String(state.destination || '').trim() || null) : null,
         materialName: first.materialName,
         quantity: first.quantity,
         weightKg: first.weightKg,
@@ -532,8 +619,8 @@ window.Proto = window.Proto || {};
       }
       if (payload.direction === 'out') {
         const d = String(payload.destination || '').trim();
-        if (!d || d.length > 100) {
-          return { el: destInput, message: '出库必须填写出库去向（1~100 字）。' };
+        if (d.length > 100) {
+          return { el: destInput, message: '出库去向最多 100 字，可留空。' };
         }
       }
       if (!activeEntries.length) {
@@ -624,7 +711,7 @@ window.Proto = window.Proto || {};
 
     function setSubmitting(next) {
       submitting = next;
-      [saveBtn, addLineBtn].forEach(function (btn) {
+      [saveBtn, addLineBtn, closeBtn].forEach(function (btn) {
         if (btn) btn.disabled = next;
       });
       workerSelector.inputEl.disabled = next;
@@ -632,8 +719,36 @@ window.Proto = window.Proto || {};
       dateInput.disabled = next;
       rowCtrls.forEach(function (ctrl) { ctrl.setDisabled(next); });
       chipNodes().forEach(function (chip) { chip.disabled = next; });
+      Array.prototype.forEach.call(workerPicks.querySelectorAll('.worker-pick'), function (pick) {
+        pick.disabled = next;
+      });
       formEl.classList.toggle('is-busy', next);
-      saveBtn.textContent = next ? '保存中…' : '保存';
+      saveBtn.textContent = next ? (opts.offline ? '写入本地…' : '保存中…') : saveLabel();
+    }
+
+    function resetForNext() {
+      state.worker = null;
+      workerSelector.setValue(null);
+      markWorkerPicks();
+
+      state.destination = '';
+      destInput.value = '';
+
+      rowCtrls.forEach(function (ctrl) { ctrl.el.remove(); });
+      rowCtrls = [];
+      activeRowIndex = 0;
+      addRow({ materialName: '', quantity: '', weightKg: '' }, false);
+      addRow({ materialName: '', quantity: '', weightKg: '' }, false);
+
+      P.dom.clear(errorSlot);
+      clearInvalid();
+      dirty = false;
+      renderChips();
+      if (state.direction === 'in') {
+        workerSelector.focus();
+      } else if (rowCtrls[0]) {
+        rowCtrls[0].selector.focus();
+      }
     }
 
     async function submit() {
@@ -658,6 +773,13 @@ window.Proto = window.Proto || {};
       for (let i = 0; i < activeEntries.length; i += 1) {
         const mat = payload.items[i].materialName;
         if (!opts.isKnownMaterial(mat)) {
+          if (opts.offline) {
+            showWarn('离线模式不支持新建物料，请选择本地缓存中的规格');
+            const el = activeEntries[i].ctrl.selector.inputEl;
+            el.classList.add('is-invalid');
+            el.focus();
+            return;
+          }
           const created = await requestMaterial(mat);
           if (!created) return;
           payload.items[i].materialName = created;
@@ -669,9 +791,18 @@ window.Proto = window.Proto || {};
       setSubmitting(true);
       P.dom.clear(errorSlot);
       try {
-        await opts.onSubmit(payload);
+        const result = await opts.onSubmit(payload);
         setSubmitting(false);
-        opts.onSaved({ intent: 'save', payload: payload });
+        if (opts.mode === 'create') {
+          resetForNext();
+          opts.onSaved({
+            intent: 'continue',
+            payload: payload,
+            offlineQueued: !!(result && result.offlineQueued)
+          });
+        } else {
+          opts.onSaved({ intent: 'save', payload: payload });
+        }
       } catch (err) {
         setSubmitting(false);
         renderError(err, payload);

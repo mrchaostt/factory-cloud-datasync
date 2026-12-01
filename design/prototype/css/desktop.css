@@ -7,6 +7,7 @@
   align-items: center;
   gap: 16px;
   padding: 18px 24px 40px;
+  font-size: 15px;
   background:
     radial-gradient(1100px 520px at 50% -12%, #f2f5f8 0%, var(--canvas) 62%),
     var(--canvas);
@@ -15,8 +16,8 @@
 /* ---------- 窗口框 ---------- */
 .win {
   position: relative;
-  width: min(1180px, 100%);
-  height: min(780px, calc(100vh - 138px));
+  width: min(1280px, 100%);
+  height: min(840px, calc(100vh - 120px));
   min-height: 560px;
   display: flex;
   flex-direction: column;
@@ -47,7 +48,7 @@
 }
 
 .win-mark {
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: .04em;
   color: #fff;
@@ -57,14 +58,14 @@
 }
 
 .win-name {
-  font-size: 12px;
+  font-size: 13.5px;
   color: var(--ink-2);
   font-weight: 500;
   white-space: nowrap;
 }
 
 .win-badge {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
   border: 1px solid var(--line-2);
   border-radius: 3px;
@@ -83,7 +84,7 @@
   height: 100%;
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--ink-2);
 }
 
@@ -107,11 +108,11 @@
 }
 
 .app-side {
-  flex: 0 0 210px;
-  width: 210px;
+  flex: 0 0 224px;
+  width: 224px;
   display: flex;
   flex-direction: column;
-  padding: 14px 10px 12px;
+  padding: 16px 12px 14px;
   background: var(--side);
   color: #cfdde7;
 }
@@ -119,8 +120,8 @@
 .side-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 4px 6px 16px;
+  gap: 10px;
+  padding: 4px 6px 18px;
 }
 
 .side-brand__mark {
@@ -141,14 +142,14 @@
 }
 
 .side-brand__title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: #fff;
   letter-spacing: .01em;
 }
 
 .side-brand__sub {
-  font-size: 11px;
+  font-size: 13px;
   color: #93aabb;
   margin-top: 1px;
 }
@@ -162,14 +163,14 @@
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  height: 36px;
-  padding: 0 10px;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: #c2d3de;
-  font-size: 13px;
+  font-size: 15.5px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -196,7 +197,7 @@
 
 .nav-item__count {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: #8fa9ba;
 }
@@ -217,45 +218,45 @@
 .side-user {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
+  gap: 9px;
+  padding: 9px;
   border-radius: 7px;
   background: rgba(255, 255, 255, .06);
 }
 
 .avatar {
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   flex: 0 0 auto;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: #2c5a76;
   color: #eaf3f9;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .side-user__name {
-  font-size: 12px;
+  font-size: 14px;
   color: #eaf2f7;
   font-weight: 500;
   line-height: 1.3;
 }
 
 .side-user__role {
-  font-size: 10.5px;
+  font-size: 12.5px;
   color: #8fa9ba;
   line-height: 1.3;
 }
 
 .side-logout {
-  height: 28px;
+  height: 32px;
   border: 1px solid rgba(255, 255, 255, .16);
   border-radius: 5px;
   background: transparent;
   color: #b9cdda;
-  font-size: 11.5px;
+  font-size: 13.5px;
   cursor: pointer;
 }
 
@@ -265,7 +266,7 @@
 }
 
 .side-note {
-  font-size: 10.5px;
+  font-size: 12.5px;
   line-height: 1.5;
   color: #7d95a5;
   padding: 0 2px;
@@ -281,26 +282,26 @@
 }
 
 .app-topbar {
-  flex: 0 0 62px;
-  height: 62px;
+  flex: 0 0 66px;
+  height: 66px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 22px;
+  gap: 18px;
+  padding: 0 24px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
 .page-title {
-  font-size: 16px;
+  font-size: 19px;
   font-weight: 600;
   letter-spacing: -.01em;
   line-height: 1.2;
 }
 
 .page-sub {
-  margin-top: 3px;
-  font-size: 11.5px;
+  margin-top: 4px;
+  font-size: 13.5px;
   color: var(--ink-3);
   line-height: 1.3;
 }
@@ -309,7 +310,7 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 
 .topbar-divider {
@@ -322,10 +323,10 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 22px 24px;
+  padding: 18px 24px 26px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 /* 页面级提示条槽位 */
@@ -336,7 +337,7 @@
 .app-content__view {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-height: 0;
 }
 
@@ -349,7 +350,7 @@
 }
 
 .page-actions__hint {
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -371,17 +372,17 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 14px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .card__title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 
 .card__hint {
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--ink-3);
 }
 
@@ -396,7 +397,7 @@
 .home {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .home-head {
@@ -407,7 +408,7 @@
 }
 
 .home-date {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
@@ -415,7 +416,7 @@
 
 .home-note {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--ink-3);
   line-height: 1.6;
   max-width: 520px;
@@ -430,18 +431,18 @@
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .home-foot {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 11px 13px;
   border-radius: var(--radius);
   border: 1px dashed var(--line-2);
   background: rgba(255, 255, 255, .6);
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--ink-3);
   line-height: 1.5;
 }
@@ -466,8 +467,8 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 24px;
-  padding: 38px 36px;
+  gap: 26px;
+  padding: 40px 38px;
   background: var(--side);
   color: #dfeaf2;
   overflow: hidden;
@@ -507,7 +508,7 @@
 }
 
 .login-brand__suite {
-  font-size: 11.5px;
+  font-size: 13px;
   color: #93aabb;
   letter-spacing: .04em;
 }
@@ -517,7 +518,7 @@
 }
 
 .login-brand__title {
-  font-size: 27px;
+  font-size: 29px;
   font-weight: 600;
   line-height: 1.35;
   color: #fff;
@@ -525,8 +526,8 @@
 }
 
 .login-brand__desc {
-  margin-top: 12px;
-  font-size: 12.5px;
+  margin-top: 13px;
+  font-size: 14px;
   line-height: 1.8;
   color: #a9c0ce;
   max-width: 330px;
@@ -544,7 +545,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
+  font-size: 14px;
   color: #c3d6e2;
   line-height: 1.5;
 }
@@ -559,7 +560,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: #7d95a5;
   letter-spacing: .02em;
 }
@@ -573,46 +574,46 @@
 }
 
 .login-box {
-  width: 320px;
+  width: 340px;
   max-width: 100%;
 }
 
 .login-box__title {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -.01em;
 }
 
 .login-box__sub {
-  margin-top: 6px;
-  font-size: 12px;
+  margin-top: 7px;
+  font-size: 14px;
   color: var(--ink-3);
   line-height: 1.5;
 }
 
 .login-box__form {
-  margin-top: 22px;
+  margin-top: 24px;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 14px;
 }
 
 .login-box__form .input {
-  height: 38px;
+  height: 40px;
 }
 
 .login-box__submit {
-  height: 38px;
+  height: 40px;
   margin-top: 3px;
 }
 
 .login-demo {
   margin-top: 18px;
-  padding: 10px 11px;
+  padding: 11px 12px;
   border: 1px dashed var(--line-2);
   border-radius: var(--radius);
   background: var(--surface-2);
-  font-size: 11px;
+  font-size: 13px;
   color: var(--ink-3);
   line-height: 1.7;
 }
@@ -624,7 +625,7 @@
 
 .login-demo code {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12px;
   background: #eaeef2;
   border-radius: 3px;
   padding: 1px 4px;
@@ -637,7 +638,7 @@
 
 /* 退出登录后的空态保底 */
 .view-note {
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--ink-3);
   padding: 2px;
 }
@@ -648,11 +649,460 @@
   }
 
   .app-side {
-    flex-basis: 190px;
-    width: 190px;
+    flex-basis: 200px;
+    width: 200px;
   }
 
   .login {
     grid-template-columns: 1fr .9fr;
   }
+}
+
+/* ============ 桌面端字号整体放大约 +2px（仅 .page--desktop 生效） ============ */
+
+/* 基础控件 */
+.page--desktop .btn {
+  height: 38px;
+  padding: 0 16px;
+  gap: 7px;
+  font-size: 15px;
+}
+
+.page--desktop .btn--sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13.5px;
+}
+
+.page--desktop .input,
+.page--desktop .select {
+  height: 38px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+.page--desktop .unit-field .input {
+  padding-right: 52px;
+}
+
+.page--desktop .unit-field__suffix {
+  right: 12px;
+  font-size: 13.5px;
+}
+
+.page--desktop .field__label {
+  font-size: 14px;
+}
+
+.page--desktop .field__hint {
+  font-size: 13px;
+}
+
+.page--desktop .seg__btn {
+  height: 32px;
+  min-width: 84px;
+  font-size: 15px;
+}
+
+.page--desktop .tag {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.page--desktop .chip {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.page--desktop .loading {
+  font-size: 15px;
+}
+
+/* 提示条 / 弹窗 / toast */
+.page--desktop .banner {
+  padding: 13px 14px 13px 12px;
+  font-size: 15px;
+}
+
+.page--desktop .banner__title {
+  font-size: 15px;
+}
+
+.page--desktop .banner__details {
+  font-size: 13.5px;
+}
+
+.page--desktop .banner__close {
+  width: 28px;
+  height: 28px;
+}
+
+.page--desktop .modal__title {
+  font-size: 17px;
+}
+
+.page--desktop .modal__msg {
+  font-size: 15px;
+}
+
+.page--desktop .modal__details {
+  font-size: 14px;
+}
+
+.page--desktop .modal__note {
+  font-size: 13.5px;
+}
+
+.page--desktop .toast {
+  max-width: 460px;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+
+/* 统计卡 / 空态 / 分页 / 搜索 */
+.page--desktop .stat-card {
+  padding: 18px 20px 16px;
+}
+
+.page--desktop .stat-card__title {
+  font-size: 15px;
+}
+
+.page--desktop .stat-card__badge {
+  font-size: 13px;
+}
+
+.page--desktop .stat-card__label {
+  font-size: 13px;
+}
+
+.page--desktop .stat-card__value {
+  font-size: 26px;
+}
+
+.page--desktop .stat-card__unit {
+  font-size: 13px;
+}
+
+.page--desktop .stat-card__foot {
+  font-size: 13.5px;
+}
+
+.page--desktop .empty__title {
+  font-size: 15.5px;
+}
+
+.page--desktop .empty__desc {
+  font-size: 14px;
+}
+
+.page--desktop .cell-pair .sub {
+  font-size: 13px;
+}
+
+.page--desktop .pager {
+  padding: 12px 16px;
+  font-size: 14px;
+}
+
+.page--desktop .pager__btn {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 14px;
+}
+
+.page--desktop .searchbar {
+  padding: 13px 16px;
+  gap: 12px;
+}
+
+.page--desktop .searchbar__date {
+  width: 150px;
+}
+
+.page--desktop .searchbar__dir {
+  width: 120px;
+}
+
+.page--desktop .searchbar__worker {
+  width: 168px;
+}
+
+.page--desktop .search-input .ic {
+  left: 11px;
+  top: 11px;
+}
+
+.page--desktop .search-input .input {
+  padding-left: 34px;
+}
+
+/* 表格 */
+.page--desktop .table {
+  font-size: 15px;
+}
+
+.page--desktop .table th {
+  padding: 11px 14px;
+  font-size: 13.5px;
+}
+
+.page--desktop .table td {
+  padding: 13px 14px;
+}
+
+.page--desktop .table .col-name {
+  max-width: 190px;
+}
+
+.page--desktop .table .col-muted {
+  font-size: 13.5px;
+}
+
+.page--desktop .table__person {
+  gap: 7px;
+}
+
+.page--desktop .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.page--desktop .avatar-xs {
+  width: 24px;
+  height: 24px;
+  font-size: 11.5px;
+}
+
+/* 常用物料 / 工人快捷标签 / 选择器 */
+.page--desktop .quick-picks,
+.page--desktop .worker-picks {
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.page--desktop .quick-picks__label,
+.page--desktop .worker-picks__label {
+  font-size: 13.5px;
+}
+
+.page--desktop .quick-pick,
+.page--desktop .worker-pick {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  font-size: 14px;
+}
+
+.page--desktop .ws__badge {
+  right: 36px;
+  font-size: 12.5px;
+}
+
+.page--desktop .ws__sub {
+  font-size: 13.5px;
+}
+
+.page--desktop .ms__item {
+  padding: 9px 10px;
+  font-size: 15px;
+}
+
+.page--desktop .ms__empty {
+  font-size: 13.5px;
+}
+
+.page--desktop .ms__hint {
+  font-size: 12px;
+}
+
+/* 结存 / 表单 / 刷新时间 */
+.page--desktop .balance {
+  padding: 12px 14px;
+}
+
+.page--desktop .balance__head,
+.page--desktop .balance__key {
+  font-size: 13.5px;
+}
+
+.page--desktop .balance__label {
+  font-size: 13px;
+}
+
+.page--desktop .balance__value {
+  font-size: 18px;
+}
+
+.page--desktop .balance__note {
+  font-size: 13px;
+}
+
+.page--desktop .form__meta {
+  font-size: 13.5px;
+}
+
+.page--desktop .form__foot-note {
+  font-size: 13px;
+}
+
+.page--desktop .stamp,
+.page--desktop .stamp__btn {
+  font-size: 13.5px;
+}
+
+.page--desktop .line-card__index {
+  font-size: 13.5px;
+}
+
+.page--desktop .line-card__grid {
+  grid-template-columns: minmax(0, 1fr) 148px 148px;
+}
+
+.page--desktop .lines__add-bottom {
+  height: 40px;
+  font-size: 15px;
+}
+
+.page--desktop .check-inline {
+  font-size: 13.5px;
+}
+
+.page--desktop .worker-row__id {
+  font-size: 12px;
+}
+
+.page--desktop .worker-detail__title {
+  font-size: 14.5px;
+}
+
+.page--desktop .worker-detail__placeholder {
+  font-size: 13.5px;
+}
+
+.page--desktop .account-role {
+  height: 34px;
+  font-size: 14px;
+}
+
+/* 登录表单：字号放大后保持输入区更舒展 */
+.page--desktop .login-box__form .input,
+.page--desktop .login-box__submit {
+  height: 40px;
+}
+
+/* 同步账本 / 常用物料设置（第三期新增组件） */
+.page--desktop .sync-pill {
+  height: 34px;
+  font-size: 14px;
+}
+
+.page--desktop .sync-pill__count {
+  font-size: 12.5px;
+}
+
+.page--desktop .badge {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 13.5px;
+}
+
+.page--desktop .sync-tabs {
+  padding: 3px;
+}
+
+.page--desktop .sync-tab {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 15px;
+}
+
+.page--desktop .sync-summary__status {
+  font-size: 15.5px;
+}
+
+.page--desktop .sync-file {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.page--desktop .sync-stat__num {
+  font-size: 24px;
+}
+
+.page--desktop .sync-stat__label {
+  font-size: 13.5px;
+}
+
+.page--desktop .sync-item {
+  padding: 14px 16px;
+}
+
+.page--desktop .sync-item__meta {
+  font-size: 15px;
+}
+
+.page--desktop .sync-item__meta-label,
+.page--desktop .sync-item__time {
+  font-size: 13.5px;
+}
+
+.page--desktop .sync-item__line {
+  font-size: 14px;
+}
+
+.page--desktop .sync-item__error {
+  font-size: 14px;
+}
+
+.page--desktop .settings-notice {
+  font-size: 14px;
+}
+
+.page--desktop .settings-create__title {
+  font-size: 15.5px;
+}
+
+.page--desktop .settings-create .check-inline {
+  font-size: 14px;
+}
+
+.page--desktop .settings-tab {
+  height: 34px;
+  min-width: 104px;
+  font-size: 15px;
+}
+
+.page--desktop .settings-col__head {
+  font-size: 15px;
+}
+
+.page--desktop .settings-col__count {
+  font-size: 13.5px;
+}
+
+.page--desktop .quick-row {
+  min-height: 46px;
+  padding: 8px 10px;
+}
+
+.page--desktop .quick-row__index {
+  font-size: 13px;
+}
+
+.page--desktop .quick-row__name {
+  font-size: 15px;
+}
+
+.page--desktop .settings-empty {
+  font-size: 14px;
+}
+
+.page--desktop .toggle-pill {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13.5px;
 }

@@ -33,6 +33,7 @@ const MATERIAL_NAME_MAX_LENGTH = 100;
 const WORKER_NAME_MAX_LENGTH = 50;
 const WORKER_PHONE_MAX_LENGTH = 30;
 const DESTINATION_MAX_LENGTH = 100;
+const CLIENT_REQUEST_ID_MAX_LENGTH = 128;
 const USERNAME_MAX_LENGTH = 50;
 const DISPLAY_NAME_MAX_LENGTH = 50;
 const PASSWORD_MIN_LENGTH = 6;
@@ -101,20 +102,52 @@ function isWorkerRequiredForDirection(direction) {
 /**
  * 出库去向是否必填的单一来源：当前出库必填，后续若需放宽改这一行即可。
  */
-function isDestinationRequiredForDirection(direction) {
-  return direction === 'out';
+function isDestinationRequiredForDirection(_direction) {
+  return false;
+}
+
+function normalizeDestination(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const destination = value.trim();
+  return destination.length === 0 ? null : destination;
 }
 
 function validateDestination(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
   if (typeof value !== 'string') {
     return '出库去向必须是字符串。';
   }
   const destination = value.trim();
   if (destination.length === 0) {
-    return '出库去向不能为空。';
+    return null;
   }
   if (destination.length > DESTINATION_MAX_LENGTH) {
     return `出库去向不能超过 ${DESTINATION_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+function normalizeClientRequestId(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
+
+function validateClientRequestId(value) {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    return 'clientRequestId 必须是字符串。';
+  }
+  if (value.trim().length > CLIENT_REQUEST_ID_MAX_LENGTH) {
+    return `clientRequestId 不能超过 ${CLIENT_REQUEST_ID_MAX_LENGTH} 个字符。`;
   }
   return null;
 }
@@ -256,7 +289,10 @@ function validateMovementInput(input, { requireWorker = false, requireDestinatio
     issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
   }
   const destination = input.destination;
-  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  const destinationAbsent =
+    destination === undefined ||
+    destination === null ||
+    (typeof destination === 'string' && destination.trim() === '');
   if (destinationAbsent) {
     if (requireDestination) {
       issues.push({ field: 'destination', message: '请填写出库去向。' });
@@ -266,6 +302,10 @@ function validateMovementInput(input, { requireWorker = false, requireDestinatio
     if (destinationMessage) {
       issues.push({ field: 'destination', message: destinationMessage });
     }
+  }
+  const clientRequestIdMessage = validateClientRequestId(input.clientRequestId);
+  if (clientRequestIdMessage) {
+    issues.push({ field: 'clientRequestId', message: clientRequestIdMessage });
   }
   return issues;
 }
@@ -304,7 +344,10 @@ function validateMovementBatchInput(input, { requireWorker = false, requireDesti
     issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
   }
   const destination = input.destination;
-  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  const destinationAbsent =
+    destination === undefined ||
+    destination === null ||
+    (typeof destination === 'string' && destination.trim() === '');
   if (destinationAbsent) {
     if (requireDestination) {
       issues.push({ field: 'destination', message: '请填写出库去向。' });
@@ -314,6 +357,10 @@ function validateMovementBatchInput(input, { requireWorker = false, requireDesti
     if (destinationMessage) {
       issues.push({ field: 'destination', message: destinationMessage });
     }
+  }
+  const clientRequestIdMessage = validateClientRequestId(input.clientRequestId);
+  if (clientRequestIdMessage) {
+    issues.push({ field: 'clientRequestId', message: clientRequestIdMessage });
   }
 
   const items = input.items;
@@ -908,9 +955,10 @@ async function handleCreateMovement(req, res, store) {
     occurredOn: body.occurredOn,
     materialId: body.materialId,
     workerId: isIn ? body.workerId : null,
-    destination: isIn ? null : typeof body.destination === 'string' ? body.destination.trim() : null,
+    destination: isIn ? null : normalizeDestination(body.destination),
     quantity: body.quantity,
     weightKg: body.weightKg,
+    clientRequestId: normalizeClientRequestId(body.clientRequestId),
   });
   sendData(res, 201, mapMovementRow(movement));
 }
@@ -939,8 +987,9 @@ async function handleCreateMovementBatch(req, res, store) {
     direction: body.direction,
     occurredOn: body.occurredOn,
     workerId: isIn ? body.workerId : null,
-    destination: isIn ? null : typeof body.destination === 'string' ? body.destination.trim() : null,
+    destination: isIn ? null : normalizeDestination(body.destination),
     items,
+    clientRequestId: normalizeClientRequestId(body.clientRequestId),
   });
   sendData(res, 201, (Array.isArray(movements) ? movements : []).map(mapMovementRow));
 }
@@ -1268,7 +1317,6 @@ async function handleListMaterials(req, res, searchParams, store) {
 
 async function handleCreateMaterial(req, res, store) {
   const user = await authenticate(req, store);
-  requireLogger(user);
   const body = await readJsonBody(req);
   const message = validateMaterialName(body.name);
   if (message) {
@@ -1277,6 +1325,22 @@ async function handleCreateMaterial(req, res, store) {
   const created = await store.createMaterial(body.name.trim());
   if (!created) {
     throw validationError('物料名称已存在。', { field: 'name' });
+  }
+  if (body.addToIn === true) {
+    const currentIn = await store.quickMaterials('in');
+    const nextIds = currentIn.map((item) => item.id);
+    if (!nextIds.includes(created.id)) {
+      nextIds.push(created.id);
+    }
+    await store.saveQuickMaterialsConfig('in', nextIds, user.id);
+  }
+  if (body.addToOut === true) {
+    const currentOut = await store.quickMaterials('out');
+    const nextIds = currentOut.map((item) => item.id);
+    if (!nextIds.includes(created.id)) {
+      nextIds.push(created.id);
+    }
+    await store.saveQuickMaterialsConfig('out', nextIds, user.id);
   }
   sendData(res, 201, { id: created.id, name: created.name });
 }
@@ -1291,6 +1355,46 @@ async function handleQuickMaterials(req, res, searchParams, store) {
   sendData(res, 200, {
     direction: raw,
     items: items.map((row) => ({ id: row.id, name: row.name })),
+  });
+}
+
+async function handleGetQuickMaterialsConfig(req, res, store) {
+  await authenticate(req, store);
+  const quickIn = await store.quickMaterials('in');
+  const quickOut = await store.quickMaterials('out');
+  const allMaterials = await store.listMaterials('');
+  sendData(res, 200, {
+    in: quickIn.map((row) => ({ id: row.id, name: row.name })),
+    out: quickOut.map((row) => ({ id: row.id, name: row.name })),
+    allMaterials: allMaterials.map((row) => ({ id: row.id, name: row.name })),
+  });
+}
+
+async function handleSaveQuickMaterialsConfig(req, res, store) {
+  const user = await authenticate(req, store);
+  const body = await readJsonBody(req);
+  if (!isDirection(body.direction)) {
+    throw validationError('direction 必须是 in 或 out。', { field: 'direction' });
+  }
+  if (!Array.isArray(body.materialIds)) {
+    throw validationError('materialIds 必须是数组。', { field: 'materialIds' });
+  }
+  if (body.materialIds.length > 100) {
+    throw validationError('常用物料最多配置 100 项。', { field: 'materialIds' });
+  }
+  for (const id of body.materialIds) {
+    if (!isUuid(id)) {
+      throw validationError('materialIds 必须全部为有效的物料 ID。', { field: 'materialIds' });
+    }
+  }
+  await store.saveQuickMaterialsConfig(body.direction, body.materialIds, user.id);
+  const quickIn = await store.quickMaterials('in');
+  const quickOut = await store.quickMaterials('out');
+  const allMaterials = await store.listMaterials('');
+  sendData(res, 200, {
+    in: quickIn.map((row) => ({ id: row.id, name: row.name })),
+    out: quickOut.map((row) => ({ id: row.id, name: row.name })),
+    allMaterials: allMaterials.map((row) => ({ id: row.id, name: row.name })),
   });
 }
 
@@ -1404,6 +1508,14 @@ async function handleRequest(req, res, store) {
   }
   if (method === 'GET' && path === '/materials/quick') {
     return handleQuickMaterials(req, res, url.searchParams, store);
+  }
+  if (path === '/materials/quick-config') {
+    if (method === 'GET') {
+      return handleGetQuickMaterialsConfig(req, res, store);
+    }
+    if (method === 'PUT') {
+      return handleSaveQuickMaterialsConfig(req, res, store);
+    }
   }
   throw new RequestError('NOT_FOUND', 404, '接口不存在。');
 }

@@ -24,6 +24,8 @@ window.Proto = window.Proto || {};
   const movers = { keyword: '', direction: '', workerId: '', from: '', to: '', page: 1, pageSize: 6, total: 0 };
   const stocks = { keyword: '', from: '', to: '', page: 1, pageSize: 6, total: 0 };
   const workerState = { keyword: '', includeInactive: false, selectedId: null, from: '', to: '' };
+  const syncState = { filter: 'all', syncing: false };
+  const settingsState = { saving: false };
   const boot = {
     page: params.get('page') || 'login',
     open: params.get('open') || '',
@@ -63,6 +65,62 @@ window.Proto = window.Proto || {};
     }));
   }
 
+  function updateSyncPill() {
+    if (!refs.syncPillSlot) return;
+    const flags = store.getDemo();
+    const snap = store.listSyncJournal();
+    const counts = snap.counts || { pending: 0, failed: 0, synced: 0 };
+    const offline = !!flags.offline;
+
+    let cls = 'sync-pill sync-pill--online';
+    let label = '已联网';
+    let badge = null;
+
+    if (syncState.syncing) {
+      cls = 'sync-pill sync-pill--pending';
+      label = '同步中…';
+      if (counts.pending > 0) badge = String(counts.pending);
+    } else if (counts.failed > 0) {
+      cls = 'sync-pill sync-pill--failed';
+      label = offline ? '离线 · 有失败项' : '同步失败';
+      badge = String(counts.failed);
+    } else if (offline) {
+      cls = 'sync-pill sync-pill--offline';
+      label = '离线模式';
+      if (counts.pending > 0) badge = counts.pending + ' 待同步';
+    } else if (counts.pending > 0) {
+      cls = 'sync-pill sync-pill--pending';
+      label = '待同步';
+      badge = String(counts.pending);
+    }
+
+    const btn = h('button', {
+      class: cls,
+      type: 'button',
+      title: '查看本地同步账本与网络状态',
+      onClick: function () { goto('sync'); }
+    }, [
+      h('span', { class: 'sync-pill__dot' }),
+      h('span', { class: 'sync-pill__text' }, label),
+      badge ? h('span', { class: 'sync-pill__count' }, badge) : null
+    ]);
+
+    dom.clear(refs.syncPillSlot).appendChild(btn);
+
+    if (refs.syncNavBadge) {
+      const totalAttention = counts.pending + counts.failed;
+      if (totalAttention > 0) {
+        refs.syncNavBadge.textContent = String(totalAttention);
+        refs.syncNavBadge.style.display = 'inline-flex';
+        refs.syncNavBadge.style.background = counts.failed > 0 ? 'var(--danger-soft)' : 'var(--warn-soft)';
+        refs.syncNavBadge.style.color = counts.failed > 0 ? 'var(--danger)' : 'var(--warn)';
+      } else {
+        refs.syncNavBadge.textContent = '';
+        refs.syncNavBadge.style.display = 'none';
+      }
+    }
+  }
+
   function setBanner(options) {
     if (!refs.bannerSlot) return;
     dom.clear(refs.bannerSlot);
@@ -88,6 +146,21 @@ window.Proto = window.Proto || {};
         }
       });
     } else {
+      if (err.code === 'NETWORK_ERROR') {
+        actions.push({
+          label: '新增入库（离线）',
+          tone: 'primary',
+          onClick: function () { openForm({ mode: 'create', direction: 'in' }); }
+        });
+        actions.push({
+          label: '新增出库（离线）',
+          onClick: function () { openForm({ mode: 'create', direction: 'out' }); }
+        });
+        actions.push({
+          label: '本地同步账本',
+          onClick: function () { goto('sync'); }
+        });
+      }
       actions.push({ label: '重试', onClick: refreshCurrent });
     }
     dom.clear(refs.viewEl).appendChild(C.banner({
@@ -191,6 +264,27 @@ window.Proto = window.Proto || {};
       }
     }
 
+    const offlineEnterBtn = h('button', {
+      class: 'btn btn--ghost btn--block',
+      type: 'button',
+      style: { marginTop: '8px' },
+      onClick: function () {
+        dom.clear(errorSlot);
+        try {
+          const res = store.enterOfflineCachedSession();
+          app.user = res.user;
+          afterLogin();
+          toast('已用本地加密会话离线进入，入库/出库将保存到本地账本', 'info');
+        } catch (err) {
+          errorSlot.appendChild(C.banner({
+            tone: 'danger',
+            title: '无法离线进入',
+            message: err.message
+          }));
+        }
+      }
+    }, [icon('wifiOff', 14), '离线进入（模拟已登录缓存）']);
+
     const form = h('form', { class: 'login-box__form', onSubmit: doLogin }, [
       h('div', { class: 'field' }, [
         h('label', { class: 'field__label' }, '用户名'),
@@ -201,6 +295,7 @@ window.Proto = window.Proto || {};
         password
       ]),
       submit,
+      offlineEnterBtn,
       errorSlot,
       notice ? C.banner({ tone: 'warn', title: '请重新登录', message: notice }) : null
     ]);
@@ -213,11 +308,11 @@ window.Proto = window.Proto || {};
         ]),
         h('div', { class: 'login-brand__mid' }, [
           h('h1', { class: 'login-brand__title' }, ['工厂物料', h('br'), '入出库管理']),
-          h('p', { class: 'login-brand__desc' }, '录入员登录后新增、查询、修改、删除全厂出入库流水。数据以云端为唯一来源，同一工厂共用。'),
+          h('p', { class: 'login-brand__desc' }, '录入员登录后新增、查询、修改、删除全厂出入库流水。云端与本地预写账本并行维护，断网也能照常录入。'),
           h('div', { class: 'login-points' }, [
-            h('div', { class: 'login-point' }, [icon('check', 14), '断网不保存，也不生成待发记录']),
-            h('div', { class: 'login-point' }, [icon('check', 14), '出库前显示当前结存，超量由服务端拒绝']),
-            h('div', { class: 'login-point' }, [icon('check', 14), '每条流水保留创建人与最后修改人'])
+            h('div', { class: 'login-point' }, [icon('check', 14), '断网可继续录入入库/出库，联网后自动按「先入后出」同步']),
+            h('div', { class: 'login-point' }, [icon('check', 14), '出库前显示当前结存，超量由服务端拒绝并明确提示']),
+            h('div', { class: 'login-point' }, [icon('check', 14), '常用物料芯片可自定义显隐与排序，全厂云端同步'])
           ])
         ]),
         h('div', { class: 'login-brand__foot' }, [icon('info', 13), '原型演示环境 · 内置演示数据 · 非真实业务系统'])
@@ -350,19 +445,36 @@ window.Proto = window.Proto || {};
       { key: 'home', label: '首页', icon: 'home' },
       { key: 'movements', label: '流水', icon: 'list' },
       { key: 'stock', label: '结存', icon: 'box' },
-      { key: 'workers', label: '工人', icon: 'user' }
+      { key: 'workers', label: '工人', icon: 'user' },
+      { key: 'sync', label: '同步', icon: 'refresh' },
+      { key: 'settings', label: '设置', icon: 'settings' }
     ];
     if (user.role === 'admin') {
       navDefs.push({ key: 'accounts', label: '账号', icon: 'lock' });
     }
     const navButtons = {};
+    let syncNavBadge = null;
 
     const nav = h('nav', { class: 'side-nav' }, navDefs.map(function (def) {
+      const children = [icon(def.icon, 16), def.label];
+      if (def.key === 'sync') {
+        syncNavBadge = h('span', {
+          class: 'tag',
+          style: {
+            display: 'none',
+            marginLeft: 'auto',
+            padding: '1px 7px',
+            fontSize: '12px',
+            lineHeight: '1.3'
+          }
+        });
+        children.push(syncNavBadge);
+      }
       const btn = h('button', {
         class: 'nav-item',
         type: 'button',
         onClick: function () { goto(def.key); }
-      }, [icon(def.icon, 16), def.label]);
+      }, children);
       navButtons[def.key] = btn;
       return btn;
     }));
@@ -403,6 +515,7 @@ window.Proto = window.Proto || {};
 
     const titleEl = h('h1', { class: 'page-title' }, '首页');
     const subEl = h('p', { class: 'page-sub' }, '');
+    const syncPillSlot = h('div', null);
     const stampSlot = h('div', null);
     const bannerSlot = h('div', { class: 'page-banner' });
     const viewEl = h('div', { class: 'app-content__view' });
@@ -411,6 +524,8 @@ window.Proto = window.Proto || {};
       h('header', { class: 'app-topbar' }, [
         h('div', null, [titleEl, subEl]),
         h('div', { class: 'topbar-right' }, [
+          syncPillSlot,
+          h('span', { class: 'topbar-divider' }),
           stampSlot,
           h('span', { class: 'topbar-divider' }),
           h('span', { class: 'chip' }, [icon('user', 13), user.displayName])
@@ -423,13 +538,16 @@ window.Proto = window.Proto || {};
 
     refs = {
       navButtons: navButtons,
+      syncNavBadge: syncNavBadge,
       titleEl: titleEl,
       subEl: subEl,
+      syncPillSlot: syncPillSlot,
       stampSlot: stampSlot,
       bannerSlot: bannerSlot,
       viewEl: viewEl
     };
     updateStamp();
+    updateSyncPill();
   }
 
   function goto(page) {
@@ -446,15 +564,20 @@ window.Proto = window.Proto || {};
     else if (page === 'movements') renderMovements();
     else if (page === 'stock') renderStock();
     else if (page === 'workers') renderWorkers();
+    else if (page === 'sync') renderSync();
+    else if (page === 'settings') renderSettings();
     else if (page === 'accounts') renderAccounts();
   }
 
   function refreshCurrent() {
     if (!app.user) return;
+    updateSyncPill();
     if (app.page === 'home') renderHome();
     else if (app.page === 'movements') renderMovements();
     else if (app.page === 'stock') renderStock();
     else if (app.page === 'workers') renderWorkers();
+    else if (app.page === 'sync') renderSync();
+    else if (app.page === 'settings') renderSettings();
     else if (app.page === 'accounts') renderAccounts();
   }
 
@@ -471,6 +594,41 @@ window.Proto = window.Proto || {};
       stats = await store.statsToday();
     } catch (err) {
       if (ticket !== renderTicket) return;
+      if (err.code === 'NETWORK_ERROR') {
+        const offlineView = h('div', { class: 'home' }, [
+          h('div', { class: 'home-head' }, [
+            h('div', null, [
+              h('div', { class: 'home-date' }, dom.dateFullCN(new Date())),
+              h('p', { class: 'home-note' }, '当前处于离线模式，可直接点击右侧「新增入库 / 新增出库」暂存到本地账本，联网后自动同步。')
+            ]),
+            h('div', { class: 'home-actions' }, [
+              h('button', {
+                class: 'btn btn--in',
+                type: 'button',
+                onClick: function () { openForm({ mode: 'create', direction: 'in' }); }
+              }, [icon('plus', 14), '新增入库']),
+              h('button', {
+                class: 'btn btn--out',
+                type: 'button',
+                onClick: function () { openForm({ mode: 'create', direction: 'out' }); }
+              }, [icon('plus', 14), '新增出库'])
+            ])
+          ]),
+          C.banner({
+            tone: 'warn',
+            title: '当前离线 · 云端今日统计暂不可用',
+            message: '录入的入库与出库记录会写入本地 sync-journal.json，待网络恢复后自动按「先入后出」顺序同步至云端。',
+            actions: [
+              { label: '查看本地同步账本', tone: 'primary', onClick: function () { goto('sync'); } },
+              { label: '重试连接', onClick: refreshCurrent }
+            ]
+          })
+        ]);
+        dom.clear(refs.viewEl).appendChild(offlineView);
+        updateStamp({ error: true });
+        updateSyncPill();
+        return;
+      }
       renderLoadError(err);
       return;
     }
@@ -511,7 +669,7 @@ window.Proto = window.Proto || {};
       ]),
       h('div', { class: 'home-foot' }, [
         icon('info', 14),
-        '数据来自云端：打开页面、切换页面或点「刷新」都会重新请求；断网时不保存，也不做离线缓存。'
+        '数据以云端为准；本机同步维护本地预写账本（sync-journal.json）与主数据缓存（master-cache.json），断网也可继续录入入库/出库，联网后自动按「先入后出」同步。'
       ])
     ]);
 
@@ -873,6 +1031,8 @@ window.Proto = window.Proto || {};
           isKnownMaterial: store.materialExists,
           ensureMaterial: confirmNewMaterial,
           searchWorkers: store.searchWorkers,
+          activeWorkers: function () { return store.allWorkers(false); },
+          offline: !!store.getDemo().offline,
           onCreateWorker: async function (name) {
             const created = await store.createWorker({ name: name });
             toast('已新建工人「' + created.name + '」(' + created.id + ')');
@@ -928,6 +1088,7 @@ window.Proto = window.Proto || {};
             return null;
           },
           onSaved: function (result) {
+            updateSyncPill();
             if (result.intent === 'save') {
               handle.close();
               toast(mode === 'edit'
@@ -936,9 +1097,15 @@ window.Proto = window.Proto || {};
               setBanner(null);
               refreshCurrent();
             } else {
-              toast('已保存，可继续录入', 'success');
+              if (result.offlineQueued) {
+                toast('已保存到本地账本，联网后自动同步（可继续录入）', 'info');
+              } else {
+                toast('已保存，可继续录入', 'success');
+              }
               setBanner(null);
-              refreshCurrent();
+              if (!store.getDemo().offline || app.page === 'sync') {
+                refreshCurrent();
+              }
             }
           },
           onCancel: function () { handle.close(); }
@@ -952,11 +1119,11 @@ window.Proto = window.Proto || {};
     return handle;
   }
 
-  /* 新建物料确认：仅 logger；名称唯一；确认后写入物料主数据并加入候选。
+  /* 新建物料确认：logger / admin 均可；名称唯一；确认后写入物料主数据并加入候选。
      用 rejected promise 表示「无权限」，由表单在表单内展示；取消返回 null（表单据此停止保存）。 */
   function confirmNewMaterial(name) {
-    if (!app.user || app.user.role !== 'logger') {
-      const err = new Error('仅录入员账号（logger）可新建物料。');
+    if (!app.user || (app.user.role !== 'logger' && app.user.role !== 'admin')) {
+      const err = new Error('仅录入员或老板账号可新建物料。');
       err.code = 'FORBIDDEN';
       return Promise.reject(err);
     }
@@ -1634,6 +1801,173 @@ window.Proto = window.Proto || {};
     });
   }
 
+  /* ================= 本地同步 ================= */
+
+  async function runAutoSync(isManual) {
+    if (syncState.syncing) return;
+    if (store.getDemo().offline) {
+      if (isManual) toast('当前处于离线模式，联网后将自动同步', 'warn');
+      return;
+    }
+    syncState.syncing = true;
+    updateSyncPill();
+    if (app.page === 'sync') renderSync();
+    try {
+      const res = await store.syncPending();
+      syncState.syncing = false;
+      updateSyncPill();
+      if (res.syncedCount > 0 && res.failedCount === 0) {
+        toast('已按「先入后出」同步 ' + res.syncedCount + ' 条本地记录到云端', 'success');
+      } else if (res.failedCount > 0) {
+        toast('同步完成：成功 ' + res.syncedCount + ' 条，失败 ' + res.failedCount + ' 条，请在同步页处理失败项', 'warn');
+      } else if (isManual) {
+        toast('暂无待同步记录，本地与云端已一致', 'info');
+      }
+      refreshCurrent();
+    } catch (err) {
+      syncState.syncing = false;
+      updateSyncPill();
+      setBanner({ tone: 'danger', title: '同步失败', message: err.message });
+      if (app.page === 'sync') renderSync();
+    }
+  }
+
+  function setOfflineMode(nextOffline) {
+    const wasOffline = !!store.getDemo().offline;
+    store.setDemo('offline', !!nextOffline);
+    renderDemoPanel();
+    updateSyncPill();
+    if (!app.user) return;
+    if (wasOffline && !nextOffline) {
+      const counts = store.listSyncJournal().counts;
+      if (counts.pending > 0) {
+        toast('网络已恢复，正在按「先入后出」自动同步 ' + counts.pending + ' 条记录…', 'info');
+        runAutoSync(false);
+        return;
+      }
+      toast('网络已恢复', 'success');
+      refreshCurrent();
+      return;
+    }
+    if (!wasOffline && nextOffline) {
+      toast('已切换为离线模式：入库/出库将暂存到本地账本', 'warn');
+    }
+    refreshCurrent();
+  }
+
+  function renderSync() {
+    renderTicket += 1;
+    chrome('本地同步', '本地预写账本（sync-journal.json）与主数据缓存（master-cache.json），联网后先入库后出库自动同步');
+    const flags = store.getDemo();
+    const snap = store.listSyncJournal();
+    const panel = C.syncPanel({
+      online: !flags.offline,
+      lastMasterCacheAt: snap.lastMasterCacheAt,
+      entries: snap.entries,
+      counts: snap.counts,
+      syncing: syncState.syncing,
+      filter: syncState.filter,
+      onSyncNow: function () { runAutoSync(true); },
+      onRetryItem: async function (clientRequestId) {
+        if (syncState.syncing) return;
+        if (store.getDemo().offline) {
+          toast('当前处于离线模式，请先恢复联网后再重试', 'warn');
+          return;
+        }
+        syncState.syncing = true;
+        updateSyncPill();
+        renderSync();
+        try {
+          const res = await store.retrySyncItem(clientRequestId);
+          syncState.syncing = false;
+          updateSyncPill();
+          if (res.failedCount > 0) {
+            toast('重试完成，仍有 ' + res.failedCount + ' 条失败，请核对原因', 'warn');
+          } else {
+            toast('重试成功，记录已同步至云端', 'success');
+          }
+          renderSync();
+        } catch (err) {
+          syncState.syncing = false;
+          updateSyncPill();
+          setBanner({ tone: 'danger', title: '重试失败', message: err.message });
+          renderSync();
+        }
+      },
+      onDeleteItem: function (clientRequestId) {
+        try {
+          store.deleteSyncItem(clientRequestId);
+          toast('已从本地待同步账本移除该记录', 'info');
+          updateSyncPill();
+          renderSync();
+        } catch (err) {
+          setBanner({ tone: 'warn', title: '无法删除', message: err.message });
+        }
+      },
+      onToggleOffline: function (nextOffline) {
+        setOfflineMode(nextOffline);
+      }
+    });
+    dom.clear(refs.viewEl).appendChild(panel);
+    updateStamp();
+    updateSyncPill();
+  }
+
+  /* ================= 常用物料设置 ================= */
+
+  async function renderSettings() {
+    const ticket = ++renderTicket;
+    chrome('常用物料设置', '维护全厂入库 / 出库常用物料芯片显隐与顺序，并支持新增规格（不支持改名）');
+    const flags = store.getDemo();
+    let cfg;
+    try {
+      cfg = store.getQuickConfig();
+    } catch (err) {
+      if (ticket !== renderTicket) return;
+      renderLoadError(err);
+      return;
+    }
+    if (ticket !== renderTicket || app.page !== 'settings') return;
+
+    const panel = C.settingsPanel({
+      quickIn: cfg.in || [],
+      quickOut: cfg.out || [],
+      allMaterials: store.allMaterials(),
+      offline: !!flags.offline,
+      saving: settingsState.saving,
+      onSaveQuick: async function (direction, names) {
+        settingsState.saving = true;
+        try {
+          await store.saveQuickConfig(direction, names);
+          settingsState.saving = false;
+          toast('已保存' + (direction === 'in' ? '入库' : '出库') + '常用物料配置，录入弹窗已同步生效', 'success');
+          renderSettings();
+        } catch (err) {
+          settingsState.saving = false;
+          setBanner({ tone: 'danger', title: '保存配置失败', message: err.message });
+          renderSettings();
+        }
+      },
+      onCreateMaterial: async function (name, opts) {
+        settingsState.saving = true;
+        try {
+          const created = await store.createMaterial(name, opts);
+          settingsState.saving = false;
+          toast('已新增规格「' + created + '」', 'success');
+          renderSettings();
+        } catch (err) {
+          settingsState.saving = false;
+          setBanner({ tone: 'danger', title: '新增规格失败', message: err.message });
+          renderSettings();
+        }
+      }
+    });
+
+    dom.clear(refs.viewEl).appendChild(panel);
+    updateStamp();
+    updateSyncPill();
+  }
+
   /* ================= 演示开关 ================= */
 
   function renderDemoPanel() {
@@ -1642,11 +1976,15 @@ window.Proto = window.Proto || {};
     demoSlot.appendChild(C.demoPanel({
       switches: [
         { key: 'empty', label: '空数据（列表 / 统计 / 结存）', checked: flags.empty },
-        { key: 'offline', label: '断网（读与写都失败）', checked: flags.offline },
+        { key: 'offline', label: '断网（离线录入 / 恢复自动同步）', checked: flags.offline },
         { key: 'tokenExpired', label: '登录过期（401）', checked: flags.tokenExpired },
         { key: 'timeout', label: '保存超时（一次性）', checked: flags.timeout }
       ],
       onToggle: function (key, value) {
+        if (key === 'offline') {
+          setOfflineMode(value);
+          return;
+        }
         store.setDemo(key, value);
         if (app.user) refreshCurrent();
       },
@@ -1655,7 +1993,7 @@ window.Proto = window.Proto || {};
         history.replaceState(null, '', location.pathname);
         location.reload();
       },
-      hint: '401 演示：打开「登录过期」后在表单点保存 → 提示中重新登录 → 回到表单且内容保留。'
+      hint: '离线同步演示：勾选「断网」后录入入库/出库 → 到「同步」页查看本地账本 → 取消「断网」观察先入后出自动同步。'
     }));
   }
 

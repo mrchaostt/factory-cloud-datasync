@@ -262,15 +262,17 @@ test('第三期契约常量与数据库/脚本口径一致', () => {
   assert.equal(MATERIAL_NAME_MAX_LENGTH, 100);
 });
 
-test('出库去向去首尾空格并限制非空、≤100', () => {
+test('出库去向去首尾空格：选填可空，非空限 ≤100', () => {
   assert.equal(normalizeDestination('  XX公司  '), 'XX公司');
   assert.equal(validateDestination('  XX公司 '), null);
-  assert.equal(validateDestination('   '), '出库去向不能为空。');
+  assert.equal(validateDestination('   '), null);
+  assert.equal(validateDestination(null), null);
+  assert.equal(validateDestination(undefined), null);
   assert.equal(validateDestination('x'.repeat(101)), '出库去向不能超过 100 个字符。');
   assert.equal(validateDestination(123), '出库去向必须是字符串。');
 });
 
-test('validateMovementInput / Patch / Batch 支持 destination 校验', () => {
+test('validateMovementInput / Patch / Batch 支持 destination 选填与长度校验', () => {
   const materialId = '8f1b6c2e-2d6a-4f0e-9d6c-2f7a1b3c4d5e';
   const baseOut = {
     direction: 'out' as const,
@@ -280,6 +282,11 @@ test('validateMovementInput / Patch / Batch 支持 destination 校验', () => {
     weightKg: '10.000',
   };
 
+  // 默认去向可空
+  assert.deepEqual(validateMovementInput(baseOut), []);
+  assert.deepEqual(validateMovementInput({ ...baseOut, destination: '' }), []);
+  assert.deepEqual(validateMovementInput({ ...baseOut, destination: '   ' }), []);
+  assert.deepEqual(validateMovementInput({ ...baseOut, destination: null }), []);
   assert.deepEqual(
     validateMovementInput(baseOut, { requireDestination: true }).map((issue) => issue.field),
     ['destination'],
@@ -297,6 +304,7 @@ test('validateMovementInput / Patch / Batch 支持 destination 校验', () => {
 
   assert.deepEqual(validateMovementPatch({ destination: '张总' }), []);
   assert.deepEqual(validateMovementPatch({ destination: null }), []);
+  assert.deepEqual(validateMovementPatch({ destination: '' }), []);
   assert.deepEqual(
     validateMovementPatch({ destination: 'x'.repeat(101) }).map((issue) => issue.field),
     ['destination'],
@@ -309,8 +317,12 @@ test('validateMovementInput / Patch / Batch 支持 destination 校验', () => {
     items: [{ materialId, quantity: '2.000', weightKg: '4.000' }],
   };
   assert.deepEqual(validateMovementBatchInput(batchOutValid), []);
+  assert.deepEqual(validateMovementBatchInput({ ...batchOutValid, destination: '' }), []);
+  assert.deepEqual(validateMovementBatchInput({ ...batchOutValid, destination: null }), []);
   assert.deepEqual(
-    validateMovementBatchInput({ ...batchOutValid, destination: '' }).map((issue) => issue.field),
+    validateMovementBatchInput({ ...batchOutValid, destination: 'x'.repeat(101) }).map(
+      (issue) => issue.field,
+    ),
     ['destination'],
   );
 });

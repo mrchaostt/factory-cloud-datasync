@@ -26,6 +26,14 @@ window.Proto = window.Proto || {};
     return JSON.parse(JSON.stringify(value));
   }
 
+  function copyQuick(source) {
+    const quick = source || {};
+    return {
+      in: Array.isArray(quick.in) ? quick.in.slice() : [],
+      out: Array.isArray(quick.out) ? quick.out.slice() : []
+    };
+  }
+
   P.createStore = function () {
     const demo = { empty: false, offline: false, tokenExpired: false, timeout: false };
     let master = [];
@@ -38,6 +46,11 @@ window.Proto = window.Proto || {};
     let seq = 0;
     let workerSeq = 0;
     let userSeq = 0;
+    let requestSeq = 0;
+    let quickConfig = copyQuick(P.demoData.quick);
+    let syncJournal = [];
+    let syncedRequestIds = new Set();
+    let lastMasterCacheAt = new Date();
 
     function reset() {
       const data = P.demoData.build();
@@ -51,6 +64,11 @@ window.Proto = window.Proto || {};
       userSeq = users.length;
       user = null;
       lastUpdatedAt = null;
+      requestSeq = 0;
+      quickConfig = copyQuick(P.demoData.quick);
+      syncJournal = [];
+      syncedRequestIds = new Set();
+      lastMasterCacheAt = new Date();
       demo.empty = false;
       demo.offline = false;
       demo.tokenExpired = false;
@@ -167,14 +185,18 @@ window.Proto = window.Proto || {};
     }
 
     function validateWrite(input) {
+      const source = input || {};
+      const rawDestination = source.destination === null || source.destination === undefined
+        ? ''
+        : String(source.destination).trim();
       const payload = {
-        direction: String(input.direction || '').trim(),
-        occurredOn: String(input.occurredOn || '').trim(),
-        materialName: String(input.materialName || '').trim(),
-        quantity: String(input.quantity || '').trim(),
-        weightKg: String(input.weightKg || '').trim(),
-        workerId: input.workerId ? String(input.workerId).trim() : null,
-        destination: input.destination ? String(input.destination).trim() : null
+        direction: String(source.direction || '').trim(),
+        occurredOn: String(source.occurredOn || '').trim(),
+        materialName: String(source.materialName || '').trim(),
+        quantity: String(source.quantity || '').trim(),
+        weightKg: String(source.weightKg || '').trim(),
+        workerId: source.workerId ? String(source.workerId).trim() : null,
+        destination: rawDestination || null
       };
       if (payload.direction !== 'in' && payload.direction !== 'out') {
         throw fail('VALIDATION_ERROR', '方向必须为入库或出库。', { field: 'direction' });
@@ -212,8 +234,8 @@ window.Proto = window.Proto || {};
       } else {
         payload.workerId = null;
         payload.workerName = null;
-        if (!payload.destination || payload.destination.length < 1 || payload.destination.length > 100) {
-          throw fail('VALIDATION_ERROR', '出库必须填写出库去向（1~100 字）。', { field: 'destination' });
+        if (payload.destination && payload.destination.length > 100) {
+          throw fail('VALIDATION_ERROR', '出库去向最多 100 个字符。', { field: 'destination' });
         }
       }
       return payload;
@@ -710,88 +732,86 @@ window.Proto = window.Proto || {};
       return result;
     }
 
-    /* ---------- 写操作 ---------- */
+    /* ---------- 本地预写同步账本（模拟 sync-journal.json） ---------- */
 
-    async function createMovement(input) {
-      await guardWrite();
-      const payload = validateWrite(input);
-      const before = groupState(activeRows(), payload.materialName);
-      const sign = payload.direction === 'in' ? 1n : -1n;
-      const after = {
-        q: before.q + sign * dec.parse(payload.quantity),
-        w: before.w + sign * dec.parse(payload.weightKg)
-      };
-      if (after.q < 0n || after.w < 0n) {
-        throw stockError(payload.materialName, before, payload, after);
-      }
-      seq += 1;
-      const now = new Date();
-      const nowIso = now.toISOString();
-      const record = {
-        id: 'mv-' + String(seq).padStart(3, '0'),
-        ord: seq,
-        direction: payload.direction,
-        occurredOn: payload.occurredOn,
-        materialName: payload.materialName,
-        quantity: payload.quantity,
-        weightKg: payload.weightKg,
-        workerId: payload.workerId,
-        workerName: payload.workerName,
-        destination: payload.destination,
-        createdByName: user.displayName,
-        updatedByName: user.displayName,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null
-      };
-      rows.push(record);
-      syncWorkerProduction(record, nowIso);
-      lastUpdatedAt = now;
-      return clone(record);
+    function findJournalEntry(clientRequestId) {
+      const id = String(clientRequestId || '');
+      return syncJournal.find(function (entry) { return entry.clientRequestId === id; }) || null;
     }
 
-    async function createMovementsBatch(input) {
-      await guardWrite();
-      const batch = input || {};
-      const lines = Array.isArray(batch.items) ? batch.items : [];
-      if (!lines.length) {
-        throw fail('VALIDATION_ERROR', '至少需要录入一条物料明细。', { field: 'items' });
+    function nextRequestId() {
+      let id;
+      do {
+        requestSeq += 1;
+        id = 'req-' + Date.now().toString(36) + '-' + requestSeq.toString(36) + '-' +
+          Math.random().toString(36).slice(2, 8);
+      } while (syncJournal.some(function (entry) { return entry.clientRequestId === id; }) ||
+        syncedRequestIds.has(id));
+      return id;
+    }
+
+    /* 先本地校验，再按批次落一条账本；同一 clientRequestId 重复提交直接拒绝，避免重复入账 */
+    function buildJournalEntry(payloads, clientRequestId) {
+      const nowIso = new Date().toISOString();
+      const first = payloads[0];
+      const rawId = String(clientRequestId || '').trim();
+      const id = rawId || nextRequestId();
+      if (findJournalEntry(id) || syncedRequestIds.has(id)) {
+        throw fail('VALIDATION_ERROR', 'clientRequestId 已存在，请勿重复提交。', { field: 'clientRequestId' });
       }
-      const validated = lines.map(function (line) {
-        return validateWrite({
-          direction: batch.direction,
-          occurredOn: batch.occurredOn,
-          workerId: batch.workerId,
-          destination: batch.destination,
-          materialName: line.materialName,
-          quantity: line.quantity,
-          weightKg: line.weightKg
-        });
-      });
+      return {
+        clientRequestId: id,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        status: 'pending',
+        direction: first.direction,
+        occurredOn: first.occurredOn,
+        workerId: first.workerId || null,
+        workerName: first.workerName || null,
+        destination: first.destination || null,
+        items: payloads.map(function (payload) {
+          return {
+            materialName: payload.materialName,
+            quantity: payload.quantity,
+            weightKg: payload.weightKg
+          };
+        }),
+        errorCode: null,
+        errorMessage: null,
+        syncedIds: []
+      };
+    }
 
-      const simulated = activeRows().slice();
-      validated.forEach(function (payload) {
-        const before = groupState(simulated, payload.materialName);
-        const sign = payload.direction === 'in' ? 1n : -1n;
-        const after = {
-          q: before.q + sign * dec.parse(payload.quantity),
-          w: before.w + sign * dec.parse(payload.weightKg)
-        };
-        if (after.q < 0n || after.w < 0n) {
-          throw stockError(payload.materialName, before, payload, after);
-        }
-        simulated.push({
-          direction: payload.direction,
-          materialName: payload.materialName,
-          quantity: payload.quantity,
-          weightKg: payload.weightKg,
-          deletedAt: null
-        });
-      });
+    function markJournalSynced(entry, ids) {
+      entry.status = 'synced';
+      entry.syncedIds = (ids || []).slice();
+      entry.errorCode = null;
+      entry.errorMessage = null;
+      entry.updatedAt = new Date().toISOString();
+      syncedRequestIds.add(entry.clientRequestId);
+    }
 
+    function markJournalFailed(entry, err) {
+      entry.status = 'failed';
+      entry.errorCode = (err && err.code) || 'SYNC_FAILED';
+      entry.errorMessage = (err && err.message) || '同步失败，请稍后重试。';
+      entry.updatedAt = new Date().toISOString();
+    }
+
+    function removeJournalEntry(clientRequestId) {
+      const id = String(clientRequestId || '');
+      syncJournal = syncJournal.filter(function (entry) { return entry.clientRequestId !== id; });
+    }
+
+    function byCreatedAtAsc(a, b) {
+      if (a.createdAt === b.createdAt) return 0;
+      return a.createdAt < b.createdAt ? -1 : 1;
+    }
+
+    function applyValidatedRows(validated) {
       const now = new Date();
       const nowIso = now.toISOString();
-      const created = validated.map(function (payload) {
+      const ids = validated.map(function (payload) {
         seq += 1;
         const record = {
           id: 'mv-' + String(seq).padStart(3, '0'),
@@ -812,10 +832,104 @@ window.Proto = window.Proto || {};
         };
         rows.push(record);
         syncWorkerProduction(record, nowIso);
-        return clone(record);
+        return record.id;
       });
       lastUpdatedAt = now;
-      return created;
+      return ids;
+    }
+
+    /* ---------- 写操作 ---------- */
+
+    async function createMovement(input) {
+      const payload = validateWrite(input);
+      if (!user) throw fail('UNAUTHORIZED', '请先登录。');
+      const entry = buildJournalEntry([payload], input && input.clientRequestId);
+      syncJournal.push(entry);
+
+      if (demo.offline) {
+        return { offlineQueued: true, entry: clone(entry) };
+      }
+
+      try {
+        await guardWrite();
+        const before = groupState(activeRows(), payload.materialName);
+        const sign = payload.direction === 'in' ? 1n : -1n;
+        const after = {
+          q: before.q + sign * dec.parse(payload.quantity),
+          w: before.w + sign * dec.parse(payload.weightKg)
+        };
+        if (after.q < 0n || after.w < 0n) {
+          throw stockError(payload.materialName, before, payload, after);
+        }
+        const ids = applyValidatedRows([payload]);
+        const record = rows[rows.length - 1];
+        markJournalSynced(entry, ids);
+        return Object.assign(clone(record), { offlineQueued: false });
+      } catch (err) {
+        /* 明确业务错误让表单当场提示修正，账本不留下这条脏记录 */
+        removeJournalEntry(entry.clientRequestId);
+        throw err;
+      }
+    }
+
+    async function createMovementsBatch(input) {
+      const batch = input || {};
+      const lines = Array.isArray(batch.items) ? batch.items : [];
+      if (!lines.length) {
+        throw fail('VALIDATION_ERROR', '至少需要录入一条物料明细。', { field: 'items' });
+      }
+      const validated = lines.map(function (line) {
+        return validateWrite({
+          direction: batch.direction,
+          occurredOn: batch.occurredOn,
+          workerId: batch.workerId,
+          destination: batch.destination,
+          materialName: line.materialName,
+          quantity: line.quantity,
+          weightKg: line.weightKg
+        });
+      });
+      if (!user) throw fail('UNAUTHORIZED', '请先登录。');
+
+      const entry = buildJournalEntry(validated, batch.clientRequestId);
+      syncJournal.push(entry);
+
+      if (demo.offline) {
+        return { offlineQueued: true, entry: clone(entry) };
+      }
+
+      try {
+        await guardWrite();
+        const simulated = activeRows().slice();
+        validated.forEach(function (payload) {
+          const before = groupState(simulated, payload.materialName);
+          const sign = payload.direction === 'in' ? 1n : -1n;
+          const after = {
+            q: before.q + sign * dec.parse(payload.quantity),
+            w: before.w + sign * dec.parse(payload.weightKg)
+          };
+          if (after.q < 0n || after.w < 0n) {
+            throw stockError(payload.materialName, before, payload, after);
+          }
+          simulated.push({
+            direction: payload.direction,
+            materialName: payload.materialName,
+            quantity: payload.quantity,
+            weightKg: payload.weightKg,
+            deletedAt: null
+          });
+        });
+
+        const beforeCount = rows.length;
+        const ids = applyValidatedRows(validated);
+        const created = rows.slice(beforeCount).map(function (record) { return clone(record); });
+        markJournalSynced(entry, ids);
+        created.offlineQueued = false;
+        return created;
+      } catch (err) {
+        removeJournalEntry(entry.clientRequestId);
+        throw err;
+      }
     }
 
     async function updateMovement(id, patch) {
@@ -941,8 +1055,37 @@ window.Proto = window.Proto || {};
     }
 
     function quickMaterials(direction) {
-      const list = (P.demoData.quick || {})[direction === 'out' ? 'out' : 'in'] || [];
+      const list = quickConfig[direction === 'out' ? 'out' : 'in'] || [];
       return list.slice();
+    }
+
+    function getQuickConfig() {
+      return {
+        in: quickConfig.in.slice(),
+        out: quickConfig.out.slice(),
+        allMaterials: materialPool()
+      };
+    }
+
+    async function saveQuickConfig(direction, names) {
+      await guardWrite();
+      const dir = direction === 'out' ? 'out' : 'in';
+      const seen = {};
+      const next = [];
+      (Array.isArray(names) ? names : []).forEach(function (name) {
+        const value = String(name || '').trim();
+        if (!value) return;
+        const canonical = findMaterial(value);
+        if (!canonical) return;
+        const key = canonical.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        next.push(canonical);
+      });
+      quickConfig[dir] = next;
+      lastUpdatedAt = new Date();
+      lastMasterCacheAt = lastUpdatedAt;
+      return next.slice();
     }
 
     function materialExists(name) {
@@ -951,10 +1094,10 @@ window.Proto = window.Proto || {};
       return activeRows().some(function (r) { return r.materialName.trim().toLowerCase() === key; });
     }
 
-    async function createMaterial(name) {
+    async function createMaterial(name, options) {
       await guardWrite();
-      if (!user || user.role !== 'logger') {
-        throw fail('FORBIDDEN', '仅录入员账号（logger）可新建物料。');
+      if (!user || (user.role !== 'logger' && user.role !== 'admin')) {
+        throw fail('FORBIDDEN', '仅录入员或老板账号可新建物料。');
       }
       const value = String(name || '').trim();
       if (!value) throw fail('VALIDATION_ERROR', '物料名称不能为空。', { field: 'materialName' });
@@ -962,7 +1105,11 @@ window.Proto = window.Proto || {};
         throw fail('VALIDATION_ERROR', '物料「' + value + '」已存在。', { field: 'materialName' });
       }
       master.push(value);
+      const opts = options || {};
+      if (opts.addToIn && quickConfig.in.indexOf(value) < 0) quickConfig.in.push(value);
+      if (opts.addToOut && quickConfig.out.indexOf(value) < 0) quickConfig.out.push(value);
       lastUpdatedAt = new Date();
+      lastMasterCacheAt = lastUpdatedAt;
       return value;
     }
 
@@ -972,6 +1119,155 @@ window.Proto = window.Proto || {};
 
     function countMovements() {
       return activeRows().length;
+    }
+
+    /* ---------- 本地预写同步账本读写 ---------- */
+
+    function listSyncJournal() {
+      const counts = { pending: 0, failed: 0, synced: 0 };
+      syncJournal.forEach(function (entry) {
+        if (counts[entry.status] !== undefined) counts[entry.status] += 1;
+      });
+      const entries = clone(syncJournal).sort(function (a, b) {
+        if (a.createdAt === b.createdAt) return 0;
+        return a.createdAt < b.createdAt ? 1 : -1;
+      });
+      return {
+        online: !demo.offline,
+        lastMasterCacheAt: lastMasterCacheAt,
+        counts: counts,
+        entries: entries
+      };
+    }
+
+    let syncInFlight = null;
+
+    async function syncPending() {
+      if (demo.offline) throw fail('NETWORK_ERROR', '网络不可用，待同步记录已保留在本地。');
+      if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录后再同步。');
+      if (!user) throw fail('UNAUTHORIZED', '请先登录。');
+      if (syncInFlight) return syncInFlight;
+
+      syncInFlight = (async function () {
+        const pending = syncJournal.filter(function (entry) { return entry.status === 'pending'; });
+        const ordered = pending
+          .filter(function (entry) { return entry.direction === 'in'; })
+          .sort(byCreatedAtAsc)
+          .concat(pending
+            .filter(function (entry) { return entry.direction === 'out'; })
+            .sort(byCreatedAtAsc));
+
+        let syncedCount = 0;
+        let failedCount = 0;
+
+        for (let i = 0; i < ordered.length; i += 1) {
+          const entry = ordered[i];
+          /* 幂等：同一 clientRequestId 已在服务端入账（例如上次超时但实际成功）时直接留底 */
+          if (syncedRequestIds.has(entry.clientRequestId)) {
+            entry.status = 'synced';
+            entry.updatedAt = new Date().toISOString();
+            continue;
+          }
+          if (entry.status !== 'pending') continue;
+          await delay(120);
+          if (demo.tokenExpired) throw fail('UNAUTHORIZED', '登录已过期，请重新登录后再同步。');
+          /* 异步等待后再复检一次，防止并发入账 */
+          if (syncedRequestIds.has(entry.clientRequestId) || entry.status !== 'pending') continue;
+          try {
+            const validated = entry.items.map(function (item) {
+              return validateWrite({
+                direction: entry.direction,
+                occurredOn: entry.occurredOn,
+                workerId: entry.workerId,
+                destination: entry.destination,
+                materialName: item.materialName,
+                quantity: item.quantity,
+                weightKg: item.weightKg
+              });
+            });
+
+            const simulated = activeRows().slice();
+            validated.forEach(function (payload) {
+              const before = groupState(simulated, payload.materialName);
+              const sign = payload.direction === 'in' ? 1n : -1n;
+              const after = {
+                q: before.q + sign * dec.parse(payload.quantity),
+                w: before.w + sign * dec.parse(payload.weightKg)
+              };
+              if (after.q < 0n || after.w < 0n) {
+                throw stockError(payload.materialName, before, payload, after);
+              }
+              simulated.push({
+                direction: payload.direction,
+                materialName: payload.materialName,
+                quantity: payload.quantity,
+                weightKg: payload.weightKg,
+                deletedAt: null
+              });
+            });
+
+            const ids = applyValidatedRows(validated);
+            markJournalSynced(entry, ids);
+            syncedCount += 1;
+          } catch (err) {
+            /* 单条失败（如出库结存不足）只标记该条，不阻塞后续记录继续推送 */
+            markJournalFailed(entry, err);
+            failedCount += 1;
+          }
+        }
+
+        const snapshot = listSyncJournal();
+        return { syncedCount: syncedCount, failedCount: failedCount, entries: snapshot.entries };
+      })();
+
+      try {
+        return await syncInFlight;
+      } finally {
+        syncInFlight = null;
+      }
+    }
+
+    async function retrySyncItem(clientRequestId) {
+      const entry = findJournalEntry(clientRequestId);
+      if (!entry) throw fail('NOT_FOUND', '同步记录不存在。');
+      if (entry.status !== 'failed') {
+        throw fail('VALIDATION_ERROR', '只有同步失败的记录可以重试。');
+      }
+      entry.status = 'pending';
+      entry.errorCode = null;
+      entry.errorMessage = null;
+      entry.updatedAt = new Date().toISOString();
+      return syncPending();
+    }
+
+    function deleteSyncItem(clientRequestId) {
+      const entry = findJournalEntry(clientRequestId);
+      if (!entry) throw fail('NOT_FOUND', '同步记录不存在。');
+      if (entry.status === 'synced') {
+        throw fail('VALIDATION_ERROR', '已同步的记录只做留底，不能删除。');
+      }
+      removeJournalEntry(entry.clientRequestId);
+      return { ok: true, clientRequestId: entry.clientRequestId };
+    }
+
+    function enterOfflineCachedSession() {
+      let account = users.find(function (u) {
+        return !u.deletedAt && u.enabled && u.role === 'logger';
+      });
+      if (!account) {
+        account = users.find(function (u) { return !u.deletedAt && u.enabled; });
+      }
+      if (!account) throw fail('NOT_FOUND', '本地没有可用的登录缓存，请联网登录一次。');
+      demo.offline = true;
+      demo.tokenExpired = false;
+      user = {
+        id: account.id,
+        username: account.username,
+        displayName: account.displayName,
+        role: account.role
+      };
+      lastUpdatedAt = new Date();
+      return { offline: true, user: clone(user), lastMasterCacheAt: lastMasterCacheAt };
     }
 
     return {
@@ -1001,10 +1297,17 @@ window.Proto = window.Proto || {};
       movementById: movementById,
       searchMaterials: searchMaterials,
       quickMaterials: quickMaterials,
+      getQuickConfig: getQuickConfig,
+      saveQuickConfig: saveQuickConfig,
       createMaterial: createMaterial,
       materialExists: materialExists,
       allMaterials: allMaterials,
       countMovements: countMovements,
+      listSyncJournal: listSyncJournal,
+      syncPending: syncPending,
+      retrySyncItem: retrySyncItem,
+      deleteSyncItem: deleteSyncItem,
+      enterOfflineCachedSession: enterOfflineCachedSession,
       setDemo: function (key, value) { demo[key] = !!value; },
       getDemo: function () { return Object.assign({}, demo); },
       reset: reset,

@@ -187,16 +187,18 @@ export interface MovementInput {
   materialId: string;
   /** 工人主键；入库由服务端校验必填，出库不关联工人 */
   workerId?: string | null;
-  /** 出库去向；出库由服务端校验必填，入库不填写 */
+  /** 出库去向（选填，留空或 null 表示不填）；入库不填写 */
   destination?: string | null;
   quantity: string;
   weightKg: string;
+  /** 客户端幂等键（离线同步防重）；相同键重复提交返回已落库记录 */
+  clientRequestId?: string | null;
 }
 
 /** PATCH 为部分更新，但至少包含一个业务字段 */
 export type MovementPatch = Partial<MovementInput>;
 
-/** 批量录入多条规格：入库传 workerId，出库传 destination */
+/** 批量录入多条规格：入库传 workerId，出库去向可选 */
 export interface MovementBatchItem {
   materialId: string;
   quantity: string;
@@ -209,6 +211,8 @@ export interface MovementBatchInput {
   workerId?: string | null;
   destination?: string | null;
   items: MovementBatchItem[];
+  /** 客户端幂等键（离线同步防重）；相同键重复提交返回已落库记录 */
+  clientRequestId?: string | null;
 }
 
 export interface MovementQuery {
@@ -240,4 +244,20 @@ export interface MaterialListResult {
 export interface QuickMaterialsResult {
   direction: Direction;
   items: Material[];
+}
+
+export interface QuickMaterialsConfigResult {
+  in: Material[];
+  out: Material[];
+  allMaterials: Material[];
+}
+
+export interface SaveQuickMaterialsConfigInput {
+  direction: Direction;
+  materialIds: string[];
+}
+
+export interface CreateMaterialOptions {
+  addToIn?: boolean;
+  addToOut?: boolean;
 }

@@ -282,11 +282,12 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(adminDelete.status, 403);
 
+    // 老板（admin）与录入员均可新增物料规格（供「设置 → 常用物料管理」使用）
     const adminMaterial = await request('POST', '/materials', {
       token: adminToken,
-      body: { name: '查看员不能建' },
+      body: { name: '老板新建物料' },
     });
-    assert.equal(adminMaterial.status, 403);
+    assert.equal(adminMaterial.status, 201);
 
     const adminRead = await request('GET', '/movements', { token: adminToken });
     assert.equal(adminRead.status, 200);
@@ -379,7 +380,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(all.status, 200);
     assert.deepEqual(
       all.body.data.items.map((row) => row.name).sort(),
-      ['ABS 塑料', '钢丝1.0', '钢丝2.0', '铝箔1.0', '鉴权用物料'].sort(),
+      ['ABS 塑料', '老板新建物料', '钢丝1.0', '钢丝2.0', '铝箔1.0', '鉴权用物料'].sort(),
     );
 
     const anonymous = await request('GET', '/materials');
@@ -1344,8 +1345,8 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(batchIn.body.data[0].materialId, matA.id);
     assert.equal(batchIn.body.data[1].materialId, matB.id);
 
-    // 出库缺少 destination 被拒绝（400）
-    const missingDest = await request('POST', '/movements', {
+    // 出库去向可空：不传或空白串均归一为 null 并正常落库
+    const emptyDest = await request('POST', '/movements', {
       token: loggerToken,
       body: {
         direction: 'out',
@@ -1355,9 +1356,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
         weightKg: '1',
       },
     });
-    assert.equal(missingDest.status, 400);
-    assert.equal(missingDest.body.error.code, 'VALIDATION_ERROR');
-    assert.equal(missingDest.body.error.details.field, 'destination');
+    assert.equal(emptyDest.status, 201, emptyDest.text);
+    assert.equal(emptyDest.body.data.destination, null);
+    // 软删该测试条，保持后续断言结存基线一致
+    const delEmptyDest = await request('DELETE', `/movements/${emptyDest.body.data.id}`, {
+      token: loggerToken,
+    });
+    assert.equal(delEmptyDest.status, 200);
 
     // 出库不关联工人、必填出库去向、不写 worker_productions、正确扣减全厂总结存
     const outOne = await request('POST', '/movements', {
@@ -1518,13 +1523,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(clearedWorker.body.error.code, 'VALIDATION_ERROR');
     assert.equal(clearedWorker.body.error.details.field, 'workerId');
 
-    // 入库改出库（基于当前活跃的 worker_productions）：缺 destination 报 400；带 destination 成功并软删 worker_productions
+    // 入库改出库（基于当前活跃的 worker_productions）：去向可空，不传 destination 也能改出库并软删 worker_productions
     const inToOutNoDest = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
       token: loggerToken,
       body: { direction: 'out' },
     });
-    assert.equal(inToOutNoDest.status, 400);
-    assert.equal(inToOutNoDest.body.error.details.field, 'destination');
+    assert.equal(inToOutNoDest.status, 200, inToOutNoDest.text);
+    assert.equal(inToOutNoDest.body.data.destination, null);
 
     const inToOutOk = await request('PATCH', `/movements/${patchTarget.body.data.id}`, {
       token: loggerToken,
@@ -1981,4 +1986,90 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       assert.equal(blankName.body.error.message, '物料名称不能为空。');
     },
   );
+
+  await t.test('离线同步幂等：相同 clientRequestId 重复提交单条或批量均不重复入账', async () => {
+    const workerRes = await request('GET', '/workers', { token: loggerToken });
+    const workerId = workerRes.body.data.items[0].id;
+    const reqId = 'req-dedup-single-001';
+    const payload = {
+      direction: 'in',
+      occurredOn: day.m1,
+      materialId: materials.steel2.id,
+      workerId,
+      quantity: '7.000',
+      weightKg: '14.000',
+      clientRequestId: reqId,
+    };
+    const first = await createMovement(loggerToken, payload);
+    assert.equal(first.status, 201, first.text);
+    const second = await createMovement(loggerToken, payload);
+    assert.equal(second.status, 201, second.text);
+    assert.equal(second.body.data.id, first.body.data.id);
+
+    const batchReqId = 'req-dedup-batch-001';
+    const batchPayload = {
+      direction: 'in',
+      occurredOn: day.m1,
+      workerId,
+      clientRequestId: batchReqId,
+      items: [
+        { materialId: materials.steel1.id, quantity: '2.000', weightKg: '3.000' },
+        { materialId: materials.steel2.id, quantity: '4.000', weightKg: '5.000' },
+      ],
+    };
+    const b1 = await request('POST', '/movements/batch', { token: loggerToken, body: batchPayload });
+    assert.equal(b1.status, 201, b1.text);
+    const b2 = await request('POST', '/movements/batch', { token: loggerToken, body: batchPayload });
+    assert.equal(b2.status, 201, b2.text);
+    assert.deepEqual(
+      b2.body.data.map((m) => m.id),
+      b1.body.data.map((m) => m.id),
+    );
+  });
+
+  await t.test('常用物料云端配置：admin 与 logger 均可调整入/出库显隐与排序，新增规格支持勾选加入常用', async () => {
+    const putIn = await request('PUT', '/materials/quick-config', {
+      token: adminToken,
+      body: {
+        direction: 'in',
+        materialIds: [materials.steel2.id, materials.abs.id],
+      },
+    });
+    assert.equal(putIn.status, 200, putIn.text);
+    assert.deepEqual(
+      putIn.body.data.in.map((m) => m.id),
+      [materials.steel2.id, materials.abs.id],
+    );
+
+    const quickIn = await request('GET', '/materials/quick?direction=in', { token: loggerToken });
+    assert.equal(quickIn.status, 200);
+    assert.deepEqual(
+      quickIn.body.data.items.map((m) => m.id),
+      [materials.steel2.id, materials.abs.id],
+    );
+
+    // 录入员调整出库常用为空列表（全部隐藏）
+    const putOutEmpty = await request('PUT', '/materials/quick-config', {
+      token: loggerToken,
+      body: { direction: 'out', materialIds: [] },
+    });
+    assert.equal(putOutEmpty.status, 200, putOutEmpty.text);
+    assert.deepEqual(putOutEmpty.body.data.out, []);
+
+    const quickOut = await request('GET', '/materials/quick?direction=out', { token: loggerToken });
+    assert.equal(quickOut.status, 200);
+    assert.deepEqual(quickOut.body.data.items, []);
+
+    // 新增规格并勾选加入入库/出库常用
+    const createdMat = await request('POST', '/materials', {
+      token: adminToken,
+      body: { name: '新规格测试9.9', addToIn: true, addToOut: true },
+    });
+    assert.equal(createdMat.status, 201, createdMat.text);
+
+    const cfgAfter = await request('GET', '/materials/quick-config', { token: loggerToken });
+    assert.equal(cfgAfter.status, 200);
+    assert.equal(cfgAfter.body.data.in.at(-1).id, createdMat.body.data.id);
+    assert.equal(cfgAfter.body.data.out.at(-1).id, createdMat.body.data.id);
+  });
 });

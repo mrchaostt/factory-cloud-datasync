@@ -5,7 +5,8 @@
  *   placeholder?: string,
  *   getWorkers: (keyword: string) => Array<{ id, name, active }>,
  *   onPick?: (worker: { id, name } | null) => void,
- *   onCreate?: (name: string) => Promise<{ id, name } | null>
+ *   onCreate?: (name: string) => Promise<{ id, name } | null>,
+ *   allowCreate?: boolean                    // 默认 true；false 时不出「新建工人」（如离线模式）
  * }
  * 返回：{ el, inputEl, focus(), close(), getValue(), setValue(worker) }
  */
@@ -32,18 +33,33 @@ window.Proto = window.Proto || {};
       class: 'input ms__input',
       type: 'text',
       value: selected ? selected.name : '',
-      placeholder: opts.placeholder || '输入姓名搜索在厂工人，或直接新建',
+      placeholder: opts.placeholder || '点击展开在厂工人，或输入姓名搜索',
       autocomplete: 'off',
       role: 'combobox',
       'aria-autocomplete': 'list',
       'aria-expanded': 'false',
       'aria-controls': listId,
-      'aria-label': '工人'
+      'aria-label': '工人',
+      style: { paddingRight: '58px' }
     });
 
-    const badge = h('span', { class: 'ws__badge' }, selected ? '#' + selected.id : '');
+    const badge = h('span', { class: 'ws__badge', style: { right: '28px' } }, selected ? '#' + selected.id : '');
+    const chevron = h('span', {
+      class: 'ws__chevron',
+      'aria-hidden': 'true',
+      style: {
+        position: 'absolute',
+        right: '10px',
+        top: '50%',
+        transform: 'translateY(-50%)',
+        color: 'var(--ink-3)',
+        fontSize: '11px',
+        lineHeight: '1',
+        pointerEvents: 'none'
+      }
+    }, '▾');
     const menu = h('div', { class: 'ms__menu', id: listId, role: 'listbox' });
-    const wrapper = h('div', { class: 'ms ws' }, [input, badge, menu]);
+    const wrapper = h('div', { class: 'ms ws' }, [input, badge, chevron, menu]);
 
     function syncBadge() {
       badge.textContent = selected ? '#' + selected.id : '';
@@ -130,20 +146,34 @@ window.Proto = window.Proto || {};
       });
 
       if (!entries.length) {
-        menu.appendChild(h('div', { class: 'ms__empty' }, '暂无在厂工人，输入姓名可直接新建'));
+        menu.appendChild(h('div', { class: 'ms__empty' },
+          opts.allowCreate === false
+            ? '离线模式：暂无本地缓存的在厂工人'
+            : '暂无在厂工人，输入姓名可直接新建'));
       }
-      menu.appendChild(h('div', { class: 'ms__hint' }, '↑↓ 选择 · 回车确认 · 支持同名工人按编号区分'));
+      menu.appendChild(h('div', { class: 'ms__hint' },
+        opts.allowCreate === false
+          ? '离线模式：仅可选择本地缓存的在厂工人'
+          : '↑↓ 选择 · 回车确认 · 支持同名工人按编号区分'));
       setActive(activeIndex);
     }
 
-    function open() {
-      const kw = String(input.value || '').trim();
+    function open(showAll) {
+      const kw = showAll ? '' : String(input.value || '').trim();
       const list = typeof opts.getWorkers === 'function' ? (opts.getWorkers(kw) || []) : [];
       entries = list.map(function (w) { return { type: 'worker', worker: w }; });
-      if (kw) {
+      if (kw && opts.allowCreate !== false) {
         entries.push({ type: 'create', keyword: kw });
       }
       activeIndex = -1;
+      if (selected) {
+        for (let i = 0; i < entries.length; i += 1) {
+          if (entries[i].type === 'worker' && entries[i].worker.id === selected.id) {
+            activeIndex = i;
+            break;
+          }
+        }
+      }
       render();
       setOpen(true);
     }
@@ -165,17 +195,17 @@ window.Proto = window.Proto || {};
     });
 
     input.addEventListener('click', function () {
-      if (!isOpen) open();
+      if (!isOpen) open(!!selected);
     });
 
     input.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
-        if (!isOpen) open();
+        if (!isOpen) open(!!selected);
         else if (entries.length) setActive(Math.min(entries.length - 1, activeIndex + 1));
       } else if (ev.key === 'ArrowUp') {
         ev.preventDefault();
-        if (!isOpen) open();
+        if (!isOpen) open(!!selected);
         else if (entries.length) setActive(Math.max(0, activeIndex - 1));
       } else if (ev.key === 'Enter') {
         if (!isOpen) return;

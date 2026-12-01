@@ -15,6 +15,8 @@ export const WORKER_PHONE_MAX_LENGTH = 30;
 
 export const DESTINATION_MAX_LENGTH = 100;
 
+export const CLIENT_REQUEST_ID_MAX_LENGTH = 128;
+
 export const USERNAME_MAX_LENGTH = 50;
 
 export const DISPLAY_NAME_MAX_LENGTH = 50;
@@ -100,17 +102,35 @@ export function normalizeDestination(value: string): string {
   return value.trim();
 }
 
-/** 返回错误文案；合法返回 null */
+/** 返回错误文案；合法返回 null。出库去向选填：null/undefined/空白串均视为未填写 */
 export function validateDestination(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
   if (typeof value !== 'string') {
     return '出库去向必须是字符串。';
   }
   const destination = normalizeDestination(value);
   if (destination.length === 0) {
-    return '出库去向不能为空。';
+    return null;
   }
   if (destination.length > DESTINATION_MAX_LENGTH) {
     return `出库去向不能超过 ${DESTINATION_MAX_LENGTH} 个字符。`;
+  }
+  return null;
+}
+
+/** 校验客户端幂等键：选填，非空时限长 128 字符 */
+export function validateClientRequestId(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    return 'clientRequestId 必须是字符串。';
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > CLIENT_REQUEST_ID_MAX_LENGTH) {
+    return `clientRequestId 不能超过 ${CLIENT_REQUEST_ID_MAX_LENGTH} 个字符。`;
   }
   return null;
 }
@@ -238,7 +258,10 @@ export function validateMovementInput(
     issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
   }
   const destination = input.destination;
-  const destinationAbsent = destination === undefined || destination === null || destination === '';
+  const destinationAbsent =
+    destination === undefined ||
+    destination === null ||
+    (typeof destination === 'string' && normalizeDestination(destination).length === 0);
   if (destinationAbsent) {
     if (options.requireDestination) {
       issues.push({ field: 'destination', message: '请填写出库去向。' });
@@ -248,6 +271,10 @@ export function validateMovementInput(
     if (destinationMessage) {
       issues.push({ field: 'destination', message: destinationMessage });
     }
+  }
+  const clientRequestIdMessage = validateClientRequestId(input.clientRequestId);
+  if (clientRequestIdMessage) {
+    issues.push({ field: 'clientRequestId', message: clientRequestIdMessage });
   }
   return issues;
 }
@@ -275,7 +302,7 @@ export function validateMovementPatch(input: Record<string, unknown>): Validatio
   return issues;
 }
 
-/** 批量录入多条规格：入库要求 workerId，出库要求 destination，items 非空且逐条校验 */
+/** 批量录入多条规格：入库要求 workerId，出库去向选填，items 非空且逐条校验 */
 export function validateMovementBatchInput(
   input: Record<string, unknown>,
   options: { requireWorker?: boolean; requireDestination?: boolean } = {},
@@ -290,7 +317,7 @@ export function validateMovementBatchInput(
   }
 
   const requireWorker = options.requireWorker ?? input.direction !== 'out';
-  const requireDestination = options.requireDestination ?? input.direction === 'out';
+  const requireDestination = options.requireDestination ?? false;
 
   const workerId = input.workerId;
   const workerAbsent = workerId === undefined || workerId === null || workerId === '';
@@ -313,6 +340,11 @@ export function validateMovementBatchInput(
     if (destinationMessage) {
       issues.push({ field: 'destination', message: destinationMessage });
     }
+  }
+
+  const clientRequestIdMessage = validateClientRequestId(input.clientRequestId);
+  if (clientRequestIdMessage) {
+    issues.push({ field: 'clientRequestId', message: clientRequestIdMessage });
   }
 
   const items = input.items;

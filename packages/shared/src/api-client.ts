@@ -1,6 +1,7 @@
 import type {
   ChangePasswordInput,
   ClientType,
+  CreateMaterialOptions,
   CreateUserInput,
   Direction,
   HealthStatus,
@@ -14,8 +15,10 @@ import type {
   MovementPatch,
   MovementQuery,
   Paginated,
+  QuickMaterialsConfigResult,
   QuickMaterialsResult,
   ResetPasswordInput,
+  SaveQuickMaterialsConfigInput,
   StockQuery,
   StockRow,
   StatsToday,
@@ -226,8 +229,10 @@ export class ApiClient {
     return result.items;
   }
 
-  async createMaterial(name: string): Promise<Material> {
-    return this.#request<Material>('POST', '/materials', { body: { name } });
+  async createMaterial(name: string, options?: CreateMaterialOptions): Promise<Material> {
+    return this.#request<Material>('POST', '/materials', {
+      body: options ? { name, ...options } : { name },
+    });
   }
 
   async quickMaterials(direction: Direction): Promise<Material[]> {
@@ -235,6 +240,18 @@ export class ApiClient {
       query: { direction },
     });
     return result.items;
+  }
+
+  async getQuickMaterialsConfig(): Promise<QuickMaterialsConfigResult> {
+    return this.#request<QuickMaterialsConfigResult>('GET', '/materials/quick-config');
+  }
+
+  async saveQuickMaterialsConfig(
+    input: SaveQuickMaterialsConfigInput,
+  ): Promise<QuickMaterialsConfigResult> {
+    return this.#request<QuickMaterialsConfigResult>('PUT', '/materials/quick-config', {
+      body: input,
+    });
   }
 
   async listWorkers(query: { keyword?: string; includeInactive?: boolean } = {}): Promise<Worker[]> {
