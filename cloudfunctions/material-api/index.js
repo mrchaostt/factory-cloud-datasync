@@ -40,6 +40,24 @@ const PASSWORD_MIN_LENGTH = 6;
 /** 按工人一次录入多条规格产量：与前端表单口径一致，超出上限整单拒绝 */
 const MAX_BATCH_ITEMS = 50;
 
+/**
+ * 细粒度权限码（顺序即归一化输出顺序），与 packages/shared/src/validation.ts 保持一致。
+ * boss / admin 视为拥有全部业务权限，logger 按 permissions 逐项判定。
+ */
+const ALL_PERMISSIONS = ['movements:write', 'workers:manage'];
+/** 新建 logger 省略 permissions 时的默认值（保留三期「可录入流水」行为） */
+const DEFAULT_LOGGER_PERMISSIONS = ['movements:write'];
+/** 可经接口分配的角色：boss 唯一，不能创建或变更 */
+const ASSIGNABLE_ROLES = ['admin', 'logger'];
+
+/** 手机端登录/访问被拒的统一提示（与 apps/mobile/src/lib/roleAccess.ts 对齐） */
+const MOBILE_ROLE_DENIED_MESSAGE = '手机端仅限老板或管理员账号（boss / admin）登录。';
+const MOBILE_ACCESS_DENIED_MESSAGE = '手机端仅限老板或管理员账号（boss / admin）访问。';
+/** 手机端流水/物料严格只读：写接口统一 403，不再区分是否具备权限码。 */
+const MOBILE_MOVEMENT_WRITE_DENIED_MESSAGE = '手机端仅支持查看，不能修改流水。';
+const MOBILE_MATERIAL_WRITE_DENIED_MESSAGE = '手机端仅支持查看，不能新增物料。';
+const MOBILE_QUICK_CONFIG_DENIED_MESSAGE = '手机端仅支持查看，不能修改常用物料配置。';
+
 class RequestError extends Error {
   constructor(code, status, message, details = {}) {
     super(message);
@@ -168,32 +186,32 @@ function validateMaterialName(value) {
 
 function validateWorkerName(value) {
   if (typeof value !== 'string') {
-    return '工人姓名必须是字符串。';
+    return '职工姓名必须是字符串。';
   }
   const name = value.trim();
   if (name.length === 0) {
-    return '工人姓名不能为空。';
+    return '职工姓名不能为空。';
   }
   if (name.length > WORKER_NAME_MAX_LENGTH) {
-    return `工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
+    return `职工姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
   }
   return null;
 }
 
-/** 工人电话选填：null/undefined/空串均视为未填写；非空去首尾空格后 1~30 字符 */
+/** 职工电话选填：null/undefined/空串均视为未填写；非空去首尾空格后 1~30 字符 */
 function validateWorkerPhone(value) {
   if (value === null || value === undefined) {
     return null;
   }
   if (typeof value !== 'string') {
-    return '工人电话号码必须是字符串。';
+    return '职工电话号码必须是字符串。';
   }
   const phone = value.trim();
   if (phone.length === 0) {
     return null;
   }
   if (phone.length > WORKER_PHONE_MAX_LENGTH) {
-    return `工人电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`;
+    return `职工电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`;
   }
   return null;
 }
@@ -283,10 +301,10 @@ function validateMovementInput(input, { requireWorker = false, requireDestinatio
   const workerAbsent = workerId === undefined || workerId === null || workerId === '';
   if (workerAbsent) {
     if (requireWorker) {
-      issues.push({ field: 'workerId', message: '请选择工人。' });
+      issues.push({ field: 'workerId', message: '请选择职工。' });
     }
   } else if (!isUuid(workerId)) {
-    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+    issues.push({ field: 'workerId', message: '职工必须是有效的职工记录。' });
   }
   const destination = input.destination;
   const destinationAbsent =
@@ -338,10 +356,10 @@ function validateMovementBatchInput(input, { requireWorker = false, requireDesti
   const workerAbsent = workerId === undefined || workerId === null || workerId === '';
   if (workerAbsent) {
     if (requireWorker) {
-      issues.push({ field: 'workerId', message: '请选择工人。' });
+      issues.push({ field: 'workerId', message: '请选择职工。' });
     }
   } else if (!isUuid(workerId)) {
-    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+    issues.push({ field: 'workerId', message: '职工必须是有效的职工记录。' });
   }
   const destination = input.destination;
   const destinationAbsent =
@@ -413,6 +431,75 @@ function validateWorkerPatch(input) {
   return issues;
 }
 
+function isPermission(value) {
+  return value === 'movements:write' || value === 'workers:manage';
+}
+
+function isManagerRole(role) {
+  return role === 'boss' || role === 'admin';
+}
+
+/**
+ * 权限数组校验：必须是由合法权限码组成的数组（允许空数组）。
+ * 返回错误文案；合法返回 null。
+ */
+function validatePermissions(value) {
+  if (!Array.isArray(value)) {
+    return '权限必须是数组。';
+  }
+  for (const item of value) {
+    if (!isPermission(item)) {
+      return '权限只能是 movements:write 或 workers:manage。';
+    }
+  }
+  return null;
+}
+
+/**
+ * 归一化权限：过滤非法值、去重并按 ALL_PERMISSIONS 顺序输出。
+ * ExecutePGSql 的 jsonb 列可能以字符串回传，因此先解析字符串再归一。
+ */
+function normalizePermissions(raw) {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const granted = new Set(value.filter(isPermission));
+  return ALL_PERMISSIONS.filter((permission) => granted.has(permission));
+}
+
+/** boss / admin 拥有全部权限；logger 按 permissions 逐项判定 */
+function hasPermission(user, permission) {
+  if (!user) {
+    return false;
+  }
+  if (isManagerRole(user.role)) {
+    return true;
+  }
+  return Array.isArray(user.permissions) && user.permissions.includes(permission);
+}
+
+/**
+ * 按角色决定落库权限：manager 恒为 []，logger 使用归一化后的值
+ * （省略时按调用方传入的默认值回填）。调用方需保证权限合法性。
+ */
+function permissionsForRole(role, permissions, fallback) {
+  if (isManagerRole(role)) {
+    return [];
+  }
+  if (permissions === undefined) {
+    return [...fallback];
+  }
+  return normalizePermissions(permissions);
+}
+
 function validateCreateUserInput(input) {
   const issues = [];
   for (const [field, validator] of [
@@ -424,9 +511,18 @@ function validateCreateUserInput(input) {
       issues.push({ field, message });
     }
   }
-  // 老板账号只有一位：新建仅支持 logger，省略时默认 logger。
-  if (input.role !== undefined && input.role !== 'logger') {
-    issues.push({ field: 'role', message: '老板账号只有一位，不能新增。' });
+  // 老板账号唯一：新建只支持 admin / logger，省略时默认 logger。
+  const role = input.role === undefined ? 'logger' : input.role;
+  if (role === 'boss') {
+    issues.push({ field: 'role', message: '老板账号唯一，不能新增。' });
+  } else if (!ASSIGNABLE_ROLES.includes(role)) {
+    issues.push({ field: 'role', message: '角色只能是 admin 或 logger。' });
+  }
+  if (input.permissions !== undefined) {
+    const permissionsMessage = validatePermissions(input.permissions);
+    if (permissionsMessage) {
+      issues.push({ field: 'permissions', message: permissionsMessage });
+    }
   }
   const passwordMessage = validatePassword(input.password);
   if (passwordMessage) {
@@ -436,11 +532,9 @@ function validateCreateUserInput(input) {
 }
 
 function validateUserPatch(input) {
-  // 账号角色创建后不可切换；只要提交了 role 就按该口径拒绝。
-  if (input.role !== undefined) {
-    return [{ field: 'role', message: '不支持切换角色，请新建账号并删除原账号。' }];
-  }
-  const present = ['displayName', 'enabled'].filter((field) => input[field] !== undefined);
+  const present = ['displayName', 'role', 'permissions', 'enabled'].filter(
+    (field) => input[field] !== undefined,
+  );
   if (present.length === 0) {
     return [{ field: 'body', message: '至少需要提交一个字段。' }];
   }
@@ -449,6 +543,19 @@ function validateUserPatch(input) {
     const message = validateDisplayName(input.displayName);
     if (message) {
       issues.push({ field: 'displayName', message });
+    }
+  }
+  if (input.role !== undefined) {
+    if (input.role === 'boss') {
+      issues.push({ field: 'role', message: '老板账号唯一，不能变更为老板。' });
+    } else if (!ASSIGNABLE_ROLES.includes(input.role)) {
+      issues.push({ field: 'role', message: '角色只能是 admin 或 logger。' });
+    }
+  }
+  if (input.permissions !== undefined) {
+    const message = validatePermissions(input.permissions);
+    if (message) {
+      issues.push({ field: 'permissions', message });
     }
   }
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
@@ -574,7 +681,17 @@ function requestClientType(req, body = {}) {
 }
 
 function assertMobileRole(clientType, user, message) {
-  if (clientType === 'mobile' && user.role !== 'admin') {
+  if (clientType === 'mobile' && user.role !== 'boss' && user.role !== 'admin') {
+    throw forbidden(message);
+  }
+}
+
+/**
+ * 手机端一律只读：桌面端 JWT 显式携带 body.client='mobile' 或 X-Client-Type: mobile
+ * 同样按手机端收紧，避免只靠请求头绕过。服务端在全部写入口调用。
+ */
+function assertNotMobileWrite(clientType, message = MOBILE_MOVEMENT_WRITE_DENIED_MESSAGE) {
+  if (clientType === 'mobile') {
     throw forbidden(message);
   }
 }
@@ -587,14 +704,19 @@ function base64UrlJson(value) {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 }
 
-function signToken(userId, issuedAtMs = Date.now()) {
+function signToken(userId, issuedAtMs = Date.now(), extra = {}) {
   const nowMs = issuedAtMs;
   const now = Math.floor(nowMs / 1000);
-  const encoded = [
-    base64UrlJson({ alg: 'HS256', typ: 'JWT' }),
-    // iatMs 仅用于与 password_updated_at 做毫秒级比对，iat/exp 保持原有秒级语义
-    base64UrlJson({ sub: userId, iat: now, iatMs: nowMs, exp: now + TOKEN_TTL_SECONDS }),
-  ].join('.');
+  const payload = { sub: userId, iat: now, iatMs: nowMs, exp: now + TOKEN_TTL_SECONDS };
+  // tv：签发时的 users.token_version，改密/停用/删除后自增，旧 token 立即失效；
+  // client：签发端类型，手机端签发的 token 即使后续请求不带 X-Client-Type 也保持只读。
+  if (extra.tv !== undefined && extra.tv !== null) {
+    payload.tv = extra.tv;
+  }
+  if (typeof extra.client === 'string' && extra.client !== '') {
+    payload.client = extra.client;
+  }
+  const encoded = [base64UrlJson({ alg: 'HS256', typ: 'JWT' }), base64UrlJson(payload)].join('.');
   const signature = createHmac('sha256', JWT_SECRET).update(encoded).digest('base64url');
   return `${encoded}.${signature}`;
 }
@@ -721,7 +843,7 @@ async function readJsonBody(req) {
   return parsed;
 }
 
-async function authenticate(req, store) {
+async function authenticate(req, store, body = {}) {
   const header = req.headers.authorization;
   if (typeof header !== 'string' || !/^Bearer\s+/i.test(header)) {
     throw unauthorized('请先登录。');
@@ -730,26 +852,57 @@ async function authenticate(req, store) {
   if (!payload) {
     throw unauthorized();
   }
-  // 每个受保护请求都回库校验用户仍存在且启用，并从数据库读取角色
+  // 每个受保护请求都回库校验用户仍存在且启用，并从数据库读取角色与权限
   const user = await store.findActiveUser(payload.sub);
   if (!user || user.enabled !== true) {
     throw unauthorized();
   }
   assertTokenNotStale(payload, user);
-  const clientType = requestClientType(req);
-  assertMobileRole(clientType, user, '手机端仅限老板账号（admin）访问。');
-  return { id: user.id, displayName: user.display_name, role: user.role };
+  // token_version 单调自增：改密/停用/删除后旧 token 即使在同一毫秒签发也立即失效。
+  const tokenVersion = Number(user.token_version);
+  if (
+    typeof payload.tv !== 'number' ||
+    !Number.isSafeInteger(payload.tv) ||
+    payload.tv !== tokenVersion
+  ) {
+    throw unauthorized();
+  }
+  const declaredClientType = requestClientType(req, body);
+  // 手机端签发的 token 永久按手机端处理，后续请求不带请求头也无法提权。
+  const effectiveClientType =
+    payload.client === 'mobile' || declaredClientType === 'mobile'
+      ? 'mobile'
+      : declaredClientType || payload.client || 'desktop';
+  assertMobileRole(effectiveClientType, user, MOBILE_ACCESS_DENIED_MESSAGE);
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.display_name,
+    role: user.role,
+    permissions: normalizePermissions(user.permissions),
+    clientType: effectiveClientType,
+    tokenVersion,
+  };
 }
 
-function requireLogger(user) {
-  if (user.role !== 'logger') {
-    throw new RequestError('FORBIDDEN', 403, '当前账号只能查看，不能修改数据。');
+/** 流水写权限：手机端一律只读，桌面端需 movements:write（boss / admin 隐含全权限）。 */
+function requireMovementWrite(user) {
+  if (!hasPermission(user, 'movements:write')) {
+    throw forbidden('当前账号没有流水录入权限。');
   }
 }
 
-function requireAdmin(user) {
-  if (user.role !== 'admin') {
-    throw forbidden('仅老板账号（admin）可以管理账号。');
+/** 职工管理权限：需 workers:manage（boss / admin 隐含全权限）。 */
+function requireWorkerManage(user) {
+  if (!hasPermission(user, 'workers:manage')) {
+    throw forbidden('当前账号没有职工管理权限。');
+  }
+}
+
+/** 账号管理：仅老板（boss）与管理员（admin）可访问账号接口。 */
+function requireManager(user, message = '仅老板或管理员账号可以管理账号。') {
+  if (!isManagerRole(user.role)) {
+    throw forbidden(message);
   }
 }
 
@@ -804,7 +957,7 @@ function optionalWorkerId(searchParams) {
     return undefined;
   }
   if (!isUuid(raw)) {
-    throw validationError('workerId 必须是有效的工人记录。', { field: 'workerId' });
+    throw validationError('workerId 必须是有效的职工记录。', { field: 'workerId' });
   }
   return raw;
 }
@@ -861,6 +1014,7 @@ function mapUserAccountRow(row) {
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    permissions: normalizePermissions(row.permissions),
     enabled: row.enabled,
     createdAt: toIsoString(row.created_at),
   };
@@ -880,17 +1034,33 @@ async function handleLogin(req, res, store) {
     });
   }
   const user = await store.findUserForLogin(username);
+  // 在验密前先固定 token_version：验密后可能发生并发改密/重置，签发时必须用验密时的版本
+  const tokenVersion = user ? Number(user.token_version) : null;
   if (!user || user.enabled !== true || !(await verifyPassword(password, user.password_hash))) {
     throw unauthorized('用户名或密码不正确。');
   }
-  // 手机端只允许老板（admin）登录；body.client 与请求头任一命中 mobile 即生效
+  // 手机端只允许老板与管理员登录；body.client 与请求头任一命中 mobile 即生效
   const clientType = requestClientType(req, body);
-  assertMobileRole(clientType, user, '手机端仅限老板账号（admin）登录。');
+  assertMobileRole(clientType, user, MOBILE_ROLE_DENIED_MESSAGE);
   const iatMs = Math.max(Date.now(), passwordUpdatedAtMs(user.password_updated_at) ?? 0);
   sendData(res, 200, {
-    token: signToken(user.id, iatMs),
-    user: { id: user.id, displayName: user.display_name, role: user.role },
+    token: signToken(user.id, iatMs, {
+      tv: tokenVersion,
+      client: clientType === 'mobile' ? 'mobile' : 'desktop',
+    }),
+    user: mapSessionUser(user),
   });
+}
+
+/** 登录/会话返回的用户对象：含 username 与归一化 permissions（boss/admin 为 []）。 */
+function mapSessionUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.display_name,
+    role: user.role,
+    permissions: normalizePermissions(user.permissions),
+  };
 }
 
 async function handleHealth(res, store) {
@@ -936,9 +1106,10 @@ async function handleListMovements(req, res, searchParams, store) {
 }
 
 async function handleCreateMovement(req, res, store) {
-  const user = await authenticate(req, store);
-  requireLogger(user);
   const body = await readJsonBody(req);
+  const user = await authenticate(req, store, body);
+  assertNotMobileWrite(user.clientType, MOBILE_MOVEMENT_WRITE_DENIED_MESSAGE);
+  requireMovementWrite(user);
   const issues = validateMovementInput(body, {
     requireWorker: isWorkerRequiredForDirection(body.direction),
     requireDestination: isDestinationRequiredForDirection(body.direction),
@@ -964,9 +1135,10 @@ async function handleCreateMovement(req, res, store) {
 }
 
 async function handleCreateMovementBatch(req, res, store) {
-  const user = await authenticate(req, store);
-  requireLogger(user);
   const body = await readJsonBody(req);
+  const user = await authenticate(req, store, body);
+  assertNotMobileWrite(user.clientType, MOBILE_MOVEMENT_WRITE_DENIED_MESSAGE);
+  requireMovementWrite(user);
   const issues = validateMovementBatchInput(body, {
     requireWorker: isWorkerRequiredForDirection(body.direction),
     requireDestination: isDestinationRequiredForDirection(body.direction),
@@ -995,12 +1167,13 @@ async function handleCreateMovementBatch(req, res, store) {
 }
 
 async function handleUpdateMovement(req, res, id, store) {
-  const user = await authenticate(req, store);
-  requireLogger(user);
+  const body = await readJsonBody(req);
+  const user = await authenticate(req, store, body);
+  assertNotMobileWrite(user.clientType, MOBILE_MOVEMENT_WRITE_DENIED_MESSAGE);
+  requireMovementWrite(user);
   if (!isUuid(id)) {
     throw notFound();
   }
-  const body = await readJsonBody(req);
   const issues = validateMovementPatch(body);
   if (issues.length > 0) {
     throw validationError(issues[0].message, { issues });
@@ -1025,7 +1198,7 @@ async function handleUpdateMovement(req, res, id, store) {
   if (nextDirection === 'in' && isWorkerRequiredForDirection(nextDirection)) {
     const nextWorkerId = body.workerId !== undefined ? body.workerId : existing.worker_id;
     if ((body.workerId !== undefined && !nextWorkerId) || (existing.direction !== 'in' && !nextWorkerId)) {
-      throwValidationIssues([{ field: 'workerId', message: '入库必须选择工人。' }]);
+      throwValidationIssues([{ field: 'workerId', message: '入库必须选择职工。' }]);
     }
   }
 
@@ -1042,8 +1215,11 @@ async function handleUpdateMovement(req, res, id, store) {
 }
 
 async function handleDeleteMovement(req, res, id, store) {
-  const user = await authenticate(req, store);
-  requireLogger(user);
+  // 与其它写入口一致：先读 body 再鉴权，桌面端 JWT 显式携带 client=mobile 也要按手机端拒绝
+  const body = await readJsonBody(req);
+  const user = await authenticate(req, store, body);
+  assertNotMobileWrite(user.clientType, MOBILE_MOVEMENT_WRITE_DENIED_MESSAGE);
+  requireMovementWrite(user);
   if (!isUuid(id)) {
     throw notFound();
   }
@@ -1052,7 +1228,7 @@ async function handleDeleteMovement(req, res, id, store) {
 }
 
 // ---------------------------------------------------------------------------
-// 工人主数据与工人产量：admin / logger 均可读写（权限只区分「能否登录/能否管账号」）
+// 职工主数据与职工产量：查询对已登录用户开放，增删改仅限老板（admin）
 // ---------------------------------------------------------------------------
 
 async function handleListWorkers(req, res, searchParams, store) {
@@ -1064,7 +1240,8 @@ async function handleListWorkers(req, res, searchParams, store) {
 }
 
 async function handleCreateWorker(req, res, store) {
-  await authenticate(req, store);
+  const user = await authenticate(req, store);
+  requireWorkerManage(user);
   const body = await readJsonBody(req);
   const issues = [];
   const nameMessage = validateWorkerName(body.name);
@@ -1083,9 +1260,10 @@ async function handleCreateWorker(req, res, store) {
 }
 
 async function handleUpdateWorker(req, res, id, store) {
-  await authenticate(req, store);
+  const user = await authenticate(req, store);
+  requireWorkerManage(user);
   if (!isUuid(id)) {
-    throw notFound('工人不存在。');
+    throw notFound('职工不存在。');
   }
   const body = await readJsonBody(req);
   const issues = validateWorkerPatch(body);
@@ -1104,36 +1282,38 @@ async function handleUpdateWorker(req, res, id, store) {
   }
   const updated = await store.updateWorker(id, patch);
   if (!updated) {
-    throw notFound('工人不存在。');
+    throw notFound('职工不存在。');
   }
   sendData(res, 200, mapWorkerRow(updated));
 }
 
 async function handleDeleteWorker(req, res, id, store) {
-  await authenticate(req, store);
+  const user = await authenticate(req, store);
+  requireWorkerManage(user);
   if (!isUuid(id)) {
-    throw notFound('工人不存在。');
+    throw notFound('职工不存在。');
   }
   const deleted = await store.deleteWorker(id);
   if (!deleted) {
-    throw notFound('工人不存在。');
+    throw notFound('职工不存在。');
   }
   sendData(res, 200, null);
 }
 
 async function handleWorkerProduction(req, res, id, searchParams, store) {
-  await authenticate(req, store);
+  const user = await authenticate(req, store);
+  requireWorkerManage(user);
   if (!isUuid(id)) {
-    throw notFound('工人不存在。');
+    throw notFound('职工不存在。');
   }
   const from = optionalDate(searchParams, 'from');
   const to = optionalDate(searchParams, 'to');
   const direction = optionalDirection(searchParams);
 
-  // 已离厂工人也允许查历史产量：这里只校验记录存在，不要求 active
+  // 已离厂职工也允许查历史产量：这里只校验记录存在，不要求 active
   const worker = await store.findWorker(id);
   if (!worker) {
-    throw notFound('工人不存在。');
+    throw notFound('职工不存在。');
   }
   const { items, movements } = await store.workerProduction({ workerId: id, from, to, direction });
   sendData(res, 200, {
@@ -1158,6 +1338,19 @@ async function handleWorkerProduction(req, res, id, searchParams, store) {
 // 账号与密码管理
 // ---------------------------------------------------------------------------
 
+/** 当前会话：返回与服务端登录一致的用户对象（含 permissions），不暴露鉴权内部字段。 */
+async function handleGetMe(req, res, store) {
+  // authenticate 返回额外带 clientType / tokenVersion 供写入口判定，会话响应只回登录口径
+  const user = await authenticate(req, store);
+  sendData(res, 200, {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    permissions: user.permissions,
+  });
+}
+
 async function handleChangePassword(req, res, store) {
   const user = await authenticate(req, store);
   const body = await readJsonBody(req);
@@ -1177,41 +1370,83 @@ async function handleChangePassword(req, res, store) {
   if (!credentials || !(await verifyPassword(body.currentPassword, credentials.password_hash))) {
     throw validationError('原密码不正确。', { field: 'currentPassword' });
   }
-  await store.changePassword(user.id, await hashPassword(body.newPassword));
+  // 条件更新：只有 token_version 仍与鉴权时一致才允许改密，避免覆盖并发密码重置
+  const result = await store.changePassword(
+    user.id,
+    user.tokenVersion,
+    await hashPassword(body.newPassword),
+  );
+  if (!result.updated) {
+    throw unauthorized();
+  }
   sendData(res, 200, null);
 }
 
 async function handleListUsers(req, res, store) {
   const user = await authenticate(req, store);
-  requireAdmin(user);
+  requireManager(user);
   const items = await store.listUsers();
   sendData(res, 200, { items: items.map(mapUserAccountRow) });
 }
 
 async function handleCreateUser(req, res, store) {
   const user = await authenticate(req, store);
-  requireAdmin(user);
+  requireManager(user);
   const body = await readJsonBody(req);
   const issues = validateCreateUserInput(body);
   if (issues.length > 0) {
     throwValidationIssues(issues);
   }
+  const role = body.role ?? 'logger';
+  if (role === 'admin' && user.role !== 'boss') {
+    throw forbidden('仅老板账号（boss）可以新增管理员。');
+  }
 
-  const created = await store.createUser({
+  const result = await store.createUser({
+    actor: { id: user.id, tokenVersion: user.tokenVersion },
     username: body.username.trim(),
     displayName: body.displayName.trim(),
-    role: body.role ?? 'logger',
+    role,
+    permissions: permissionsForRole(role, body.permissions, DEFAULT_LOGGER_PERMISSIONS),
     passwordHash: await hashPassword(body.password),
   });
-  if (!created) {
+  if (result.status === 'actor_unauthorized') {
+    throw unauthorized();
+  }
+  if (result.status === 'actor_forbidden') {
+    throw forbidden('当前账号无权执行该操作。');
+  }
+  if (result.status !== 'ok' || !result.row) {
     throw validationError('用户名已存在。', { field: 'username' });
   }
-  sendData(res, 201, mapUserAccountRow(created));
+  sendData(res, 201, mapUserAccountRow(result.row));
+}
+
+/** store.updateUser 的层级拒绝状态 → 对外错误（状态码 + 文案，与业务口径一一对应）。 */
+const USER_UPDATE_REJECTIONS = {
+  boss_self_only: { status: 403, message: '仅老板本人可修改自己的显示名。' },
+  boss_protected: {
+    status: 400,
+    message: '老板账号仅允许本人修改显示名，不可修改启用状态、角色或权限。',
+  },
+  admin_self_forbidden: { status: 403, message: '仅老板账号（boss）可以调整管理员状态或角色。' },
+  admin_others_forbidden: { status: 403, message: '仅老板账号（boss）可以管理其他管理员账号。' },
+  promote_forbidden: { status: 403, message: '仅老板账号（boss）可以将账号提升为管理员。' },
+};
+
+/** 拒绝时回报的字段：优先指出被拒绝的具体字段，便于客户端定位。 */
+function rejectedField(body) {
+  for (const field of ['enabled', 'role', 'permissions', 'displayName']) {
+    if (body[field] !== undefined) {
+      return field;
+    }
+  }
+  return 'id';
 }
 
 async function handleUpdateUser(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireAdmin(user);
+  requireManager(user);
   if (!isUuid(id)) {
     throw notFound('账号不存在。');
   }
@@ -1221,42 +1456,89 @@ async function handleUpdateUser(req, res, id, store) {
     throwValidationIssues(issues);
   }
 
-  const patch = {};
-  if (body.displayName !== undefined) {
-    patch.displayName = body.displayName.trim();
+  // 权限落库口径：显式提交按提交值归一；提升为 admin 时清空；其余由 store 保持原值
+  // （降级为 logger 且未提交权限时由 store 回填默认流水写权限）。
+  let nextPermissions;
+  if (body.permissions !== undefined) {
+    nextPermissions = normalizePermissions(body.permissions);
+  } else if (body.role === 'admin') {
+    nextPermissions = [];
+  } else {
+    nextPermissions = undefined;
   }
-  if (body.enabled !== undefined) {
-    patch.enabled = body.enabled;
+
+  // B5：老板账号只允许本人改显示名，提交启用状态（即使是 enabled:true）、角色或权限一律 400。
+  if (
+    id === user.id &&
+    user.role === 'boss' &&
+    (body.enabled !== undefined || body.role !== undefined || body.permissions !== undefined)
+  ) {
+    throw validationError(USER_UPDATE_REJECTIONS.boss_protected.message, { field: rejectedField(body) });
   }
-  const result = await store.updateUser(id, patch);
+
+  const result = await store.updateUser({
+    actor: { id: user.id, tokenVersion: user.tokenVersion },
+    userId: id,
+    displayName: body.displayName === undefined ? undefined : body.displayName.trim(),
+    role: body.role,
+    permissions: nextPermissions,
+    enabled: body.enabled,
+  });
+  if (result.status === 'actor_unauthorized') {
+    throw unauthorized();
+  }
+  if (result.status === 'actor_forbidden') {
+    throw forbidden('当前账号无权执行该操作。');
+  }
   if (result.status === 'not_found') {
     throw notFound('账号不存在。');
   }
-  if (result.status === 'admin_protected') {
-    throw validationError('老板账号不可停用。', { field: 'enabled' });
+  const rejection = USER_UPDATE_REJECTIONS[result.status];
+  if (rejection) {
+    throw new RequestError(
+      rejection.status === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR',
+      rejection.status,
+      rejection.message,
+      { field: rejectedField(body) },
+    );
   }
   sendData(res, 200, mapUserAccountRow(result.row));
 }
 
 async function handleDeleteUser(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireAdmin(user);
+  requireManager(user);
   if (!isUuid(id)) {
     throw notFound('账号不存在。');
   }
-  const result = await store.deleteUser(id);
+  const result = await store.deleteUser({
+    actor: { id: user.id, tokenVersion: user.tokenVersion },
+    userId: id,
+  });
+  if (result.status === 'actor_unauthorized') {
+    throw unauthorized();
+  }
+  if (result.status === 'actor_forbidden') {
+    throw forbidden('当前账号无权执行该操作。');
+  }
   if (result.status === 'not_found') {
     throw notFound('账号不存在。');
   }
-  if (result.status === 'admin_protected') {
+  if (result.status === 'boss_protected') {
     throw validationError('老板账号不可删除。', { field: 'id' });
+  }
+  if (result.status === 'self_protected') {
+    throw validationError('不能删除当前登录账号。', { field: 'id' });
+  }
+  if (result.status === 'admin_protected') {
+    throw forbidden('仅老板账号（boss）可以删除管理员账号。');
   }
   sendData(res, 200, null);
 }
 
 async function handleResetUserPassword(req, res, id, store) {
   const user = await authenticate(req, store);
-  requireAdmin(user);
+  requireManager(user);
   if (!isUuid(id)) {
     throw notFound('账号不存在。');
   }
@@ -1265,9 +1547,22 @@ async function handleResetUserPassword(req, res, id, store) {
   if (message) {
     throw validationError(message, { field: 'newPassword' });
   }
-  const updated = await store.resetUserPassword(id, await hashPassword(body.newPassword));
-  if (!updated) {
+  const result = await store.resetUserPassword({
+    actor: { id: user.id, tokenVersion: user.tokenVersion },
+    userId: id,
+    passwordHash: await hashPassword(body.newPassword),
+  });
+  if (result.status === 'actor_unauthorized') {
+    throw unauthorized();
+  }
+  if (result.status === 'actor_forbidden') {
+    throw forbidden('当前账号无权执行该操作。');
+  }
+  if (result.status === 'not_found') {
     throw notFound('账号不存在。');
+  }
+  if (result.status === 'forbidden') {
+    throw forbidden('仅老板账号（boss）可以重置管理员或老板密码。');
   }
   sendData(res, 200, null);
 }
@@ -1316,8 +1611,9 @@ async function handleListMaterials(req, res, searchParams, store) {
 }
 
 async function handleCreateMaterial(req, res, store) {
-  const user = await authenticate(req, store);
   const body = await readJsonBody(req);
+  const user = await authenticate(req, store, body);
+  assertNotMobileWrite(user.clientType, MOBILE_MATERIAL_WRITE_DENIED_MESSAGE);
   const message = validateMaterialName(body.name);
   if (message) {
     throw validationError(message, { field: 'name' });
@@ -1371,8 +1667,9 @@ async function handleGetQuickMaterialsConfig(req, res, store) {
 }
 
 async function handleSaveQuickMaterialsConfig(req, res, store) {
-  const user = await authenticate(req, store);
   const body = await readJsonBody(req);
+  const user = await authenticate(req, store, body);
+  assertNotMobileWrite(user.clientType, MOBILE_QUICK_CONFIG_DENIED_MESSAGE);
   if (!isDirection(body.direction)) {
     throw validationError('direction 必须是 in 或 out。', { field: 'direction' });
   }
@@ -1414,6 +1711,9 @@ async function handleRequest(req, res, store) {
 
   if (method === 'POST' && path === '/auth/login') {
     return handleLogin(req, res, store);
+  }
+  if (method === 'GET' && path === '/auth/me') {
+    return handleGetMe(req, res, store);
   }
   if (method === 'POST' && path === '/auth/change-password') {
     return handleChangePassword(req, res, store);

@@ -1,5 +1,5 @@
 /**
- * store —— 原型内存数据层（模拟 HTTPS API：延迟、鉴权、错误码、库存校验、工人与账号管理）
+ * store —— 原型内存数据层（模拟 HTTPS API：延迟、鉴权、错误码、库存校验、职工与账号管理）
  * 职责：一个可替换的「数据网关」；页面与组件只通过它取数，不直接读演示数据。
  * 说明：真实实现中这里对应 packages/shared 的 api client；汇总一律在服务端 numeric 完成，
  *       本文件用 dec（BigInt 定点）模拟同样口径，绝不使用浮点数。
@@ -223,11 +223,11 @@ window.Proto = window.Proto || {};
 
       if (payload.direction === 'in') {
         if (!payload.workerId) {
-          throw fail('VALIDATION_ERROR', '入库必须选择工人。', { field: 'workerId' });
+          throw fail('VALIDATION_ERROR', '入库必须选择职工。', { field: 'workerId' });
         }
         const worker = findWorker(payload.workerId);
         if (!worker) {
-          throw fail('VALIDATION_ERROR', '所选工人不存在。', { field: 'workerId' });
+          throw fail('VALIDATION_ERROR', '所选职工不存在。', { field: 'workerId' });
         }
         payload.workerName = worker.name;
         payload.destination = null;
@@ -324,7 +324,7 @@ window.Proto = window.Proto || {};
       return { ok: true };
     }
 
-    /* ---------- 工人管理与产量 ---------- */
+    /* ---------- 职工管理与产量 ---------- */
 
     async function listWorkers(query) {
       const q = query || {};
@@ -352,8 +352,8 @@ window.Proto = window.Proto || {};
       const name = String((input && input.name) || '').trim();
       const rawPhone = input && input.phone !== undefined && input.phone !== null ? String(input.phone).trim() : '';
       const rawJoinedOn = input && input.joinedOn !== undefined && input.joinedOn !== null ? String(input.joinedOn).trim() : '';
-      if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
-      if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
+      if (!name) throw fail('VALIDATION_ERROR', '职工姓名不能为空。', { field: 'name' });
+      if (name.length > 30) throw fail('VALIDATION_ERROR', '职工姓名最多 30 个字符。', { field: 'name' });
       if (rawPhone.length > 30) throw fail('VALIDATION_ERROR', '电话号码最多 30 个字符。', { field: 'phone' });
       if (rawJoinedOn && !/^\d{4}-\d{2}-\d{2}$/.test(rawJoinedOn)) {
         throw fail('VALIDATION_ERROR', '进厂时间格式应为 YYYY-MM-DD。', { field: 'joinedOn' });
@@ -377,12 +377,12 @@ window.Proto = window.Proto || {};
     async function updateWorker(id, patch) {
       await guardWrite();
       const target = findWorker(id);
-      if (!target) throw fail('NOT_FOUND', '工人不存在。');
+      if (!target) throw fail('NOT_FOUND', '职工不存在。');
       const p = patch || {};
       if (p.name !== undefined) {
         const name = String(p.name || '').trim();
-        if (!name) throw fail('VALIDATION_ERROR', '工人姓名不能为空。', { field: 'name' });
-        if (name.length > 30) throw fail('VALIDATION_ERROR', '工人姓名最多 30 个字符。', { field: 'name' });
+        if (!name) throw fail('VALIDATION_ERROR', '职工姓名不能为空。', { field: 'name' });
+        if (name.length > 30) throw fail('VALIDATION_ERROR', '职工姓名最多 30 个字符。', { field: 'name' });
         target.name = name;
       }
       if (p.phone !== undefined) {
@@ -408,7 +408,7 @@ window.Proto = window.Proto || {};
     async function deleteWorker(id) {
       await guardWrite();
       const target = findWorker(id);
-      if (!target) throw fail('NOT_FOUND', '工人不存在。');
+      if (!target) throw fail('NOT_FOUND', '职工不存在。');
       target.active = false;
       target.updatedAt = new Date().toISOString();
       lastUpdatedAt = new Date();
@@ -422,7 +422,7 @@ window.Proto = window.Proto || {};
       await guardRead();
       lastUpdatedAt = new Date();
       const worker = findWorker(workerId);
-      if (!worker) throw fail('NOT_FOUND', '工人不存在。');
+      if (!worker) throw fail('NOT_FOUND', '职工不存在。');
 
       const records = demo.empty ? [] : workerProductions.filter(function (wp) {
         if (wp.deletedAt) return false;
@@ -482,6 +482,89 @@ window.Proto = window.Proto || {};
 
     function allWorkers(includeInactive) {
       return clone(workers.filter(function (w) { return includeInactive ? true : w.active; }));
+    }
+
+    /* 时间段内全厂入库产量汇总：用于「导出职工产量」预览（职工人数 / 条数 / 按人规格汇总）。
+       口径与 getWorkerProduction 一致，仅统计未删除的入库记录（不含出库）。 */
+    async function workerProductionSummary(query) {
+      const q = query || {};
+      const from = String(q.from || '').trim();
+      const to = String(q.to || '').trim();
+      await guardRead();
+      lastUpdatedAt = new Date();
+
+      const byWorker = new Map();
+      let recordCount = 0;
+      if (!demo.empty) {
+        workerProductions.forEach(function (wp) {
+          if (wp.deletedAt) return;
+          if (from && wp.occurredOn < from) return;
+          if (to && wp.occurredOn > to) return;
+          recordCount += 1;
+          let entry = byWorker.get(wp.workerId);
+          if (!entry) {
+            entry = {
+              workerId: wp.workerId,
+              workerName: wp.workerName,
+              recordCount: 0,
+              inQuantity: dec.ZERO,
+              inWeightKg: dec.ZERO,
+              byMaterial: new Map()
+            };
+            byWorker.set(wp.workerId, entry);
+          }
+          const qVal = dec.parse(wp.quantity) || dec.ZERO;
+          const wVal = dec.parse(wp.weightKg) || dec.ZERO;
+          entry.recordCount += 1;
+          entry.inQuantity += qVal;
+          entry.inWeightKg += wVal;
+          const key = wp.materialName.trim().toLowerCase();
+          let agg = entry.byMaterial.get(key);
+          if (!agg) {
+            agg = { materialName: wp.materialName, recordCount: 0, quantity: dec.ZERO, weightKg: dec.ZERO };
+            entry.byMaterial.set(key, agg);
+          }
+          agg.recordCount += 1;
+          agg.quantity += qVal;
+          agg.weightKg += wVal;
+        });
+      }
+
+      let totalQ = dec.ZERO;
+      let totalW = dec.ZERO;
+      const items = Array.from(byWorker.values()).map(function (entry) {
+        totalQ += entry.inQuantity;
+        totalW += entry.inWeightKg;
+        const specs = Array.from(entry.byMaterial.values()).sort(function (a, b) {
+          return a.materialName.localeCompare(b.materialName, 'zh-Hans-CN');
+        }).map(function (agg) {
+          return {
+            materialName: agg.materialName,
+            recordCount: agg.recordCount,
+            quantity: dec.format(agg.quantity),
+            weightKg: dec.format(agg.weightKg)
+          };
+        });
+        return {
+          workerId: entry.workerId,
+          workerName: entry.workerName,
+          recordCount: entry.recordCount,
+          inQuantity: dec.format(entry.inQuantity),
+          inWeightKg: dec.format(entry.inWeightKg),
+          specs: specs
+        };
+      }).sort(function (a, b) {
+        return a.workerName.localeCompare(b.workerName, 'zh-Hans-CN');
+      });
+
+      return {
+        range: { from: from || null, to: to || null },
+        workerCount: items.length,
+        recordCount: recordCount,
+        inQuantity: dec.format(totalQ),
+        inWeightKg: dec.format(totalW),
+        items: items
+      };
     }
 
     function searchWorkers(keyword) {
@@ -1279,6 +1362,7 @@ window.Proto = window.Proto || {};
       updateWorker: updateWorker,
       deleteWorker: deleteWorker,
       getWorkerProduction: getWorkerProduction,
+      workerProductionSummary: workerProductionSummary,
       allWorkers: allWorkers,
       searchWorkers: searchWorkers,
       listUsers: listUsers,

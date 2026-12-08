@@ -1,7 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import type { MovementExcelExport } from '@factory-cloud-datasnyc/shared';
+import type { MovementExcelExport, MovementExportRange } from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction, type BannerTone } from './Banner';
 import { ModalSheet } from './ModalSheet';
@@ -15,9 +15,69 @@ import { deliverExcelFile } from '../lib/excelDelivery';
 import { formatDateFullCNFromISO } from '../lib/format';
 import { colors, radius } from '../theme';
 
+export type ExcelExportMode = 'movements' | 'workers';
+
 export interface ExcelExportCardProps {
+  /** `movements` = 流水表（出入库明细）；`workers` = 职工产量统计。默认流水表。 */
+  mode?: ExcelExportMode;
   onSessionExpired: () => void;
 }
+
+interface ExportCopy {
+  title: string;
+  badge: string;
+  subtitle: string;
+  buttonLabel: string;
+  buttonAccessibilityLabel: string;
+  confirmTitle: string;
+  sheetStructure: string;
+  dataRange: string;
+  emptyTitle: string;
+  emptyMessage: (label: string) => string;
+  successMessage: (label: string, result: MovementExcelExport) => string;
+  shareDialogTitle: string;
+  export: (range: MovementExportRange) => Promise<MovementExcelExport>;
+}
+
+const EXPORT_COPY: Record<ExcelExportMode, ExportCopy> = {
+  movements: {
+    title: '导出流水表 Excel',
+    badge: '明细 + 出入库汇总',
+    subtitle:
+      '选择时间段（北京时间），按原表格式导出全部入库与出库明细（不含职工信息），附出入库汇总与查询表。',
+    buttonLabel: '导出流水表',
+    buttonAccessibilityLabel: '导出流水表到 Excel',
+    confirmTitle: '确认导出流水表',
+    sheetStructure:
+      '原表 10 张工作表（明细表含日期、商品名称、入库/出库数量与重量，附出入库汇总与查询表，不含职工信息）',
+    dataRange: '所选时间段全部入库与出库流水，不受当前列表筛选影响',
+    emptyTitle: '该时间段没有流水记录，已生成空表',
+    emptyMessage: (label) => `${label}没有流水记录；文件仍是有效的 .xlsx，可在系统分享面板保存。`,
+    successMessage: (label, result) =>
+      `${label}共 ${result.rowCount} 条流水记录，已打开系统分享/保存面板。`,
+    shareDialogTitle: '保存或分享流水表 Excel',
+    export: (range) => apiClient.exportMovementDetailsExcel(range),
+  },
+  workers: {
+    title: '导出职工产量 Excel',
+    badge: '汇总 + 按职工明细',
+    subtitle:
+      '选择时间段（北京时间），按职工、规格、数量、重量生成 .xlsx；首表为产量汇总，后续每名职工一个明细表。',
+    buttonLabel: '导出到 Excel',
+    buttonAccessibilityLabel: '导出到 Excel',
+    confirmTitle: '确认导出职工产量',
+    sheetStructure: '第 1 张「产量汇总」（按职工与规格统计数量、重量），后续每名职工 1 张明细表',
+    dataRange: '所选时间段全部入库生产记录，不受当前列表筛选影响',
+    emptyTitle: '该时间段没有生产记录，已生成空表',
+    emptyMessage: (label) => `${label}没有入库生产记录；文件仍是有效的 .xlsx，可在系统分享面板保存。`,
+    successMessage: (label, result) => {
+      const workerCount = result.workerCount ?? 0;
+      return `${label}共 ${workerCount} 名职工、${result.rowCount} 条记录，已打开系统分享/保存面板。`;
+    },
+    shareDialogTitle: '保存或分享职工产量 Excel',
+    export: (range) => apiClient.exportWorkerProductionExcel(range),
+  },
+};
 
 interface ExportNotice {
   tone: BannerTone;
@@ -32,21 +92,55 @@ function errorMessage(error: unknown): string {
     : '请检查存储空间与系统分享权限后重试。';
 }
 
+function currentMonthFrom(today: string): string {
+  return `${today.slice(0, 7)}-01`;
+}
+
+function lastMonthRange(today: string): MovementExportRange {
+  const [y = 2026, m = 1] = today.split('-').map(Number);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const start = new Date(Date.UTC(y, m - 2, 1));
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
+  return {
+    from: `${start.getUTCFullYear()}-${pad2(start.getUTCMonth() + 1)}-01`,
+    to: `${end.getUTCFullYear()}-${pad2(end.getUTCMonth() + 1)}-${pad2(end.getUTCDate())}`,
+  };
+}
+
+function formatRangeLabel(range: MovementExportRange): string {
+  if (range.from === range.to) {
+    return formatDateFullCNFromISO(range.from);
+  }
+  return `${range.from} 至 ${range.to}`;
+}
+
 /**
- * 流水页 Excel 导出：业务日期独立于列表筛选，默认上海当天；
- * 确认后请求单日全量数据，写成真实 .xlsx 再交给 Android 系统分享/保存面板。
+ * 手机端 Excel 导出卡片：支持按时间段导出（起止日期独立于列表筛选，默认本月 1 日至今）。
+ * - `mode="movements"`：导出「简易出入库表」流水明细（含出入库汇总与查询表，不含职工信息）；
+ * - `mode="workers"`：导出「产量汇总 + 按职工明细」职工产量工作簿。
+ * 确认后在本机生成 .xlsx 并交给系统分享/保存面板。
  */
-export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
-  const [exportDate, setExportDate] = useState(() => todayInShanghai());
+export function ExcelExportCard({ mode = 'movements', onSessionExpired }: ExcelExportCardProps) {
+  const copy = EXPORT_COPY[mode];
+  const [fromDate, setFromDate] = useState(() => currentMonthFrom(todayInShanghai()));
+  const [toDate, setToDate] = useState(() => todayInShanghai());
   const [confirmVisible, setConfirmVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<ExportNotice | null>(null);
   const submittingRef = useRef(false);
 
-  const dateValid = isValidBusinessDate(exportDate);
+  const fromValid = isValidBusinessDate(fromDate);
+  const toValid = isValidBusinessDate(toDate);
+  const orderValid = !fromValid || !toValid || fromDate <= toDate;
+  const rangeValid = fromValid && toValid && orderValid;
 
-  const runExport = async (date: string) => {
-    if (submittingRef.current || !isValidBusinessDate(date)) {
+  const runExport = async (range: MovementExportRange) => {
+    if (
+      submittingRef.current ||
+      !isValidBusinessDate(range.from) ||
+      !isValidBusinessDate(range.to) ||
+      range.from > range.to
+    ) {
       return;
     }
     submittingRef.current = true;
@@ -55,7 +149,7 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
 
     let result: MovementExcelExport;
     try {
-      result = await apiClient.exportMovementsExcel(date);
+      result = await copy.export(range);
     } catch (caught) {
       const description = describeError(toApiError(caught));
       setNotice({
@@ -70,7 +164,7 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
     }
 
     try {
-      await deliverExcelFile(result, date);
+      await deliverExcelFile(result, range.to, copy.shareDialogTitle);
     } catch (caught) {
       setNotice({
         tone: 'danger',
@@ -83,19 +177,19 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
       return;
     }
 
-    const dateLabel = formatDateFullCNFromISO(date);
+    const label = formatRangeLabel(range);
     setNotice(
       result.rowCount === 0
         ? {
             tone: 'warn',
-            title: '当天没有记录，已生成空表',
-            message: `${dateLabel}没有入库/出库记录；文件仍是有效的 .xlsx，可在系统分享面板保存。`,
+            title: copy.emptyTitle,
+            message: copy.emptyMessage(label),
             action: null,
           }
         : {
             tone: 'success',
             title: 'Excel 已生成',
-            message: `${dateLabel}共 ${result.rowCount} 条记录，已打开系统分享/保存面板。`,
+            message: copy.successMessage(label, result),
             action: null,
           },
     );
@@ -104,11 +198,16 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
   };
 
   const openConfirm = () => {
-    if (submitting || !dateValid) {
+    if (submitting || submittingRef.current) {
+      return;
+    }
+    if (!rangeValid) {
       setNotice({
         tone: 'danger',
-        title: '日期无效',
-        message: '请选择有效的业务日期（YYYY-MM-DD）后再导出。',
+        title: '时间段无效',
+        message: !orderValid
+          ? '开始日期不能晚于结束日期。'
+          : '请填写有效的起止日期（YYYY-MM-DD）后再导出。',
         action: null,
       });
       return;
@@ -122,13 +221,27 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
   };
 
   const confirmExport = () => {
-    const date = exportDate;
+    const range: MovementExportRange = { from: fromDate, to: toDate };
     setConfirmVisible(false);
-    void runExport(date);
+    void runExport(range);
   };
 
-  const changeDate = (next: string) => {
-    setExportDate(next);
+  const applyPreset = (preset: 'today' | 'last7' | 'thisMonth' | 'lastMonth') => {
+    const today = todayInShanghai();
+    if (preset === 'today') {
+      setFromDate(today);
+      setToDate(today);
+    } else if (preset === 'last7') {
+      setFromDate(shiftBusinessDate(today, -6));
+      setToDate(today);
+    } else if (preset === 'thisMonth') {
+      setFromDate(currentMonthFrom(today));
+      setToDate(today);
+    } else {
+      const range = lastMonthRange(today);
+      setFromDate(range.from);
+      setToDate(range.to);
+    }
     setNotice(null);
   };
 
@@ -136,36 +249,27 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
     notice?.action === 'relogin'
       ? [{ label: '重新登录', primary: true, onPress: onSessionExpired }]
       : notice?.action === 'retry'
-        ? [{ label: '重试', primary: true, onPress: () => void runExport(exportDate) }]
+        ? [{ label: '重试', primary: true, onPress: () => void runExport({ from: fromDate, to: toDate }) }]
         : undefined;
 
   return (
     <View style={styles.card} testID="excel-export-card">
       <View style={styles.titleRow}>
         <Feather name="download" size={16} color={colors.brand} />
-        <Text style={styles.title}>导出到 Excel</Text>
+        <Text style={styles.title}>{copy.title}</Text>
         <View style={styles.badge}>
-          <Text style={styles.badgeText}>不含工人姓名</Text>
+          <Text style={styles.badgeText}>{copy.badge}</Text>
         </View>
       </View>
-      <Text style={styles.subtitle}>
-        选择业务日期（北京时间），读取当天全部入库/出库记录，在本机生成 .xlsx 文件；不受上方列表筛选影响。
-      </Text>
+      <Text style={styles.subtitle}>{copy.subtitle}</Text>
 
-      <View style={styles.dateRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="前一天"
-          testID="export-date-prev"
-          disabled={submitting}
-          onPress={() => changeDate(shiftBusinessDate(exportDate, -1))}
-          style={styles.stepButton}
-        >
-          <Feather name="chevron-left" size={16} color={colors.ink2} />
-        </Pressable>
+      <View style={styles.rangeRow}>
         <TextInput
-          value={exportDate}
-          onChangeText={changeDate}
+          value={fromDate}
+          onChangeText={(value) => {
+            setFromDate(value);
+            setNotice(null);
+          }}
           editable={!submitting}
           placeholder="YYYY-MM-DD"
           placeholderTextColor={colors.ink4}
@@ -173,55 +277,97 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
           autoCapitalize="none"
           autoCorrect={false}
           maxLength={10}
-          style={[styles.dateInput, !dateValid ? styles.dateInputInvalid : null]}
-          accessibilityLabel="导出业务日期"
-          testID="export-date-input"
+          style={[styles.dateInput, !fromValid || !orderValid ? styles.dateInputInvalid : null]}
+          accessibilityLabel="导出开始日期"
+          testID="export-from-input"
         />
+        <Text style={styles.rangeSep}>至</Text>
+        <TextInput
+          value={toDate}
+          onChangeText={(value) => {
+            setToDate(value);
+            setNotice(null);
+          }}
+          editable={!submitting}
+          placeholder="YYYY-MM-DD"
+          placeholderTextColor={colors.ink4}
+          returnKeyType="done"
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={10}
+          style={[styles.dateInput, !toValid || !orderValid ? styles.dateInputInvalid : null]}
+          accessibilityLabel="导出结束日期"
+          testID="export-to-input"
+        />
+      </View>
+
+      <View style={styles.presetRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="后一天"
-          testID="export-date-next"
+          testID="export-preset-today"
           disabled={submitting}
-          onPress={() => changeDate(shiftBusinessDate(exportDate, 1))}
-          style={styles.stepButton}
+          onPress={() => applyPreset('today')}
+          style={styles.presetButton}
         >
-          <Feather name="chevron-right" size={16} color={colors.ink2} />
+          <Text style={styles.presetText}>今天</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          testID="export-date-today"
+          testID="export-preset-last7"
           disabled={submitting}
-          onPress={() => changeDate(todayInShanghai())}
-          style={styles.todayButton}
+          onPress={() => applyPreset('last7')}
+          style={styles.presetButton}
         >
-          <Text style={styles.todayText}>今天</Text>
+          <Text style={styles.presetText}>近 7 天</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          testID="export-preset-month"
+          disabled={submitting}
+          onPress={() => applyPreset('thisMonth')}
+          style={styles.presetButton}
+        >
+          <Text style={styles.presetText}>本月</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          testID="export-preset-last-month"
+          disabled={submitting}
+          onPress={() => applyPreset('lastMonth')}
+          style={styles.presetButton}
+        >
+          <Text style={styles.presetText}>上月</Text>
         </Pressable>
       </View>
 
-      {dateValid ? null : (
+      {!fromValid || !toValid ? (
         <Text style={styles.dateError} testID="export-date-error">
           日期格式应为 YYYY-MM-DD，且必须是有效日期。
         </Text>
-      )}
+      ) : !orderValid ? (
+        <Text style={styles.dateError} testID="export-date-error">
+          开始日期不能晚于结束日期。
+        </Text>
+      ) : null}
 
       <Text style={styles.note}>
-        另存为新的 .xlsx，不覆盖原表；文件在本机生成后交给系统分享/保存面板，任何列都不写入工人姓名。
+        不受上方列表筛选影响；文件在本机生成后交给系统分享/保存面板。
       </Text>
 
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="导出到 Excel"
+        accessibilityLabel={copy.buttonAccessibilityLabel}
         testID="export-excel-button"
-        disabled={submitting || !dateValid}
+        disabled={submitting || !rangeValid}
         onPress={openConfirm}
-        style={[styles.exportButton, submitting || !dateValid ? styles.exportButtonDisabled : null]}
+        style={[styles.exportButton, submitting || !rangeValid ? styles.exportButtonDisabled : null]}
       >
         {submitting ? (
           <ActivityIndicator color={colors.surface} />
         ) : (
           <Feather name="upload" size={14} color={colors.surface} />
         )}
-        <Text style={styles.exportText}>{submitting ? '正在生成…' : '导出到 Excel'}</Text>
+        <Text style={styles.exportText}>{submitting ? '正在生成…' : copy.buttonLabel}</Text>
       </Pressable>
 
       {notice ? (
@@ -237,23 +383,17 @@ export function ExcelExportCard({ onSessionExpired }: ExcelExportCardProps) {
 
       <ModalSheet
         visible={confirmVisible}
-        title="确认导出当天流水"
+        title={copy.confirmTitle}
         onClose={cancelConfirm}
         testID="export-confirm"
       >
         <View style={styles.summary}>
-          <Text style={styles.summaryLabel}>业务日期</Text>
-          <Text style={styles.summaryValue}>{formatDateFullCNFromISO(exportDate)}</Text>
-          <Text style={styles.summaryLabel}>导出范围</Text>
-          <Text style={styles.summaryValue}>当天全部入库/出库记录，不受当前列表筛选影响</Text>
-          <Text style={styles.summaryLabel}>记录为 0 时</Text>
-          <Text style={styles.summaryValue}>仍生成一份只有表头的有效 .xlsx</Text>
-        </View>
-        <View style={styles.warning}>
-          <Feather name="shield" size={14} color={colors.warn} />
-          <Text style={styles.warningText}>
-            不导出工人姓名；在本机生成新的 .xlsx，不覆盖任何原表。
-          </Text>
+          <Text style={styles.summaryLabel}>统计时间段</Text>
+          <Text style={styles.summaryValue}>{formatRangeLabel({ from: fromDate, to: toDate })}</Text>
+          <Text style={styles.summaryLabel}>工作表结构</Text>
+          <Text style={styles.summaryValue}>{copy.sheetStructure}</Text>
+          <Text style={styles.summaryLabel}>数据范围</Text>
+          <Text style={styles.summaryValue}>{copy.dataRange}</Text>
         </View>
         <View style={styles.actions}>
           <Pressable
@@ -303,31 +443,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 3,
-    backgroundColor: colors.warnTint,
+    backgroundColor: colors.brandTint,
   },
   badgeText: {
     fontSize: 10,
-    color: colors.warn,
+    color: colors.brand,
   },
   subtitle: {
     fontSize: 11.5,
     lineHeight: 17,
     color: colors.ink3,
   },
-  dateRow: {
+  rangeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  stepButton: {
-    width: 32,
-    height: 34,
-    borderWidth: 1,
-    borderColor: colors.line2,
-    borderRadius: radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface2,
+  rangeSep: {
+    fontSize: 12,
+    color: colors.ink3,
   },
   dateInput: {
     flex: 1,
@@ -346,9 +480,13 @@ const styles = StyleSheet.create({
   dateInputInvalid: {
     borderColor: colors.danger,
   },
-  todayButton: {
-    height: 34,
-    paddingHorizontal: 10,
+  presetRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  presetButton: {
+    flex: 1,
+    height: 30,
     borderWidth: 1,
     borderColor: colors.line2,
     borderRadius: radius.sm,
@@ -356,8 +494,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.surface2,
   },
-  todayText: {
-    fontSize: 12.5,
+  presetText: {
+    fontSize: 12,
     color: colors.ink2,
   },
   dateError: {
@@ -401,20 +539,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     color: colors.ink,
-  },
-  warning: {
-    flexDirection: 'row',
-    gap: 7,
-    paddingVertical: 8,
-    paddingHorizontal: 9,
-    borderRadius: radius.sm,
-    backgroundColor: colors.warnTint,
-  },
-  warningText: {
-    flex: 1,
-    fontSize: 11.5,
-    lineHeight: 17,
-    color: colors.warn,
   },
   actions: {
     flexDirection: 'row',

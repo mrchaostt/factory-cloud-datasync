@@ -29,6 +29,30 @@ test/quick-fallback.test.mjs 常用物料冷启动兜底与频次优先
 
 数据库口令、`PG*` 变量已全部移除；函数侧无任何存储型密钥。
 
+## 角色与权限（四期口径）
+
+角色：`boss`（老板，唯一，库层部分唯一索引兜底）/ `admin`（管理员）/ `logger`（录入员）。
+细粒度权限存于 `users.permissions jsonb`：`movements:write`、`workers:manage`；
+`boss` / `admin` 视为拥有全部业务权限，`permissions` 恒为 `[]`。
+
+| 能力 | boss | admin | logger |
+|---|---|---|---|
+| 桌面端写流水（`movements:write`） | ✅ | ✅ | 按权限 |
+| 手机端登录 / 访问 | ✅ | ✅ | ❌ 403 |
+| 手机端写流水 | ❌ 403 | ❌ 403 | ❌ 403 |
+| 职工写操作与产量查询（`workers:manage`） | ✅ | ✅ | 按权限 |
+| 账号管理接口（`/users*`） | ✅ | ✅（仅 logger） | ❌ 403 |
+| 新增 / 删除 / 升降级 admin | ✅ | ❌ 403 | ❌ 403 |
+| 编辑自身显示名 / 改自身密码 | ✅ | ✅ | ❌ |
+| 停用 / 删除 / 降级 boss | ❌ 400 | ❌ 400/403 | ❌ |
+
+- 层级判定全部收敛在 `db/store.js` 的单条 data-modifying CTE 内（`updateUser` / `deleteUser` /
+  `resetUserPassword`），一次 `ExecutePGSql` 调用即一个事务，避免「先查后写」的竞态。
+- `enabled: true → false` 会同步推进 `password_updated_at`，旧 Token 立即 401；
+  重新启用不会复活停用前的 Token。
+- 登录与 `GET /auth/me` 返回 `{ id, username, displayName, role, permissions }`，
+  `permissions` 已归一化（`ExecutePGSql` 可能以字符串回传 jsonb，`normalizePermissions` 先解析再过滤）。
+
 ## 调用成本：限频 20 次/秒 + 每请求一跳
 
 `ExecutePGSql` 官方限频 **20 次/秒**（API＋地域＋子账号维度）；每次调用是一次

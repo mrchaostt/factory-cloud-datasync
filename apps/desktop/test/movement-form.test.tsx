@@ -57,7 +57,7 @@ function setup(options: {
 }
 
 async function pickWorker(user: ReturnType<typeof userEvent.setup>, name = '张三') {
-  const input = screen.getByLabelText('工人姓名');
+  const input = screen.getByLabelText('职工姓名');
   await user.click(input);
   await user.type(input, name);
   const option = await screen.findByRole('option', {
@@ -90,7 +90,7 @@ describe('MovementForm', () => {
     expect(screen.queryByRole('button', { name: '出库' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('入库日期')).toBeInTheDocument();
     expect(screen.queryByLabelText('入出库日期')).not.toBeInTheDocument();
-    expect(screen.queryByText(/实时搜索在厂工人|同名工人/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/实时搜索在厂职工|同名职工/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '保存并继续' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
@@ -115,14 +115,14 @@ describe('MovementForm', () => {
     expect(screen.queryByLabelText('出库去向')).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(screen.getByText('请选择工人。')).toBeInTheDocument();
-    expect(screen.getByLabelText('工人姓名')).toHaveClass('is-invalid');
-    expect(document.activeElement).toBe(screen.getByLabelText('工人姓名'));
+    expect(screen.getByText('请选择职工。')).toBeInTheDocument();
+    expect(screen.getByLabelText('职工姓名')).toHaveClass('is-invalid');
+    expect(document.activeElement).toBe(screen.getByLabelText('职工姓名'));
   });
 
   it('出库隐藏工人、出库去向可空：留空可直接提交 destination: null', async () => {
     const { api, onSaved } = setup({ direction: 'out' });
-    expect(screen.queryByLabelText('工人姓名')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('职工姓名')).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await user.type(screen.getByLabelText('第 1 条出库数量'), '1');
@@ -312,6 +312,42 @@ describe('MovementForm', () => {
     await user.click(screen.getByLabelText('删除第 2 条规格'));
     expect(screen.queryByLabelText('第 2 条规格物料名称')).not.toBeInTheDocument();
     expect(screen.getByLabelText('物料名称')).toBeInTheDocument();
+  });
+
+  it('常用物料芯片严格跟随当前聚焦的物料框（已有值的行也可直接切换）', async () => {
+    const api = createFakeApi({
+      quickMaterials: vi.fn(async () => [MAT, MAT2]),
+      listStock: vi.fn(async () => mkPage([mkStockRow()])),
+      listMaterials: vi.fn(async () => [MAT, MAT2]),
+      listWorkers: vi.fn(async () => [WORKER])
+    });
+    setup({ api, direction: 'out' });
+    const user = userEvent.setup();
+
+    // 第 1 条先选「钢丝2.0」
+    await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
+    expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('钢丝2.0');
+
+    // 光标聚焦第 2 条物料框 → 点「钢丝1.6」只改第 2 条，第 1 条保持不变
+    const line2 = screen.getByLabelText('第 2 条规格物料名称');
+    await user.click(line2);
+    expect(document.activeElement).toBe(line2);
+    await user.click(screen.getByRole('button', { name: '钢丝1.6' }));
+    expect((screen.getByLabelText('第 2 条规格物料名称') as HTMLInputElement).value).toBe('钢丝1.6');
+    expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('钢丝2.0');
+    // 芯片高亮跟随聚焦行，且点击芯片不抢走物料框焦点
+    expect(screen.getByRole('button', { name: '钢丝1.6' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '钢丝2.0' })).toHaveAttribute('aria-pressed', 'false');
+    expect(document.activeElement).toBe(line2);
+
+    // 光标移回第 1 条物料框（本身已有值）→ 点「钢丝1.6」直接切换第 1 条
+    const line1 = screen.getByLabelText('第 1 条规格物料名称');
+    await user.click(line1);
+    expect(document.activeElement).toBe(line1);
+    await user.click(screen.getByRole('button', { name: '钢丝1.6' }));
+    expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('钢丝1.6');
+    expect(screen.getByRole('button', { name: '钢丝1.6' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.activeElement).toBe(line1);
   });
 
   it('提交中禁用 chips、物料框与按钮', async () => {
@@ -534,17 +570,17 @@ describe('MovementForm', () => {
     });
     setup({ api, direction: 'in' });
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('工人姓名'), '张三');
+    await user.type(screen.getByLabelText('职工姓名'), '张三');
     await user.click(await screen.findByRole('button', { name: '钢丝2.0' }));
     await fillQuantity('1', '0.2');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
     expect(
-      await screen.findByText('存在多名同名工人，请从下拉列表中按编号选择具体工人。')
+      await screen.findByText('存在多名同名职工，请从下拉列表中按编号选择具体职工。')
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('工人姓名')).toHaveClass('is-invalid');
+    expect(screen.getByLabelText('职工姓名')).toHaveClass('is-invalid');
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByLabelText('工人姓名'))
+      expect(document.activeElement).toBe(screen.getByLabelText('职工姓名'))
     );
     expect(api.createMovement).not.toHaveBeenCalled();
   });

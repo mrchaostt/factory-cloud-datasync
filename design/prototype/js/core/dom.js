@@ -139,6 +139,28 @@ window.Proto = window.Proto || {};
     return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
   }
 
+  /* 按月取区间：offset=0 取「本月 1 日至 today」，offset=-1 取上一个自然月整月 */
+  function monthRangeISO(todayISO, offset) {
+    const parts = String(todayISO || dateISOShanghai()).split('-');
+    const start = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1 + (Number(offset) || 0), 1, 12));
+    const from = start.getUTCFullYear() + '-' + pad(start.getUTCMonth() + 1) + '-01';
+    if (!offset) return { from: from, to: String(todayISO) };
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0, 12));
+    return {
+      from: from,
+      to: end.getUTCFullYear() + '-' + pad(end.getUTCMonth() + 1) + '-' + pad(end.getUTCDate())
+    };
+  }
+
+  /* 导出时间段快捷预设：今天 / 近 7 天 / 本月 / 上月 */
+  function rangePresetISO(preset, todayISO) {
+    const today = String(todayISO || dateISOShanghai());
+    if (preset === 'last7') return { from: shiftDateISO(today, -6), to: today };
+    if (preset === 'lastMonth') return monthRangeISO(today, -1);
+    if (preset === 'month') return monthRangeISO(today, 0);
+    return { from: today, to: today };
+  }
+
   const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
   function dateFullCN(date) {
@@ -162,6 +184,8 @@ window.Proto = window.Proto || {};
     dateISOShanghai: dateISOShanghai,
     isValidDateISO: isValidDateISO,
     shiftDateISO: shiftDateISO,
+    monthRangeISO: monthRangeISO,
+    rangePresetISO: rangePresetISO,
     dateCN: dateCN,
     dateFullCN: dateFullCN,
     mount: mount

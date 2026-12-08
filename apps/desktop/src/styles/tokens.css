@@ -1,45 +1,61 @@
-/* 设计令牌：与 design/prototype/css/tokens.css 保持一致 */
+/* 设计令牌：与 design/prototype/css/tokens.css 保持一致
+   视觉语言：Claude / Claude Code —— 暖象牙奶油画布 + 陶土珊瑚红 + 深炭黑。 */
 :root {
-  --ink: #151b21;
-  --ink-2: #47525d;
-  --ink-3: #78838e;
-  --ink-4: #a3adb7;
+  /* 墨色：暖炭黑，不用冷灰 */
+  --ink: #141413;
+  --ink-2: #3d3d3a;
+  --ink-3: #6c6a64;
+  --ink-4: #8e8b82;
 
-  --line: #e0e5ea;
-  --line-2: #ccd4db;
+  /* 暖发丝边框 */
+  --line: #e6dfd8;
+  --line-2: #d5cdc3;
 
+  /* 表面与画布：暖白 / 暖沙 / 暖象牙奶油 */
   --surface: #ffffff;
-  --surface-2: #f7f9fa;
-  --canvas: #e8ecf0;
-  --side: #16394f;
+  --surface-2: #f5f0e8;
+  --surface-3: #efe9de;
+  --canvas: #faf9f5;
 
-  --brand: #1c4a6e;
-  --brand-2: #2b6690;
-  --brand-tint: #e9f1f7;
+  /* 深炭黑侧栏 / 登录品牌区 */
+  --side: #181715;
+  --side-2: #252320;
 
-  --in: #0d6a4d;
-  --in-tint: #e4f3ed;
-  --in-line: #b6dcca;
+  /* 品牌主色：Claude 暖陶土珊瑚红 */
+  --brand: #cc785c;
+  --brand-2: #a9583e;
+  --brand-tint: #f9ede8;
+  --focus: rgba(204, 120, 92, 0.32);
+  --focus-soft: rgba(204, 120, 92, 0.16);
 
-  --out: #a0520c;
-  --out-tint: #fdf1e2;
-  --out-line: #eed2ab;
+  /* 语义色：适配暖奶油画布 */
+  --in: #2e7d5b;
+  --in-tint: #edf6f1;
+  --in-line: #c0dfd0;
 
-  --danger: #b02a20;
-  --danger-tint: #fdecea;
-  --danger-line: #f2c2bd;
+  --out: #a85520;
+  --out-tint: #fbf0e6;
+  --out-line: #eccdb5;
 
-  --warn: #8a5a00;
-  --warn-tint: #fdf5e2;
-  --warn-line: #eed9a8;
+  --danger: #c64545;
+  --danger-tint: #fceeee;
+  --danger-line: #f1c6c6;
 
-  --radius: 6px;
-  --radius-lg: 10px;
+  --warn: #9e6d0b;
+  --warn-tint: #fcf5e3;
+  --warn-line: #ecdca8;
 
-  --shadow-1: 0 1px 2px rgba(21, 27, 33, 0.06), 0 1px 3px rgba(21, 27, 33, 0.04);
-  --shadow-2: 0 8px 24px rgba(21, 27, 33, 0.12), 0 2px 6px rgba(21, 27, 33, 0.08);
+  --radius: 8px;
+  --radius-lg: 12px;
 
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(20, 20, 19, 0.05), 0 1px 3px rgba(20, 20, 19, 0.04);
+  --shadow-2: 0 8px 24px rgba(20, 20, 19, 0.1), 0 2px 6px rgba(20, 20, 19, 0.06);
+  --shadow-win: 0 24px 60px rgba(20, 20, 19, 0.24), 0 4px 12px rgba(20, 20, 19, 0.12);
+
+  /* 字体：衬线展示标题 + 人文无衬线正文 + 等宽数字 */
+  --font-serif: "Copernicus", "Tiempos Headline", "Georgia", "Songti SC", "STSong",
+    "Noto Serif SC", serif;
+  --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }

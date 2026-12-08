@@ -1,6 +1,11 @@
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
-import type { Movement, Worker, WorkerProductionResult } from '@factory-cloud-datasnyc/shared';
+import type {
+  Movement,
+  MovementExcelExport,
+  Worker,
+  WorkerProductionResult,
+} from '@factory-cloud-datasnyc/shared';
 import { productionRange, WorkersScreen } from '../src/screens/WorkersScreen';
 
 const mockListWorkers = jest.fn<(query: unknown) => Promise<Worker[]>>();
@@ -9,6 +14,10 @@ const mockUpdateWorker = jest.fn<(id: string, patch: unknown) => Promise<Worker>
 const mockDeleteWorker = jest.fn<(id: string) => Promise<void>>();
 const mockGetWorkerProduction =
   jest.fn<(id: string, query: unknown) => Promise<WorkerProductionResult>>();
+const mockExportWorkerProductionExcel =
+  jest.fn<(range: unknown) => Promise<MovementExcelExport>>();
+const mockDeliverExcelFile =
+  jest.fn<(result: MovementExcelExport, occurredOn: string) => Promise<void>>();
 
 jest.mock('../src/api/client', () => ({
   apiClient: {
@@ -17,7 +26,13 @@ jest.mock('../src/api/client', () => ({
     updateWorker: (id: string, patch: unknown) => mockUpdateWorker(id, patch),
     deleteWorker: (id: string) => mockDeleteWorker(id),
     getWorkerProduction: (id: string, query: unknown) => mockGetWorkerProduction(id, query),
+    exportWorkerProductionExcel: (range: unknown) => mockExportWorkerProductionExcel(range),
   },
+}));
+
+jest.mock('../src/lib/excelDelivery', () => ({
+  deliverExcelFile: (result: MovementExcelExport, occurredOn: string) =>
+    mockDeliverExcelFile(result, occurredOn),
 }));
 
 jest.mock('@expo/vector-icons/Feather', () => {
@@ -90,14 +105,23 @@ beforeEach(() => {
   mockUpdateWorker.mockReset();
   mockDeleteWorker.mockReset();
   mockGetWorkerProduction.mockReset();
+  mockExportWorkerProductionExcel.mockReset();
+  mockDeliverExcelFile.mockReset();
   mockListWorkers.mockResolvedValue([ACTIVE_WORKER, INACTIVE_WORKER]);
   mockCreateWorker.mockResolvedValue(ACTIVE_WORKER);
   mockUpdateWorker.mockResolvedValue(ACTIVE_WORKER);
   mockDeleteWorker.mockResolvedValue(undefined);
   mockGetWorkerProduction.mockResolvedValue(PRODUCTION);
+  mockExportWorkerProductionExcel.mockResolvedValue({
+    fileName: '职工产量统计-2026-11-29.xlsx',
+    base64: 'UEsDBAoAAAAA',
+    rowCount: 4,
+    workerCount: 2,
+  });
+  mockDeliverExcelFile.mockResolvedValue(undefined);
 });
 
-test('工人列表展示电话与在厂/已离厂状态，并按姓名或电话与包含已离厂筛选', async () => {
+test('职工列表展示电话与在厂/已离厂状态，并按姓名或电话与包含已离厂筛选', async () => {
   const view = await render(<WorkersScreen onSessionExpired={jest.fn()} />);
   expect(await view.findByText('王师傅')).toBeTruthy();
   expect(view.getByText('电话：13800138000')).toBeTruthy();
@@ -107,7 +131,7 @@ test('工人列表展示电话与在厂/已离厂状态，并按姓名或电话�
   expect(view.getByText('已离厂')).toBeTruthy();
   expect(mockListWorkers).toHaveBeenCalledWith({ keyword: undefined, includeInactive: false });
 
-  await fireEvent.changeText(view.getByLabelText('搜索工人姓名或电话'), ' 13800 ');
+  await fireEvent.changeText(view.getByLabelText('搜索职工姓名或电话'), ' 13800 ');
   await fireEvent.press(view.getByText('查询'));
   await waitFor(() =>
     expect(mockListWorkers).toHaveBeenLastCalledWith({ keyword: '13800', includeInactive: false }),
@@ -119,12 +143,12 @@ test('工人列表展示电话与在厂/已离厂状态，并按姓名或电话�
   );
 });
 
-test('新增与编辑工人弹窗支持电话号码并调用接口', async () => {
+test('新增与编辑职工弹窗支持电话号码并调用接口', async () => {
   const view = await render(<WorkersScreen onSessionExpired={jest.fn()} />);
   await view.findByText('王师傅');
   await fireEvent.press(view.getByTestId('worker-add-button'));
 
-  await fireEvent.changeText(view.getByLabelText('工人姓名'), '赵师傅');
+  await fireEvent.changeText(view.getByLabelText('职工姓名'), '赵师傅');
   await fireEvent.changeText(view.getByLabelText('电话号码'), '13900139000');
   await fireEvent.press(view.getByText('保存'));
   await waitFor(() =>
@@ -162,7 +186,7 @@ test('离厂需二次确认并提示历史流水不受影响，恢复调用 upda
   );
 });
 
-test('工人详情仅展示纯入库产量汇总与明细，无出库方向切换', async () => {
+test('职工详情仅展示纯入库产量汇总与明细，无出库方向切换', async () => {
   const view = await render(<WorkersScreen onSessionExpired={jest.fn()} />);
   await view.findByText('王师傅');
   await fireEvent.press(view.getByTestId('worker-production-wk-1'));
@@ -184,7 +208,7 @@ test('工人详情仅展示纯入库产量汇总与明细，无出库方向切�
   expect(within(itemCard).queryByText('出库数量')).toBeNull();
   expect(within(itemCard).queryByText('出库重量')).toBeNull();
   expect(view.getByText('入库明细')).toBeTruthy();
-  expect(view.getByText('工人：王师傅')).toBeTruthy();
+  expect(view.getByText('职工：王师傅')).toBeTruthy();
 
   expect(mockGetWorkerProduction).toHaveBeenCalledWith(
     'wk-1',
@@ -203,7 +227,37 @@ test('工人详情仅展示纯入库产量汇总与明细，无出库方向切�
   );
 
   await fireEvent.press(view.getByTestId('worker-detail-back'));
-  expect(view.getByText('工人')).toBeTruthy();
+  expect(view.getByText('职工')).toBeTruthy();
+});
+
+test('职工列表展示职工产量导出卡片，可导出所选时间段并调用 exportWorkerProductionExcel', async () => {
+  const view = await render(<WorkersScreen onSessionExpired={jest.fn()} />);
+  await view.findByText('王师傅');
+
+  expect(view.getByTestId('excel-export-card')).toBeTruthy();
+  expect(view.getByText('导出职工产量 Excel')).toBeTruthy();
+  expect(view.getByText('汇总 + 按职工明细')).toBeTruthy();
+  expect(view.getByLabelText('导出到 Excel')).toBeTruthy();
+
+  await fireEvent.changeText(view.getByTestId('export-from-input'), '2026-11-01');
+  await fireEvent.changeText(view.getByTestId('export-to-input'), '2026-11-29');
+  await fireEvent.press(view.getByTestId('export-excel-button'));
+
+  expect(await view.findByText('确认导出职工产量')).toBeTruthy();
+  await fireEvent.press(view.getByTestId('export-confirm-button'));
+
+  await waitFor(() =>
+    expect(mockExportWorkerProductionExcel).toHaveBeenCalledWith({
+      from: '2026-11-01',
+      to: '2026-11-29',
+    }),
+  );
+  expect(mockDeliverExcelFile).toHaveBeenCalledWith(
+    expect.objectContaining({ fileName: '职工产量统计-2026-11-29.xlsx' }),
+    '2026-11-29',
+  );
+  expect(await view.findByText('Excel 已生成')).toBeTruthy();
+  expect(view.getByText(/共 2 名职工、4 条记录/)).toBeTruthy();
 });
 
 test('日期范围快捷值按本月、近30天与全部计算', () => {

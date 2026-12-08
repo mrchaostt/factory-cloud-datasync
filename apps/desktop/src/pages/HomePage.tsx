@@ -11,6 +11,8 @@ import type { PageDataProps } from './page-props';
 
 export interface HomePageProps extends PageDataProps {
   onCreate(direction: Direction): void;
+  /** 是否有流水写权限（movements:write）；false 时隐藏新增入库 / 出库入口 */
+  canWriteMovements?: boolean;
 }
 
 export function HomePage({
@@ -19,7 +21,8 @@ export function HomePage({
   onLoaded,
   onFetchState,
   onRequireLogin,
-  onCreate
+  onCreate,
+  canWriteMovements = true
 }: HomePageProps) {
   const api = useApi();
   const [stats, setStats] = useState<StatsToday | null>(null);
@@ -63,14 +66,20 @@ export function HomePage({
           </p>
         </div>
         <div className="home-actions">
-          <button type="button" className="btn btn--in" onClick={() => onCreate('in')}>
-            <Icon name="plus" size={14} />
-            新增入库
-          </button>
-          <button type="button" className="btn btn--out" onClick={() => onCreate('out')}>
-            <Icon name="plus" size={14} />
-            新增出库
-          </button>
+          {canWriteMovements ? (
+            <>
+              <button type="button" className="btn btn--in" onClick={() => onCreate('in')}>
+                <Icon name="plus" size={14} />
+                新增入库
+              </button>
+              <button type="button" className="btn btn--out" onClick={() => onCreate('out')}>
+                <Icon name="plus" size={14} />
+                新增出库
+              </button>
+            </>
+          ) : (
+            <span className="home-readonly">当前账号为只读权限，如需录入请联系老板或管理员。</span>
+          )}
         </div>
       </div>
 

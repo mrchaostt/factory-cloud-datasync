@@ -1,12 +1,12 @@
 /**
- * worker-selector —— 工人搜索选择器（支持重名按编号区分 + 直接新建）
+ * worker-selector —— 职工搜索选择器（支持重名按编号区分 + 直接新建）
  * 入参：{
  *   value?: { id: string, name: string } | null,
  *   placeholder?: string,
  *   getWorkers: (keyword: string) => Array<{ id, name, active }>,
  *   onPick?: (worker: { id, name } | null) => void,
  *   onCreate?: (name: string) => Promise<{ id, name } | null>,
- *   allowCreate?: boolean                    // 默认 true；false 时不出「新建工人」（如离线模式）
+ *   allowCreate?: boolean                    // 默认 true；false 时不出「新建职工」（如离线模式）
  * }
  * 返回：{ el, inputEl, focus(), close(), getValue(), setValue(worker) }
  */
@@ -15,6 +15,8 @@ window.Proto = window.Proto || {};
   'use strict';
   const h = P.dom.h;
   const icon = P.dom.icon;
+  /* 不允许快捷新建时，给用户的原因说明（由调用方沿用离线/权限口径） */
+  const NO_CREATE_HINT = '仅可选择在厂职工；新增或改名单请到「职工」页（老板）维护';
 
   P.components = P.components || {};
 
@@ -33,13 +35,13 @@ window.Proto = window.Proto || {};
       class: 'input ms__input',
       type: 'text',
       value: selected ? selected.name : '',
-      placeholder: opts.placeholder || '点击展开在厂工人，或输入姓名搜索',
+      placeholder: opts.placeholder || '点击展开在厂职工，或输入姓名搜索',
       autocomplete: 'off',
       role: 'combobox',
       'aria-autocomplete': 'list',
       'aria-expanded': 'false',
       'aria-controls': listId,
-      'aria-label': '工人',
+      'aria-label': '职工',
       style: { paddingRight: '58px' }
     });
 
@@ -126,7 +128,7 @@ window.Proto = window.Proto || {};
             onClick: function () { activate(entry); }
           }, [
             icon('plus', 13),
-            h('span', null, ['新建工人「', entry.keyword, '」'])
+            h('span', null, ['新建职工「', entry.keyword, '」'])
           ]));
           return;
         }
@@ -148,13 +150,17 @@ window.Proto = window.Proto || {};
       if (!entries.length) {
         menu.appendChild(h('div', { class: 'ms__empty' },
           opts.allowCreate === false
-            ? '离线模式：暂无本地缓存的在厂工人'
-            : '暂无在厂工人，输入姓名可直接新建'));
+            ? (opts.offline
+              ? '离线模式：暂无本地缓存的在厂职工'
+              : '暂无在厂职工，请先到「职工」页新增')
+            : '暂无在厂职工，输入姓名可直接新建'));
       }
       menu.appendChild(h('div', { class: 'ms__hint' },
         opts.allowCreate === false
-          ? '离线模式：仅可选择本地缓存的在厂工人'
-          : '↑↓ 选择 · 回车确认 · 支持同名工人按编号区分'));
+          ? (opts.offline
+            ? '离线模式：仅可选择本地缓存的在厂职工'
+            : NO_CREATE_HINT)
+          : '↑↓ 选择 · 回车确认 · 支持同名职工按编号区分'));
       setActive(activeIndex);
     }
 

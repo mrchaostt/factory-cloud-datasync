@@ -17,7 +17,8 @@ import {
 const MAT = mkMaterial('m-1', '钢丝2.0');
 const WORKER = mkWorker('w-1', '张三');
 
-function setup(role: 'logger' | 'admin' = 'logger') {
+/** canWrite 对应 hasPermission(user, 'movements:write')：boss / admin / 授权录入员为 true */
+function setup(canWrite = true) {
   const api = createFakeApi({
     login: vi.fn(async () => mkLoginResult()),
     quickMaterials: vi.fn(async () => [MAT]),
@@ -33,7 +34,7 @@ function setup(role: 'logger' | 'admin' = 'logger') {
       <MovementEditor
         request={{ mode: 'create', direction: 'out', nonce: 1 }}
         api={api}
-        role={role}
+        canWrite={canWrite}
         actorLabel={(id) => id}
         onClose={noop}
         onSaved={onSaved}
@@ -57,7 +58,7 @@ async function fillUnknown() {
 
 describe('MovementEditor 内联新建物料', () => {
   it('未知名称保存时先弹确认，确认新建后继续保存并使用新物料 id', async () => {
-    const { api, onSaved } = setup('logger');
+    const { api, onSaved } = setup(true);
     const user = await fillUnknown();
 
     expect(await screen.findByRole('dialog', { name: '新建物料「镀锌钢丝4.0」？' })).toBeInTheDocument();
@@ -81,7 +82,7 @@ describe('MovementEditor 内联新建物料', () => {
   });
 
   it('返回修改不写主数据也不保存', async () => {
-    const { api, onSaved } = setup('logger');
+    const { api, onSaved } = setup(true);
     const user = await fillUnknown();
     await screen.findByRole('dialog', { name: '新建物料「镀锌钢丝4.0」？' });
     await user.click(screen.getByRole('button', { name: '返回修改' }));
@@ -92,11 +93,12 @@ describe('MovementEditor 内联新建物料', () => {
     expect((screen.getByLabelText('第 1 条规格物料名称') as HTMLInputElement).value).toBe('镀锌钢丝4.0');
   });
 
-  it('老板账号没有新建物料权限，表单内提示且不写主数据', async () => {
-    const { api, onSaved } = setup('admin');
+  it('没有流水写入权限的账号不能新建物料：表单内提示且不写主数据', async () => {
+    const { api, onSaved } = setup(false);
     await fillUnknown();
 
-    expect(await screen.findByText('没有新建物料的权限')).toBeInTheDocument();
+    expect(await screen.findByText('没有操作权限')).toBeInTheDocument();
+    expect(await screen.findByText('当前账号没有流水录入权限，不能新建物料。')).toBeInTheDocument();
     expect(api.createMaterial).not.toHaveBeenCalled();
     expect(api.createMovement).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();

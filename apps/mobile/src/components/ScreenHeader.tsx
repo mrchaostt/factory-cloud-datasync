@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { RefreshStamp } from './RefreshStamp';
-import { colors } from '../theme';
+import { colors, serifTitle } from '../theme';
 
 export interface ScreenHeaderProps {
   title: string;
@@ -8,7 +8,7 @@ export interface ScreenHeaderProps {
   lastUpdatedAt: Date | null;
   refreshing: boolean;
   error: boolean;
-  /** 右上角徽标文案；首页/流水/结存为只读，工人/管理为可操作 */
+  /** 右上角徽标文案；首页/流水/结存为只读，职工/管理为可操作 */
   badge?: string;
 }
 
@@ -54,8 +54,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
+    ...serifTitle,
     fontSize: 19,
-    fontWeight: '600',
+    fontWeight: '500',
     letterSpacing: -0.2,
     color: colors.ink,
   },

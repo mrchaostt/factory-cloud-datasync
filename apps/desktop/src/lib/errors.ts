@@ -21,7 +21,7 @@ export const WRITE_ERROR_TITLES: Record<string, string> = {
   UNAUTHORIZED: '登录已过期',
   TIMEOUT: '请求超时，结果未知',
   VALIDATION_ERROR: '请检查填写内容',
-  FORBIDDEN: '没有新建物料的权限',
+  FORBIDDEN: '没有操作权限',
   NOT_FOUND: '记录不存在或已删除',
   INSUFFICIENT_STOCK: '结存不足，保存已取消',
   INTERNAL_ERROR: '服务异常，记录未保存'

@@ -3,8 +3,8 @@
   min-height: 100vh;
   padding: 30px 24px 56px;
   background:
-    radial-gradient(1100px 520px at 50% -12%, #f2f5f8 0%, var(--canvas) 62%),
-    var(--canvas);
+    radial-gradient(1100px 520px at 50% -12%, #faf9f5 0%, #ece6da 68%),
+    #ece6da;
 }
 
 .entry__wrap {
@@ -29,16 +29,19 @@
   place-items: center;
   border-radius: 10px;
   background: var(--side);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .04em;
+  color: var(--brand);
+  border: 1px solid rgba(204, 120, 92, .35);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
 }
 
 .entry__title {
+  font-family: var(--font-serif);
   font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -.01em;
+  font-weight: 500;
+  letter-spacing: -.02em;
   line-height: 1.35;
 }
 
@@ -88,7 +91,7 @@
   flex: 0 0 116px;
   height: 116px;
   border-radius: 8px;
-  background: var(--surface-2);
+  background: var(--surface-3);
   border: 1px solid var(--line);
   overflow: hidden;
   display: flex;
@@ -113,8 +116,10 @@
 }
 
 .entry-card__title {
+  font-family: var(--font-serif);
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -.01em;
 }
 
 .entry-card__text {
@@ -135,17 +140,17 @@
   width: 100%;
   height: 100%;
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line-2);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 2px 6px rgba(21, 27, 33, .08);
+  box-shadow: 0 2px 6px rgba(20, 20, 19, .08);
 }
 
 .mini-win__bar {
   height: 10px;
-  background: #eef1f4;
+  background: var(--surface-3);
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -178,12 +183,12 @@
 .mini-win__side i {
   height: 3px;
   border-radius: 1px;
-  background: rgba(255, 255, 255, .32);
+  background: rgba(250, 249, 245, .3);
 }
 
 .mini-win__side i:first-child {
   height: 8px;
-  background: rgba(255, 255, 255, .55);
+  background: rgba(204, 120, 92, .85);
   margin-bottom: 2px;
 }
 
@@ -205,7 +210,7 @@
   height: 16px;
   border-radius: 2px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface);
   border-left: 2px solid var(--in);
 }
 
@@ -216,18 +221,18 @@
 .mini-win__row {
   height: 6px;
   border-radius: 1px;
-  background: #eef1f4;
+  background: var(--surface-3);
 }
 
 .mini-win__row--head {
-  background: #e3e8ec;
+  background: var(--line);
 }
 
 .mini-phone {
   width: 58px;
   height: 100%;
   border-radius: 9px;
-  background: #14191e;
+  background: var(--side);
   padding: 3px;
   display: flex;
   flex-direction: column;
@@ -236,7 +241,7 @@
 .mini-phone__screen {
   flex: 1;
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   padding: 4px 3px;
   display: flex;
   flex-direction: column;
@@ -247,7 +252,7 @@
 .mini-phone__bar {
   height: 3px;
   border-radius: 1px;
-  background: #dfe4e9;
+  background: var(--line-2);
 }
 
 .mini-phone__card {
@@ -272,7 +277,7 @@
 .mini-phone__tab i {
   flex: 1;
   height: 2px;
-  background: #e3e8ec;
+  background: var(--line);
 }
 
 /* 表格区块 */
@@ -359,7 +364,7 @@
 .entry-table code {
   font-family: var(--mono);
   font-size: 11px;
-  background: #f1f4f6;
+  background: var(--surface-2);
   border-radius: 3px;
   padding: 1px 4px;
   color: var(--ink-2);
@@ -375,7 +380,7 @@
   padding: 12px 14px;
   border: 1px dashed var(--line-2);
   border-radius: 8px;
-  background: rgba(255, 255, 255, .6);
+  background: rgba(252, 251, 248, .7);
   line-height: 1.6;
 }
 

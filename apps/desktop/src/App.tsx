@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiClient,
   ApiError,
+  hasPermission,
+  isManagerRole,
   type Direction,
   type Movement,
+  type Role,
   type User
 } from '@factory-cloud-datasnyc/shared';
 import type {
@@ -15,8 +18,10 @@ import { ApiProvider, type DesktopApi } from './lib/api-context';
 import {
   SECURE_STORAGE_NOTICE,
   getDesktopBridge,
+  getOfflineDataDir,
   loadMasterCache,
   loadSyncJournal,
+  openOfflineDataDir,
   saveMasterCache,
   saveSyncJournal
 } from './lib/bridge';
@@ -70,13 +75,37 @@ function isValidBaseUrl(value: string): boolean {
 
 const PAGE_META: Record<Route, { title: string; sub: string }> = {
   home: { title: '首页', sub: '今日入库 / 出库汇总 · 按北京时间统计' },
-  movements: { title: '流水', sub: '查询全厂出入库流水（只读）' },
+  movements: { title: '流水', sub: '查询全厂出入库流水；具备流水写入权限的账号可直接编辑 / 删除' },
   stock: { title: '结存', sub: '按物料名称汇总累计入库 / 累计出库 / 当前结存' },
-  workers: { title: '工人', sub: '工人主数据维护 · 按人查看成品规格产量，便于核算工资' },
+  workers: {
+    title: '职工',
+    sub: '职工名单维护（新增 / 改名 / 电话 / 标记离厂与恢复）与时间段产量核对'
+  },
   sync: { title: '本地同步', sub: '本地预写账本与主数据缓存，联网后按「先入后出」自动同步' },
   settings: { title: '常用物料设置', sub: '维护全厂入库 / 出库常用物料显隐与排序，并支持新增规格（不支持改名）' },
-  accounts: { title: '账号', sub: '账号列表 / 新增录入员 / 启停与删除 / 重置密码（仅老板可见）' }
+  accounts: {
+    title: '角色与账号',
+    sub: '账号列表 / 角色与权限 / 新增账号 / 启停与删除 / 重置密码（老板与管理员可见）'
+  }
 };
+
+/** 角色展示文案：boss 老板、admin 管理员、logger 录入员 */
+const ROLE_LABEL: Record<Role, string> = {
+  boss: '老板',
+  admin: '管理员',
+  logger: '录入员'
+};
+
+/** 路由可达性：账号页仅管理角色可用；职工页需 workers:manage */
+function canOpenRoute(route: Route, user: Pick<User, 'role' | 'permissions'>): boolean {
+  if (route === 'accounts') {
+    return isManagerRole(user.role);
+  }
+  if (route === 'workers') {
+    return hasPermission(user, 'workers:manage');
+  }
+  return true;
+}
 
 const NAV_ITEMS: Array<{
   key: Route;
@@ -86,7 +115,6 @@ const NAV_ITEMS: Array<{
   { key: 'home', label: '首页', icon: 'home' },
   { key: 'movements', label: '流水', icon: 'list' },
   { key: 'stock', label: '结存', icon: 'box' },
-  { key: 'workers', label: '工人', icon: 'user' },
   { key: 'sync', label: '同步', icon: 'refresh' },
   { key: 'settings', label: '设置', icon: 'settings' }
 ];
@@ -129,15 +157,36 @@ function AppInner({ bridge, createApi }: AppProps) {
   const [resumeEditor, setResumeEditor] = useState<Omit<EditorRequest, 'nonce'> | null>(null);
   const [resumeRoute, setResumeRoute] = useState<Route | null>(null);
   const nonceRef = useRef(0);
+  /** 会话代次：登录 / 登出 / 会话失效时自增，用于丢弃过期的异步结果 */
+  const sessionEpochRef = useRef(0);
+  /** 资料代次：本机会话资料（显示名 / 角色 / 权限）每次变化时自增，用于丢弃过期的 me() 结果 */
+  const profileSeqRef = useRef(0);
+  /** me() 请求代次：每次发起 / 登录 / 登出都自增，只有最后一次发起的 me() 结果可以生效 */
+  const meSeqRef = useRef(0);
+  /** 当前会话令牌：异步回调落盘时使用；登出后立即置空，避免写出已失效的会话 */
+  const tokenRef = useRef<string | null>(null);
+  /** 供异步回调读取最新路由，避免把 route 塞进 useCallback 依赖 */
+  const routeRef = useRef<Route>('home');
+  /** 供异步回调读取最新的当前用户，避免把 user 塞进 useCallback 依赖 */
+  const userRef = useRef<User | null>(null);
+  /** 供在线事件等长期监听器读取最新的资料校正函数与 API 客户端 */
+  const refreshCurrentUserRef = useRef<
+    (client: DesktopApi, token: string, epoch: number) => Promise<void>
+  >(async () => undefined);
+  const apiRef = useRef<DesktopApi | null>(null);
 
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
   const [journal, setJournal] = useState<SyncJournalEntry[]>([]);
   const [masterCache, setMasterCache] = useState<MasterCacheSnapshot | null>(null);
+  const [offlineDataDir, setOfflineDataDir] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const journalRef = useRef<SyncJournalEntry[]>([]);
   journalRef.current = journal;
+  apiRef.current = api;
+  routeRef.current = route;
+  userRef.current = user;
 
   const syncEngine = useMemo(() => {
     if (!api) return null;
@@ -190,13 +239,15 @@ function AppInner({ bridge, createApi }: AppProps) {
       } catch {
         // 读配置失败时用默认地址，登录页仍可修正
       }
-      const [loadedJournal, loadedCache] = await Promise.all([
+      const [loadedJournal, loadedCache, loadedDataDir] = await Promise.all([
         loadSyncJournal(desktopBridge).catch(() => []),
-        loadMasterCache(desktopBridge).catch(() => null)
+        loadMasterCache(desktopBridge).catch(() => null),
+        getOfflineDataDir(desktopBridge).catch(() => null)
       ]);
       if (active) {
         setJournal(loadedJournal);
         setMasterCache(loadedCache);
+        setOfflineDataDir(loadedDataDir);
       }
       const safeBaseUrl = isValidBaseUrl(config.apiBaseUrl) ? config.apiBaseUrl : DEFAULT_API_BASE_URL;
       const loaded = await desktopBridge.loadSession();
@@ -216,10 +267,16 @@ function AppInner({ bridge, createApi }: AppProps) {
       if (loaded.session) {
         client.setToken(loaded.session.token);
         setUser(loaded.session.user);
+        tokenRef.current = loaded.session.token;
+        const epoch = (sessionEpochRef.current += 1);
+        profileSeqRef.current += 1;
         setPhase('app');
         if (!loaded.encryptionAvailable) {
           setSecureWarning(SECURE_STORAGE_NOTICE);
         }
+        // 用服务端最新资料校正缓存会话（角色 / 权限可能已被调整）；
+        // 离线或接口暂不可用时静默保留缓存，不阻塞离线使用。
+        void refreshCurrentUserRef.current(client, loaded.session.token, epoch);
       } else {
         setPhase('login');
       }
@@ -241,6 +298,10 @@ function AppInner({ bridge, createApi }: AppProps) {
       }
       const result = await api.login(username, password);
       api.setToken(result.token);
+      sessionEpochRef.current += 1;
+      profileSeqRef.current += 1;
+      meSeqRef.current += 1;
+      tokenRef.current = result.token;
       setUser(result.user);
       let persisted = false;
       try {
@@ -260,9 +321,7 @@ function AppInner({ bridge, createApi }: AppProps) {
         toast.show('已恢复上次填报内容，请核对后重新保存', 'info');
       } else {
         const nextRoute =
-          resumeRoute === 'accounts' && result.user.role !== 'admin'
-            ? 'home'
-            : (resumeRoute ?? 'home');
+          resumeRoute && canOpenRoute(resumeRoute, result.user) ? resumeRoute : 'home';
         setRoute(nextRoute);
         setResumeRoute(null);
       }
@@ -271,6 +330,10 @@ function AppInner({ bridge, createApi }: AppProps) {
   );
 
   const handleLogout = useCallback(() => {
+    sessionEpochRef.current += 1;
+    profileSeqRef.current += 1;
+    meSeqRef.current += 1;
+    tokenRef.current = null;
     api?.setToken(null);
     void desktopBridge.clearSession();
     setUser(null);
@@ -306,6 +369,10 @@ function AppInner({ bridge, createApi }: AppProps) {
       }
       // 读请求 401：登录后回到原页面；表单 401：登录后回到表单
       setResumeRoute(draft ? null : route);
+      sessionEpochRef.current += 1;
+      profileSeqRef.current += 1;
+      meSeqRef.current += 1;
+      tokenRef.current = null;
       api?.setToken(null);
       void desktopBridge.clearSession();
       setUser(null);
@@ -320,6 +387,120 @@ function AppInner({ bridge, createApi }: AppProps) {
     },
     [api, desktopBridge, editor, route]
   );
+
+  /**
+   * 写入会话并返回是否成功落盘。若写盘期间已经登出 / 换号，则在写盘落地后把磁盘状态
+   * 重新校正为「最新」的会话（登出则清盘，换号则补写新会话），避免迟到的旧写盘覆盖新会话。
+   */
+  const writeSession = useCallback(
+    async (token: string, nextUser: User, epoch: number): Promise<boolean | null> => {
+      let persisted: boolean | null = null;
+      try {
+        const saved = await desktopBridge.saveSession({ token, user: nextUser });
+        persisted = saved.persisted;
+      } catch {
+        persisted = null;
+      }
+      if (sessionEpochRef.current !== epoch) {
+        const latestToken = tokenRef.current;
+        const latestUser = userRef.current;
+        if (latestToken === null) {
+          await desktopBridge.clearSession().catch(() => undefined);
+        } else if (latestUser) {
+          // 换号 / 资料已更新：用当前会话重写一次，确保磁盘最终留下的是最新会话
+          try {
+            const saved = await desktopBridge.saveSession({
+              token: latestToken,
+              user: latestUser
+            });
+            return saved.persisted;
+          } catch {
+            return null;
+          }
+        }
+      }
+      return persisted;
+    },
+    [desktopBridge]
+  );
+
+  /** 把最新的账号资料写回安全存储；token 已失效（登出 / 换号）时放弃，不写过期会话 */
+  const persistUpdatedUser = useCallback(
+    (nextUser: User) => {
+      const epoch = sessionEpochRef.current;
+      const token = tokenRef.current;
+      if (!token) {
+        return;
+      }
+      void writeSession(token, nextUser, epoch).then((persisted) => {
+        // 结果回来时已登出 / 换号：丢弃，避免覆盖新会话或误导提示
+        if (sessionEpochRef.current !== epoch) return;
+        setSecureWarning(persisted ? null : SECURE_STORAGE_NOTICE);
+      });
+    },
+    [writeSession]
+  );
+
+  /**
+   * 用服务端最新资料校正本地会话（角色 / 权限 / 显示名可能已被调整）。
+   * 401 触发重新登录；网络错误保留缓存会话，保证离线录入不中断。
+   */
+  const refreshCurrentUser = useCallback(
+    async (client: DesktopApi, token: string, epoch: number) => {
+      if (typeof client.me !== 'function') {
+        return;
+      }
+      // 记录发起时的资料代次：期间用户自己改了显示名 / 角色，本次 me() 结果中的显示名即为过期
+      const reqSeq = profileSeqRef.current;
+      // 记录本请求的序号：并发的 me() 只有最后一次发起的结果可以生效，
+      // 否则更早发出、更晚返回的旧结果会把已降级的角色「恢复」成更早的更高权限。
+      const myMeSeq = (meSeqRef.current += 1);
+      try {
+        const fresh = await client.me();
+        // 期间已登出 / 切换账号 / 又发起了更新的 me()：本次结果整单作废
+        if (sessionEpochRef.current !== epoch || meSeqRef.current !== myMeSeq) return;
+        const cached = userRef.current;
+        const username = fresh.username ?? cached?.username;
+        let freshUser: User = {
+          id: fresh.id,
+          ...(username ? { username } : {}),
+          displayName: fresh.displayName,
+          role: fresh.role,
+          permissions: fresh.permissions
+        };
+        if (profileSeqRef.current !== reqSeq) {
+          // 同一会话里用户刚改了自己的显示名：保留更新的本地显示名，
+          // 但角色与权限仍以服务端为准（可能已被降级 / 收回），不能整单丢弃。
+          freshUser = {
+            ...freshUser,
+            displayName: cached?.displayName ?? fresh.displayName
+          };
+        }
+        setUser(freshUser);
+        if (!canOpenRoute(routeRef.current, freshUser)) {
+          // 权限被收回后当前页不再可达：回到首页
+          setRoute('home');
+          setPageBanner(null);
+        }
+        const persisted = await writeSession(token, freshUser, epoch);
+        // 写盘期间已登出 / 换号 / 被更新的 me() 取代：结果与提示都已无意义
+        if (sessionEpochRef.current !== epoch || meSeqRef.current !== myMeSeq) return;
+        if (persisted === false) {
+          setSecureWarning(SECURE_STORAGE_NOTICE);
+        }
+      } catch (rawError) {
+        // 已登出 / 换号 / 被更新的 me() 取代：本次失败与当前会话无关
+        if (sessionEpochRef.current !== epoch || meSeqRef.current !== myMeSeq) return;
+        if (asApiError(rawError).code === 'UNAUTHORIZED') {
+          handleRequireLogin();
+          return;
+        }
+        // 网络 / 离线错误：保留缓存会话，离线工作继续
+      }
+    },
+    [handleRequireLogin, writeSession]
+  );
+  refreshCurrentUserRef.current = refreshCurrentUser;
 
   const handleSaveBaseUrl = useCallback(
     async (url: string) => {
@@ -365,6 +546,10 @@ function AppInner({ bridge, createApi }: AppProps) {
   };
 
   const openCreate = (direction: Direction) => {
+    if (!user || !hasPermission(user, 'movements:write')) {
+      toast.show('当前账号没有流水录入权限，请联系老板或管理员。', 'warn');
+      return;
+    }
     setPageBanner(null);
     setEditor({ mode: 'create', direction, record: null, draft: null, nonce: (nonceRef.current += 1) });
   };
@@ -466,6 +651,17 @@ function AppInner({ bridge, createApi }: AppProps) {
     [syncEngine, syncing, toast]
   );
 
+  const handleOpenDataDir = useCallback(async () => {
+    try {
+      const result = await openOfflineDataDir(desktopBridge);
+      if (!result.ok) {
+        toast.show(result.message ?? '打开本地数据目录失败。', 'danger');
+      }
+    } catch (error) {
+      toast.show(asApiError(error).message, 'danger');
+    }
+  }, [desktopBridge, toast]);
+
   const handleSubmitMovement = useCallback(
     async (payload: MovementSubmitPayload): Promise<{ offlineQueued: boolean }> => {
       if (!syncEngine) {
@@ -499,6 +695,13 @@ function AppInner({ bridge, createApi }: AppProps) {
   );
 
   useEffect(() => {
+    if (phase === 'app' && user && !canOpenRoute(route, user)) {
+      // 权限被收回（例如职工管理权限被取消）后，当前页应回到首页
+      setRoute('home');
+    }
+  }, [phase, route, user]);
+
+  useEffect(() => {
     if (phase === 'app' && online) {
       void refreshMasterCache();
       if (computeSyncCounts(journalRef.current).pending > 0) {
@@ -526,6 +729,23 @@ function AppInner({ bridge, createApi }: AppProps) {
       window.removeEventListener('offline', onOffline);
     };
   }, [handleSyncNow, refreshMasterCache]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onReconnect = () => {
+      const client = apiRef.current;
+      const token = tokenRef.current;
+      if (!client || !token) {
+        return;
+      }
+      // 重连后用服务端最新资料校正角色 / 权限（可能已在其它设备被调整）
+      void refreshCurrentUserRef.current(client, token, sessionEpochRef.current);
+    };
+    window.addEventListener('online', onReconnect);
+    return () => {
+      window.removeEventListener('online', onReconnect);
+    };
+  }, []);
 
   const handleSaved = (intent: 'save' | 'continue', payload: MovementSavedSummary) => {
     const wasEdit = editor?.mode === 'edit';
@@ -599,7 +819,10 @@ function AppInner({ bridge, createApi }: AppProps) {
   }
 
   const meta = PAGE_META[route];
-  const roleLabel = user.role === 'logger' ? '录入员' : '老板';
+  const roleLabel = ROLE_LABEL[user.role];
+  const canManageAccounts = isManagerRole(user.role);
+  const canManageWorkers = hasPermission(user, 'workers:manage');
+  const canWriteMovements = hasPermission(user, 'movements:write');
   const syncCounts = computeSyncCounts(journal);
   const syncAttention = syncCounts.pending + syncCounts.failed;
   const syncPillModifier = syncing
@@ -669,7 +892,20 @@ function AppInner({ bridge, createApi }: AppProps) {
                   ) : null}
                 </button>
               ))}
-              {user.role === 'admin' ? (
+              {canManageWorkers ? (
+                <button
+                  type="button"
+                  className={`nav-item${route === 'workers' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setRoute('workers');
+                    setPageBanner(null);
+                  }}
+                >
+                  <Icon name="user" />
+                  职工
+                </button>
+              ) : null}
+              {canManageAccounts ? (
                 <button
                   type="button"
                   className={`nav-item${route === 'accounts' ? ' is-active' : ''}`}
@@ -679,7 +915,7 @@ function AppInner({ bridge, createApi }: AppProps) {
                   }}
                 >
                   <Icon name="lock" />
-                  账号
+                  角色与账号
                 </button>
               ) : null}
             </nav>
@@ -771,6 +1007,7 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onFetchState={handleFetchState}
                     onRequireLogin={() => handleRequireLogin()}
                     onCreate={openCreate}
+                    canWriteMovements={canWriteMovements}
                   />
                 ) : null}
                 {route === 'movements' ? (
@@ -781,6 +1018,18 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onFetchState={handleFetchState}
                     onRequireLogin={() => handleRequireLogin()}
                     actorLabel={actorLabel}
+                    canWrite={canWriteMovements}
+                    onEdit={(record) => {
+                      setPageBanner(null);
+                      setEditor({
+                        mode: 'edit',
+                        direction: record.direction,
+                        record,
+                        draft: null,
+                        nonce: (nonceRef.current += 1)
+                      });
+                    }}
+                    onDelete={(record) => setDeleteTarget(record)}
                   />
                 ) : null}
                 {route === 'stock' ? (
@@ -792,7 +1041,7 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onRequireLogin={() => handleRequireLogin()}
                   />
                 ) : null}
-                {route === 'workers' ? (
+                {route === 'workers' && canManageWorkers ? (
                   <WorkersPage
                     version={version}
                     refreshNonce={refreshNonce}
@@ -800,6 +1049,10 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onFetchState={handleFetchState}
                     onRequireLogin={() => handleRequireLogin()}
                     actorLabel={actorLabel}
+                    canExportWorkerProduction={isManagerRole(user.role)}
+                    onWorkersChanged={() => {
+                      void refreshMasterCache();
+                    }}
                   />
                 ) : null}
                 {route === 'sync' ? (
@@ -811,8 +1064,10 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onSyncNow={() => handleSyncNow(true)}
                     onRetryItem={handleRetrySyncItem}
                     onDeleteItem={handleDeleteSyncItem}
-                    onCreateIn={() => openCreate('in')}
-                    onCreateOut={() => openCreate('out')}
+                    onCreateIn={canWriteMovements ? () => openCreate('in') : undefined}
+                    onCreateOut={canWriteMovements ? () => openCreate('out') : undefined}
+                    dataDir={offlineDataDir}
+                    onOpenDataDir={handleOpenDataDir}
                   />
                 ) : null}
                 {route === 'settings' ? (
@@ -829,13 +1084,32 @@ function AppInner({ bridge, createApi }: AppProps) {
                     onSessionExpired={() => handleRequireLogin()}
                   />
                 ) : null}
-                {route === 'accounts' && user.role === 'admin' ? (
+                {route === 'accounts' && canManageAccounts ? (
                   <AccountsPage
                     version={version}
                     refreshNonce={refreshNonce}
                     onLoaded={handleLoaded}
                     onFetchState={handleFetchState}
                     onRequireLogin={() => handleRequireLogin()}
+                    currentUser={user}
+                    onCurrentUserUpdated={(updated) => {
+                      if (updated.id !== user.id) {
+                        return;
+                      }
+                      // 自己刚改了显示名 / 角色 / 权限：本机资料代次自增，
+                      // 在途的 me() 结果随后返回时会被判定过期而丢弃。
+                      profileSeqRef.current += 1;
+                      // 让侧边栏与页面即时一致，并立即落盘
+                      const nextUser: User = {
+                        ...user,
+                        username: updated.username,
+                        displayName: updated.displayName,
+                        role: updated.role,
+                        permissions: updated.permissions
+                      };
+                      setUser(nextUser);
+                      persistUpdatedUser(nextUser);
+                    }}
                   />
                 ) : null}
               </div>
@@ -846,7 +1120,7 @@ function AppInner({ bridge, createApi }: AppProps) {
         <MovementEditor
           request={editor}
           api={api}
-          role={user.role}
+          canWrite={canWriteMovements}
           actorLabel={actorLabel}
           offline={!online}
           cachedMaster={masterCache}

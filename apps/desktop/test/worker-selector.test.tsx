@@ -46,7 +46,7 @@ describe('WorkerSelector', () => {
     const user = userEvent.setup();
     const search = vi.fn(async () => [mkWorker('w-1', '张三')]);
     const { onPick } = setup(search);
-    const input = screen.getByLabelText('工人姓名');
+    const input = screen.getByLabelText('职工姓名');
     await user.click(input);
     expect(screen.getByRole('listbox')).toBeInTheDocument();
     await user.type(input, '张');
@@ -66,7 +66,7 @@ describe('WorkerSelector', () => {
       mkWorker('w-bbbb', '张三', { createdAt: '2026-11-25T03:00:00.000Z' })
     ]);
     setup(search);
-    const input = screen.getByLabelText('工人姓名');
+    const input = screen.getByLabelText('职工姓名');
     await user.type(input, '张三');
     await waitFor(() => expect(screen.getAllByText('张三').length).toBeGreaterThan(1));
     expect(screen.getByText(/#w-aa/)).toBeInTheDocument();
@@ -78,9 +78,9 @@ describe('WorkerSelector', () => {
     const user = userEvent.setup();
     const search = vi.fn(async () => [mkWorker('w-1', '张三')]);
     const { onCreate } = setup(search);
-    const input = screen.getByLabelText('工人姓名');
+    const input = screen.getByLabelText('职工姓名');
     await user.type(input, '张三');
-    const create = await screen.findByRole('option', { name: /新建工人「张三」/ });
+    const create = await screen.findByRole('option', { name: /新建职工「张三」/ });
     expect(create).toBeInTheDocument();
     await user.click(create);
     expect(onCreate).toHaveBeenCalledWith('张三');
@@ -91,7 +91,7 @@ describe('WorkerSelector', () => {
     const user = userEvent.setup();
     const search = vi.fn(async () => [mkWorker('w-1', '张三'), mkWorker('w-2', '李四')]);
     const { onPick } = setup(search);
-    const input = screen.getByLabelText('工人姓名');
+    const input = screen.getByLabelText('职工姓名');
     await user.type(input, 'a');
     await waitFor(() => expect(search).toHaveBeenCalled());
     await screen.findByRole('option', { name: '张三' });
@@ -103,7 +103,7 @@ describe('WorkerSelector', () => {
     const user = userEvent.setup();
     const search = vi.fn(async () => [mkWorker('w-1', '张三', { phone: '13800138000' })]);
     setup(search);
-    const input = screen.getByLabelText('工人姓名');
+    const input = screen.getByLabelText('职工姓名');
     await user.type(input, '138');
     expect(await screen.findByText('13800138000')).toBeInTheDocument();
   });
@@ -112,14 +112,14 @@ describe('WorkerSelector', () => {
     const user = userEvent.setup();
     const search = vi.fn(() => new Promise<Worker[]>(() => undefined));
     const { onCreate } = setup(search);
-    const input = screen.getByLabelText('工人姓名');
+    const input = screen.getByLabelText('职工姓名');
     await user.type(input, '张三');
-    expect(screen.queryByRole('option', { name: /新建工人/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /新建职工/ })).not.toBeInTheDocument();
     await user.keyboard('{Enter}');
     expect(onCreate).not.toHaveBeenCalled();
   });
 
-  it('已选中工人后再次点击输入框，按空关键字展开全部在厂工人', async () => {
+  it('已选中工人后再次点击输入框，按空关键字展开全部在厂职工', async () => {
     const user = userEvent.setup();
     const w1 = mkWorker('w-1', '张三');
     const w2 = mkWorker('w-2', '李四');
@@ -136,7 +136,7 @@ describe('WorkerSelector', () => {
         onCreate={() => undefined}
       />
     );
-    await user.click(screen.getByLabelText('工人姓名'));
+    await user.click(screen.getByLabelText('职工姓名'));
     await waitFor(() => expect(search).toHaveBeenCalledWith(''));
     expect(await screen.findByRole('option', { name: '张三' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '李四' })).toBeInTheDocument();

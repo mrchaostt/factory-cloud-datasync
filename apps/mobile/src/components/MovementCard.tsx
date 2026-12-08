@@ -1,5 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Movement } from '@factory-cloud-datasnyc/shared';
 import { formatIsoTime, formatQuantity, formatShortDate } from '../lib/format';
 import { cardShadow, colors, numberText, radius } from '../theme';
@@ -14,7 +14,13 @@ export function MovementCard({ item }: MovementCardProps) {
   const label = isIn ? '入库' : '出库';
   return (
     <View style={styles.card} testID="movement-card">
-      <View style={styles.top}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.scroller}
+        contentContainerStyle={styles.row}
+        testID="movement-card-scroll"
+      >
         <View style={[styles.tag, { backgroundColor: isIn ? colors.inTint : colors.outTint }]}>
           <Feather name={isIn ? 'arrow-down' : 'arrow-up'} size={11} color={tone} />
           <Text style={[styles.tagText, { color: tone }]}>{label}</Text>
@@ -22,54 +28,59 @@ export function MovementCard({ item }: MovementCardProps) {
         <Text style={styles.name} numberOfLines={1}>
           {item.materialName}
         </Text>
-        <Text style={styles.date}>{formatShortDate(item.occurredOn)}</Text>
-      </View>
-      <View style={styles.workerRow}>
-        <Feather name={isIn ? 'users' : 'map-pin'} size={12} color={colors.ink3} />
-        <Text
-          style={styles.workerName}
-          numberOfLines={1}
-          testID={isIn ? 'movement-worker-name' : 'movement-destination'}
-        >
-          {isIn
-            ? `工人：${item.workerName?.trim() || '—'}`
-            : `去向：${item.destination?.trim() || '—'}`}
+        <Text style={[styles.numberValue, { color: tone }]} numberOfLines={1}>
+          {formatQuantity(item.quantity)} 件
         </Text>
-      </View>
-      <View style={styles.numbers}>
-        <View style={styles.numberItem}>
-          <Text style={styles.numberLabel}>{label}数量</Text>
-          <Text style={[styles.numberValue, { color: tone }]}>{formatQuantity(item.quantity)} 件</Text>
+        <Text style={styles.numberValue} numberOfLines={1}>
+          {item.weightKg} 吨
+        </Text>
+        <View style={styles.inline}>
+          <Feather name={isIn ? 'users' : 'map-pin'} size={12} color={colors.ink3} />
+          <Text
+            style={styles.workerName}
+            numberOfLines={1}
+            testID={isIn ? 'movement-worker-name' : 'movement-destination'}
+          >
+            {isIn
+              ? `职工：${item.workerName?.trim() || '—'}`
+              : `去向：${item.destination?.trim() || '—'}`}
+          </Text>
         </View>
-        <View style={styles.numberItem}>
-          <Text style={styles.numberLabel}>{label}重量</Text>
-          <Text style={[styles.numberValue, { color: tone }]}>{item.weightKg} 吨</Text>
+        <Text style={styles.date} numberOfLines={1}>
+          {formatShortDate(item.occurredOn)}
+        </Text>
+        <View style={styles.inline}>
+          <Feather name="user" size={12} color={colors.ink3} />
+          <Text style={styles.footText} numberOfLines={1}>
+            创建人 {item.createdByName.trim() || item.createdBy}
+          </Text>
         </View>
-      </View>
-      <View style={styles.foot}>
-        <Feather name="user" size={12} color={colors.ink3} />
-        <Text style={styles.footText}>创建人 {item.createdByName.trim() || item.createdBy}</Text>
-        <Text style={styles.footTime}>{formatIsoTime(item.createdAt)}</Text>
-      </View>
+        <Text style={styles.footTime} numberOfLines={1}>
+          {formatIsoTime(item.createdAt)}
+        </Text>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    paddingVertical: 12,
-    paddingHorizontal: 13,
+    height: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: colors.line,
     borderRadius: radius.lg,
     backgroundColor: colors.surface,
     ...cardShadow,
   },
-  top: {
+  scroller: {
+    flexGrow: 0,
+  },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginBottom: 7,
+    gap: 10,
   },
   tag: {
     height: 20,
@@ -78,68 +89,50 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
   },
   tagText: {
     fontSize: 11,
     fontWeight: '600',
   },
   name: {
-    flexShrink: 1,
+    flexShrink: 0,
     fontSize: 13.5,
     fontWeight: '600',
     color: colors.ink,
   },
-  date: {
-    marginLeft: 'auto',
-    fontSize: 11.5,
-    color: colors.ink3,
+  numberValue: {
+    flexShrink: 0,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.ink2,
     ...numberText,
   },
-  workerRow: {
+  inline: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    marginBottom: 7,
+    gap: 4,
+    flexShrink: 0,
   },
   workerName: {
-    flexShrink: 1,
+    flexShrink: 0,
     fontSize: 12,
     fontWeight: '500',
     color: colors.ink2,
   },
-  numbers: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingTop: 9,
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
-    borderStyle: 'dashed',
-  },
-  numberItem: {
-    flex: 1,
-  },
-  numberLabel: {
-    fontSize: 11,
+  date: {
+    flexShrink: 0,
+    fontSize: 11.5,
     color: colors.ink3,
-    marginBottom: 2,
-  },
-  numberValue: {
-    fontSize: 15,
-    fontWeight: '600',
     ...numberText,
   },
-  foot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 8,
-  },
   footText: {
+    flexShrink: 0,
     fontSize: 11,
     color: colors.ink3,
   },
   footTime: {
-    marginLeft: 'auto',
+    flexShrink: 0,
     fontSize: 11,
     color: colors.ink4,
     ...numberText,

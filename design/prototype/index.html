@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>工厂物料入出库管理 · 可点击原型走查入口</title>
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/base.css">
@@ -17,8 +18,8 @@
         <div>
           <h1 class="entry__title">工厂物料入出库管理 · 可点击原型</h1>
           <p class="entry__desc">
-            Windows 桌面端与 Android 手机端第二期最新静态原型，内置演示数据（含工人、出库去向与多角色账号），浏览器直接打开即可走查。
-            覆盖入库工人与多规格录入、出库去向、工人管理与纯入库产量统计、老板账号管理与自助改密等全部二期交互。
+            Windows 桌面端与 Android 手机端第二期最新静态原型，内置演示数据（含职工、出库去向与多角色账号），浏览器直接打开即可走查。
+            覆盖入库职工与多规格录入、出库去向、职工管理与纯入库产量统计、老板账号管理与自助改密等全部二期交互。
           </p>
         </div>
         <div class="entry__tags">
@@ -47,8 +48,8 @@
           </div>
           <div class="entry-card__body">
             <div class="entry-card__kind">Windows · 录入员 / 老板</div>
-            <div class="entry-card__title">桌面端：首页 / 流水 / 结存 / 工人 / 账号</div>
-            <div class="entry-card__text">入库选工人 + 多规格增行；出库填去向；工人与纯入库产量统计；老板可见账号管理；左侧支持自助改密。</div>
+            <div class="entry-card__title">桌面端：首页 / 流水 / 结存 / 职工 / 账号</div>
+            <div class="entry-card__text">入库选职工 + 多规格增行；出库填去向；职工与纯入库产量统计；老板可见账号管理；左侧支持自助改密。</div>
             <div class="entry-card__go">进入桌面端 →</div>
           </div>
         </a>
@@ -68,8 +69,8 @@
           </div>
           <div class="entry-card__body">
             <div class="entry-card__kind">Android · 老板端（admin）</div>
-            <div class="entry-card__title">手机端：首页 / 流水 / 结存 / 工人 / 管理</div>
-            <div class="entry-card__text">仅限老板账号登录（拦截 logger）；流水只读；支持工人管理与入库产量、自助改密及账号管理。</div>
+            <div class="entry-card__title">手机端：首页 / 流水 / 结存 / 职工 / 管理</div>
+            <div class="entry-card__text">仅限老板账号登录（拦截 logger）；流水只读；支持职工管理与入库产量、自助改密及账号管理。</div>
             <div class="entry-card__go">进入手机端 →</div>
           </div>
         </a>
@@ -170,16 +171,16 @@
             </tr>
             <tr>
               <td class="entry-table__no">12</td>
-              <td class="entry-table__state">二期：入库工人与多规格 / 出库去向</td>
-              <td><a href="desktop.html?page=movements&open=create-in" target="_blank">入库选工人</a><a href="desktop.html?page=movements&open=create-out" target="_blank">出库填去向</a></td>
+              <td class="entry-table__state">二期：入库职工与多规格 / 出库去向</td>
+              <td><a href="desktop.html?page=movements&open=create-in" target="_blank">入库选职工</a><a href="desktop.html?page=movements&open=create-out" target="_blank">出库填去向</a></td>
               <td><a href="mobile.html?page=movements" target="_blank">手机流水卡片</a></td>
-              <td>入库必填工人（同名按 <code>#w-01/#w-02</code> 区分）且可多行增删；出库去向选填（可留空）；流水表显示「工人 / 去向」。</td>
+              <td>入库必填职工（同名按 <code>#w-01/#w-02</code> 区分）且可多行增删；出库去向选填（可留空）；流水表显示「职工 / 去向」。</td>
             </tr>
             <tr>
               <td class="entry-table__no">13</td>
-              <td class="entry-table__state">二期：工人管理与纯入库产量统计</td>
-              <td><a href="desktop.html?page=workers" target="_blank">桌面工人页</a></td>
-              <td><a href="mobile.html?page=workers" target="_blank">手机工人页</a></td>
+              <td class="entry-table__state">二期：职工管理与纯入库产量统计</td>
+              <td><a href="desktop.html?page=workers" target="_blank">桌面职工页</a></td>
+              <td><a href="mobile.html?page=workers" target="_blank">手机职工页</a></td>
               <td>支持搜索、显示已离厂、新增/改名/离厂/恢复；详情展示「仅记录入库产量，不含出库」按规格汇总与明细。</td>
             </tr>
             <tr>
@@ -191,24 +192,38 @@
             </tr>
             <tr>
               <td class="entry-table__no">15</td>
-              <td class="entry-table__state">导出到 Excel 预览（纯演示）</td>
+              <td class="entry-table__state">导出流水表（按时间段 / 纯演示）</td>
               <td><a href="desktop.html?page=movements&open=export" target="_blank">一键打开导出预览</a></td>
               <td><a href="mobile.html?page=movements&open=export" target="_blank">手机导出预览</a></td>
-              <td>桌面与手机进入同一导出预览：选择业务日期（默认北京时间当天），导出当天全部有效入出库，不受列表筛选与分页影响；展示新工作簿 <code>出入库明细-日期.xlsx</code>、工作表 <code>明细表</code>、字段映射与不写工人姓名；点「模拟导出（演示）」看结果。不联网、不读写或下载真实 Excel。</td>
+              <td>桌面「流水」与手机流水页都改为<strong>时间段</strong>导出：默认本月 1 日至今天，可起止日期选择或点「今天 / 近 7 天 / 本月 / 上月」，开始日期晚于结束日期时提示并禁用导出。预览展示时间段内全部入出库条数、文件名 <code>简易出入库表-日期.xlsx</code>（多日写成 <code>开始_至_结束</code>）、原表 10 张工作表与明细表 9 列表头（不含职工 / 创建人 / 去向）。</td>
             </tr>
             <tr>
               <td class="entry-table__no">16</td>
-              <td class="entry-table__state">三期优化：离线录入与先入后出同步</td>
-              <td><a href="desktop.html?page=sync" target="_blank">本地同步页</a><a href="desktop.html?page=movements&open=create-in&demo=offline" target="_blank">断网入库</a></td>
-              <td>—（手机端只读）</td>
-              <td>登录页支持「离线进入」；断网下入库/出库写入本地账本并提示已保存；取消「断网」开关自动按「先入后出」同步至云端，失败项支持单独重试或删除。</td>
+              <td class="entry-table__state">导出职工产量（按时间段 / 纯演示）</td>
+              <td><a href="desktop.html?page=workers&open=export-workers" target="_blank">桌面职工页导出</a></td>
+              <td><a href="mobile.html?page=workers&open=export-workers" target="_blank">手机职工页导出</a></td>
+              <td>桌面职工页顶部「导出职工产量」位于「新增职工」左侧；手机职工列表页有「导出职工产量 Excel」卡片。同样支持起止日期与四个快捷预设、日期倒挂校验；预览实时统计时间段内职工人数与入库条数，展示文件名 <code>职工产量统计-日期.xlsx</code>、Sheet 1「产量汇总」（职工 | 规格 | 数量(件) | 重量(吨)，含个人小计与全厂总计）与 Sheet 2..N 按职工拆表的明细结构。</td>
             </tr>
             <tr>
               <td class="entry-table__no">17</td>
+              <td class="entry-table__state">三期优化：离线录入与先入后出同步</td>
+              <td><a href="desktop.html?page=sync" target="_blank">本地同步页</a><a href="desktop.html?page=movements&open=create-in&demo=offline" target="_blank">断网入库</a></td>
+              <td>—（手机端只读）</td>
+              <td>登录页支持「离线进入」；断网下入库/出库写入本地账本并提示已保存；取消「断网」开关自动按「先入后出」同步至云端，失败项支持单独重试或删除；同步页展示本地数据目录路径与「打开文件夹」按钮。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">18</td>
               <td class="entry-table__state">三期优化：常用物料配置与表单体验</td>
-              <td><a href="desktop.html?page=settings" target="_blank">常用物料设置</a><a href="desktop.html?page=movements&open=create-in" target="_blank">入库工人芯片+底部增行</a><a href="desktop.html?page=movements&open=create-out" target="_blank">出库去向可空</a></td>
+              <td><a href="desktop.html?page=settings" target="_blank">常用物料设置</a><a href="desktop.html?page=movements&open=create-in" target="_blank">入库职工芯片+底部增行</a><a href="desktop.html?page=movements&open=create-out" target="_blank">出库去向可空</a></td>
               <td>—（桌面端字体+1独立放大）</td>
-              <td>「设置」支持新增规格及调整入库/出库常用物料显隐与排序（不可改名）；入库展示在厂工人快捷标签且点框即展全量下拉；增行按钮移至规格底部；保存后停留弹窗连续录入；桌面端全局字号放大一号。</td>
+              <td>「设置」支持新增规格及调整入库/出库常用物料显隐与排序（不可改名），「全部规格库」按每页 10 条客户端分页；入库展示在厂职工快捷标签、点框即展全量下拉，且不再提供快捷新建职工；增行按钮移至规格底部；保存后停留弹窗连续录入。</td>
+            </tr>
+            <tr>
+              <td class="entry-table__no">19</td>
+              <td class="entry-table__state">权限边界：录入员 / 老板</td>
+              <td><a href="desktop.html?page=workers" target="_blank">职工页(需admin)</a><a href="desktop.html?page=accounts" target="_blank">账号页(需admin)</a></td>
+              <td><a href="mobile.html?page=login" target="_blank">logger 拦截测试</a></td>
+              <td>桌面端录入员与老板都可登录；侧栏「职工」「账号」仅老板可见，录入员以 <code>?page=workers</code> 进入也会自动回退首页；入库表单只能选择在厂职工，新增职工收口到老板的职工页。</td>
             </tr>
           </tbody>
         </table>

@@ -20,7 +20,7 @@ export function MovementTable({ items, actorLabel, showActions, onEdit, onDelete
             <th>日期</th>
             <th>方向</th>
             <th>物料名称</th>
-            <th>工人 / 去向</th>
+            <th>职工 / 去向</th>
             <th className="num">数量（件）</th>
             <th className="num">重量（吨）</th>
             <th>创建人</th>

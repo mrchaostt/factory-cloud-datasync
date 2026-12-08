@@ -2,16 +2,21 @@ import { useEffect, useState } from 'react';
 import {
   WORKER_NAME_MAX_LENGTH,
   WORKER_PHONE_MAX_LENGTH,
+  validateWorkerName,
+  validateWorkerPhone,
   type Worker,
   type WorkerProductionResult
 } from '@factory-cloud-datasnyc/shared';
+import type { ExportSaveInput, ExportSaveResult } from '../../electron/bridge';
 import { useApi } from '../lib/api-context';
+import { getDesktopBridge } from '../lib/bridge';
 import { asApiError } from '../lib/errors';
 import { dateISO, formatQuantity, shortDateTime } from '../lib/format';
 import { Banner } from '../components/Banner';
 import { EmptyState, Loading } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
+import { MovementExportDialog } from '../components/MovementExportDialog';
 import { MovementTable } from '../components/MovementTable';
 import { SearchBar } from '../components/SearchBar';
 import { useToast } from '../components/Toast';
@@ -19,6 +24,15 @@ import type { PageDataProps } from './page-props';
 
 export interface WorkersPageProps extends PageDataProps {
   actorLabel(id: string): string;
+  /**
+   * 「导出职工产量表」仅对老板（boss）与管理员（admin）开放。
+   * 仅有 workers:manage 的录入员可以维护职工，但不能导出全厂职工产量。
+   */
+  canExportWorkerProduction?: boolean;
+  /** 职工主数据写操作成功后回调，外层可据此刷新离线主数据缓存 */
+  onWorkersChanged?: () => void;
+  /** 测试注入：默认真实 preload 桥；浏览器预览走标准下载 */
+  saveExport?(input: ExportSaveInput): Promise<ExportSaveResult>;
 }
 
 interface AppliedRange {
@@ -33,6 +47,12 @@ interface WorkerDialog {
   phone: string;
 }
 
+interface ListErrorState {
+  title: string;
+  message: string;
+  unauthorized: boolean;
+}
+
 function monthStartISO(): string {
   const now = new Date();
   return dateISO(new Date(now.getFullYear(), now.getMonth(), 1));
@@ -42,44 +62,64 @@ function initialRange(): AppliedRange {
   return { from: monthStartISO(), to: dateISO(new Date()) };
 }
 
+function describeError(rawError: unknown): ListErrorState {
+  const err = asApiError(rawError);
+  return {
+    title:
+      err.code === 'UNAUTHORIZED'
+        ? '登录已过期'
+        : err.code === 'NETWORK_ERROR'
+          ? '加载失败：网络不可用'
+          : '加载失败',
+    message: err.message,
+    unauthorized: err.code === 'UNAUTHORIZED'
+  };
+}
+
 export function WorkersPage({
   version,
   refreshNonce,
   onLoaded,
   onFetchState,
   onRequireLogin,
-  actorLabel
+  actorLabel,
+  canExportWorkerProduction = true,
+  onWorkersChanged,
+  saveExport
 }: WorkersPageProps) {
   const api = useApi();
   const toast = useToast();
+  const saveExportFile = saveExport ?? ((input) => getDesktopBridge().saveExport(input));
+  const [exportOpen, setExportOpen] = useState(false);
 
   const [workers, setWorkers] = useState<Worker[] | null>(null);
   const [keyword, setKeyword] = useState('');
   const [includeInactive, setIncludeInactive] = useState(false);
   const [reload, setReload] = useState(0);
-  const [listError, setListError] = useState<{
-    title: string;
-    message: string;
-    unauthorized: boolean;
-  } | null>(null);
+  const [listError, setListError] = useState<ListErrorState | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<WorkerProductionResult | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<{
-    title: string;
-    message: string;
-    unauthorized: boolean;
-  } | null>(null);
+  const [detailError, setDetailError] = useState<ListErrorState | null>(null);
   const [rangeFrom, setRangeFrom] = useState(() => monthStartISO());
   const [rangeTo, setRangeTo] = useState(() => dateISO(new Date()));
   const [applied, setApplied] = useState<AppliedRange>(() => initialRange());
+  const [rangeError, setRangeError] = useState<string | null>(null);
 
   const [dialog, setDialog] = useState<WorkerDialog | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [inactiveTarget, setInactiveTarget] = useState<Worker | null>(null);
   const [actingId, setActingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    // 权限被收回（例如老板把管理员降级为录入员）时立即关闭导出弹窗，
+    // 避免残留的打开状态在无权限账号下继续渲染导出界面。
+    if (!canExportWorkerProduction && exportOpen) {
+      setExportOpen(false);
+    }
+  }, [canExportWorkerProduction, exportOpen]);
 
   useEffect(() => {
     let active = true;
@@ -98,37 +138,26 @@ export function WorkersPage({
       })
       .catch((rawError) => {
         if (!active) return;
-        const err = asApiError(rawError);
-        setListError({
-          title:
-            err.code === 'UNAUTHORIZED'
-              ? '登录已过期'
-              : err.code === 'NETWORK_ERROR'
-                ? '加载失败：网络不可用'
-                : '加载失败',
-          message: err.message,
-          unauthorized: err.code === 'UNAUTHORIZED'
-        });
+        setListError(describeError(rawError));
         onFetchState('error');
       });
     return () => {
       active = false;
     };
-  }, [
-    api,
-    version,
-    refreshNonce,
-    keyword,
-    includeInactive,
-    reload,
-    onLoaded,
-    onFetchState
-  ]);
+  }, [api, version, refreshNonce, keyword, includeInactive, reload, onLoaded, onFetchState]);
 
   const selectedWorker = workers?.find((worker) => worker.id === selectedId) ?? null;
+  const selectedWorkerId = selectedWorker?.id ?? null;
+
+  const selectWorker = (workerId: string | null) => {
+    setSelectedId(workerId);
+    setRangeError(null);
+    setRangeFrom(applied.from);
+    setRangeTo(applied.to);
+  };
 
   useEffect(() => {
-    if (!selectedWorker) {
+    if (!selectedWorkerId) {
       setDetail(null);
       setDetailError(null);
       setDetailLoading(false);
@@ -140,7 +169,7 @@ export function WorkersPage({
     setDetailLoading(true);
     onFetchState('loading');
     api
-      .getWorkerProduction(selectedWorker.id, {
+      .getWorkerProduction(selectedWorkerId, {
         from: applied.from || undefined,
         to: applied.to || undefined
       })
@@ -153,24 +182,14 @@ export function WorkersPage({
       })
       .catch((rawError) => {
         if (!active) return;
-        const err = asApiError(rawError);
         setDetailLoading(false);
-        setDetailError({
-          title:
-            err.code === 'UNAUTHORIZED'
-              ? '登录已过期'
-              : err.code === 'NETWORK_ERROR'
-                ? '加载失败：网络不可用'
-                : '加载失败',
-          message: err.message,
-          unauthorized: err.code === 'UNAUTHORIZED'
-        });
+        setDetailError(describeError(rawError));
         onFetchState('error');
       });
     return () => {
       active = false;
     };
-  }, [api, selectedWorker, applied, version, refreshNonce, onLoaded, onFetchState]);
+  }, [api, selectedWorkerId, applied, version, refreshNonce, onLoaded, onFetchState]);
 
   const handleWriteError = (rawError: unknown) => {
     const err = asApiError(rawError);
@@ -210,16 +229,14 @@ export function WorkersPage({
     }
     const name = dialog.name.trim();
     const phone = dialog.phone.trim();
-    if (!name) {
-      setDialogError('请输入工人姓名。');
+    const nameMessage = validateWorkerName(name);
+    if (nameMessage) {
+      setDialogError(nameMessage);
       return;
     }
-    if (name.length > WORKER_NAME_MAX_LENGTH) {
-      setDialogError(`工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`);
-      return;
-    }
-    if (phone.length > WORKER_PHONE_MAX_LENGTH) {
-      setDialogError(`电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`);
+    const phoneMessage = validateWorkerPhone(phone);
+    if (phoneMessage) {
+      setDialogError(phoneMessage);
       return;
     }
     setSaving(true);
@@ -227,7 +244,7 @@ export function WorkersPage({
     try {
       if (dialog.mode === 'create') {
         const created = await api.createWorker({ name, phone: phone || null });
-        toast.show(`已新增工人「${created.name}」`, 'success');
+        toast.show(`已新增职工「${created.name}」`, 'success');
       } else if (dialog.workerId) {
         const updated = await api.updateWorker(dialog.workerId, { name, phone: phone || null });
         toast.show(`已保存「${updated.name}」的资料`, 'success');
@@ -235,6 +252,7 @@ export function WorkersPage({
       setSaving(false);
       setDialog(null);
       setReload((value) => value + 1);
+      onWorkersChanged?.();
     } catch (rawError) {
       setSaving(false);
       const err = asApiError(rawError);
@@ -256,11 +274,15 @@ export function WorkersPage({
       await api.deleteWorker(inactiveTarget.id);
       toast.show(`已将「${inactiveTarget.name}」标记为离厂`, 'success');
       if (selectedId === inactiveTarget.id) {
-        setSelectedId(null);
+        selectWorker(null);
       }
       setInactiveTarget(null);
       setReload((value) => value + 1);
+      onWorkersChanged?.();
     } catch (rawError) {
+      if (asApiError(rawError).code === 'UNAUTHORIZED') {
+        setInactiveTarget(null);
+      }
       handleWriteError(rawError);
     } finally {
       setActingId(null);
@@ -276,6 +298,7 @@ export function WorkersPage({
       const updated = await api.updateWorker(worker.id, { active: true });
       toast.show(`已将「${updated.name}」恢复在厂`, 'success');
       setReload((value) => value + 1);
+      onWorkersChanged?.();
     } catch (rawError) {
       handleWriteError(rawError);
     } finally {
@@ -284,6 +307,11 @@ export function WorkersPage({
   };
 
   const applyRange = () => {
+    if (rangeFrom && rangeTo && rangeFrom > rangeTo) {
+      setRangeError('开始日期不能晚于结束日期。');
+      return;
+    }
+    setRangeError(null);
     setApplied({
       from: rangeFrom,
       to: rangeTo
@@ -291,6 +319,7 @@ export function WorkersPage({
   };
 
   const clearRange = () => {
+    setRangeError(null);
     setRangeFrom('');
     setRangeTo('');
     setApplied({ from: '', to: '' });
@@ -311,19 +340,25 @@ export function WorkersPage({
           显示已离厂
         </label>
         <span className="page-actions__hint">
-          {workers ? `共 ${workers.length} 名工人` : '正在读取工人…'}
+          {workers ? `共 ${workers.length} 名职工` : '正在读取职工…'}
         </span>
         <span className="page-actions__spacer" />
+        {canExportWorkerProduction ? (
+          <button type="button" className="btn" onClick={() => setExportOpen(true)}>
+            <Icon name="doc" size={14} />
+            导出职工产量
+          </button>
+        ) : null}
         <button type="button" className="btn btn--primary" onClick={openCreate}>
           <Icon name="plus" size={14} />
-          新增工人
+          新增职工
         </button>
       </div>
 
       <div className="card">
         <SearchBar
           fields={['keyword']}
-          placeholder="搜索工人姓名或电话"
+          placeholder="搜索职工姓名或电话"
           onSubmit={(values) => setKeyword(values.keyword)}
           onReset={() => setKeyword('')}
         />
@@ -345,13 +380,13 @@ export function WorkersPage({
           <Loading />
         ) : workers.length === 0 ? (
           <EmptyState
-            title={listFiltered ? '没有匹配的工人' : '暂无在厂工人'}
+            title={listFiltered ? '没有匹配的职工' : '暂无在厂职工'}
             description={
               listFiltered
-                ? '试试更换关键字，或勾选「显示已离厂」查看历史工人。'
-                : '新增工人后即可在录入单据时按姓名选择。'
+                ? '试试更换关键字，或勾选「显示已离厂」查看历史职工。'
+                : '新增职工后即可在录入单据时按姓名选择。'
             }
-            action={{ label: '新增工人', onClick: openCreate }}
+            action={{ label: '新增职工', onClick: openCreate }}
           />
         ) : (
           <div className="table-wrap">
@@ -370,7 +405,7 @@ export function WorkersPage({
                   <tr
                     key={worker.id}
                     className={`worker-row${selectedId === worker.id ? ' is-selected' : ''}`}
-                    onClick={() => setSelectedId(worker.id)}
+                    onClick={() => selectWorker(worker.id)}
                   >
                     <td>
                       <div className="table__person">
@@ -396,7 +431,7 @@ export function WorkersPage({
                           aria-label={`查看产量 ${worker.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            setSelectedId(worker.id);
+                            selectWorker(worker.id);
                           }}
                         >
                           查看产量
@@ -417,6 +452,7 @@ export function WorkersPage({
                             type="button"
                             className="btn btn--sm btn--ghost"
                             aria-label={`标记离厂 ${worker.name}`}
+                            disabled={actingId !== null}
                             onClick={(event) => {
                               event.stopPropagation();
                               setInactiveTarget(worker);
@@ -429,7 +465,7 @@ export function WorkersPage({
                             type="button"
                             className="btn btn--sm"
                             aria-label={`恢复在厂 ${worker.name}`}
-                            disabled={actingId === worker.id}
+                            disabled={actingId !== null}
                             onClick={(event) => {
                               event.stopPropagation();
                               void restoreWorker(worker);
@@ -461,7 +497,7 @@ export function WorkersPage({
         width="820px"
         formMode
         dismissible
-        onClose={() => setSelectedId(null)}
+        onClose={() => selectWorker(null)}
       >
         {selectedWorker ? (
           <div className="worker-detail">
@@ -476,7 +512,10 @@ export function WorkersPage({
                   type="date"
                   value={rangeFrom}
                   aria-label="产量开始日期"
-                  onChange={(event) => setRangeFrom(event.target.value)}
+                  onChange={(event) => {
+                    setRangeFrom(event.target.value);
+                    setRangeError(null);
+                  }}
                 />
               </div>
               <div className="field">
@@ -489,7 +528,10 @@ export function WorkersPage({
                   type="date"
                   value={rangeTo}
                   aria-label="产量结束日期"
-                  onChange={(event) => setRangeTo(event.target.value)}
+                  onChange={(event) => {
+                    setRangeTo(event.target.value);
+                    setRangeError(null);
+                  }}
                 />
               </div>
               <div className="worker-filters__actions">
@@ -501,6 +543,12 @@ export function WorkersPage({
                 </button>
               </div>
             </div>
+
+            {rangeError ? (
+              <div style={{ padding: 14 }}>
+                <Banner tone="danger" title="查询区间有误" message={rangeError} />
+              </div>
+            ) : null}
 
             {detailError ? (
               <div style={{ padding: 14 }}>
@@ -543,7 +591,7 @@ export function WorkersPage({
                   </div>
                   {detail.items.length === 0 ? (
                     <EmptyState
-                      title="该工人在此区间没有入库产量记录"
+                      title="该职工在此区间没有入库产量记录"
                       description="可调整日期区间，或点击「清空筛选」查看全部历史。"
                     />
                   ) : (
@@ -593,7 +641,7 @@ export function WorkersPage({
 
       <Modal
         open={dialog !== null}
-        title={dialog?.mode === 'edit' ? '编辑工人' : '新增工人'}
+        title={dialog?.mode === 'edit' ? '编辑职工' : '新增职工'}
         headIcon="user"
         width="440px"
         formMode
@@ -630,15 +678,17 @@ export function WorkersPage({
           ) : null}
           <div className="field">
             <label className="field__label" htmlFor="worker-name">
-              <span className="req">*</span>工人姓名
+              <span className="req">*</span>职工姓名
             </label>
             <input
               id="worker-name"
               className="input"
               type="text"
               value={dialog?.name ?? ''}
+              maxLength={WORKER_NAME_MAX_LENGTH}
               autoComplete="off"
-              aria-label="工人姓名"
+              aria-label="职工姓名"
+              placeholder="请输入职工姓名"
               disabled={saving}
               onChange={(event) =>
                 setDialog((current) => (current ? { ...current, name: event.target.value } : current))
@@ -660,7 +710,7 @@ export function WorkersPage({
               maxLength={WORKER_PHONE_MAX_LENGTH}
               autoComplete="off"
               aria-label="电话号码"
-              placeholder="选填，最多 30 位"
+              placeholder={`选填，最多 ${WORKER_PHONE_MAX_LENGTH} 位`}
               disabled={saving}
               onChange={(event) =>
                 setDialog((current) => (current ? { ...current, phone: event.target.value } : current))
@@ -675,7 +725,7 @@ export function WorkersPage({
         tone="warn"
         title={`把「${inactiveTarget?.name ?? ''}」标记为离厂？`}
         message="标记离厂后，历史流水仍保留其姓名记录。"
-        note="离厂工人不会出现在录入单据的默认候选里；如需再次使用，可随时恢复在厂。"
+        note="离厂职工不会出现在录入单据的默认候选里；如需再次使用，可随时恢复在厂。"
         dismissible={actingId === null}
         onClose={() => setInactiveTarget(null)}
         footer={
@@ -698,6 +748,16 @@ export function WorkersPage({
             </button>
           </>
         }
+      />
+
+      <MovementExportDialog
+        mode="workers"
+        open={exportOpen}
+        api={api}
+        saveExport={saveExportFile}
+        canExport={canExportWorkerProduction}
+        onClose={() => setExportOpen(false)}
+        onRequireLogin={onRequireLogin}
       />
     </>
   );

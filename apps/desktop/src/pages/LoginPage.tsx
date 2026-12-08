@@ -73,7 +73,7 @@ export function LoginPage({ baseUrl, notice, onLogin, onSaveBaseUrl }: LoginPage
                 入出库管理
               </h1>
               <p className="login-brand__desc">
-                录入员登录后新增、查询、修改、删除全厂出入库流水。数据以云端为唯一来源，同一工厂共用。
+                老板与管理员登录后可查询流水与结存、维护职工与账号；录入员按授予的权限录入或查看流水。数据以云端为唯一来源，同一工厂共用。
               </p>
               <div className="login-points">
                 <div className="login-point">

@@ -16,6 +16,12 @@ import type { PageDataProps } from './page-props';
 
 export interface MovementsPageProps extends PageDataProps {
   actorLabel(id: string): string;
+  /** 是否有流水写权限（movements:write）；false 时保持纯只读视图 */
+  canWrite?: boolean;
+  /** 编辑流水；未提供时不显示编辑入口 */
+  onEdit?(record: Movement): void;
+  /** 删除流水；未提供时不显示删除入口 */
+  onDelete?(record: Movement): void;
   /** 测试注入：默认真实 preload 桥；浏览器预览走标准下载 */
   saveExport?(input: ExportSaveInput): Promise<ExportSaveResult>;
 }
@@ -35,6 +41,9 @@ export function MovementsPage({
   onFetchState,
   onRequireLogin,
   actorLabel,
+  canWrite = false,
+  onEdit,
+  onDelete,
   saveExport
 }: MovementsPageProps) {
   const api = useApi();
@@ -47,7 +56,7 @@ export function MovementsPage({
   const [exportOpen, setExportOpen] = useState(false);
   const saveExportFile = saveExport ?? ((input) => getDesktopBridge().saveExport(input));
 
-  // 工人筛选下拉：包含已离厂工人，便于按历史 workerId 回溯
+  // 职工筛选下拉：包含已离厂职工，便于按历史 workerId 回溯
   useEffect(() => {
     let active = true;
     api
@@ -129,14 +138,14 @@ export function MovementsPage({
         <span className="page-actions__spacer" />
         <button type="button" className="btn btn--sm" onClick={() => setExportOpen(true)}>
           <Icon name="doc" size={14} />
-          导出到 Excel
+          导出流水表
         </button>
       </div>
 
       <div className="card">
         <SearchBar
           fields={['keyword', 'worker', 'direction', 'from', 'to']}
-          placeholder="搜索物料 / 工人 / 去向"
+          placeholder="搜索物料 / 职工 / 去向"
           workerOptions={workers}
           onSubmit={(values) => {
             setFilters(values);
@@ -173,7 +182,27 @@ export function MovementsPage({
             }
           />
         ) : (
-          <MovementTable items={data.items} actorLabel={actorLabel} showActions={false} />
+          <MovementTable
+            items={data.items}
+            actorLabel={actorLabel}
+            showActions={canWrite && Boolean(onEdit || onDelete)}
+            onEdit={
+              canWrite && onEdit
+                ? (id) => {
+                    const record = data.items.find((item) => item.id === id);
+                    if (record) onEdit(record);
+                  }
+                : undefined
+            }
+            onDelete={
+              canWrite && onDelete
+                ? (id) => {
+                    const record = data.items.find((item) => item.id === id);
+                    if (record) onDelete(record);
+                  }
+                : undefined
+            }
+          />
         )}
 
         {data && data.total > 0 && !error ? (
@@ -182,6 +211,7 @@ export function MovementsPage({
       </div>
 
       <MovementExportDialog
+        mode="movements"
         open={exportOpen}
         api={api}
         saveExport={saveExportFile}

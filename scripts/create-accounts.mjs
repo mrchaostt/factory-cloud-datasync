@@ -4,6 +4,13 @@ import { withClient } from './lib/pg.mjs';
 
 /** 每个角色对应一组环境变量；用户名/密码/显示名一律不硬编码。旧变量名保留兼容。 */
 export const ACCOUNT_ENV = {
+  /** 老板账号唯一：可选，设置 BOSS_USERNAME 时才创建（已存在 boss 时由库层唯一索引兜底） */
+  boss: {
+    username: 'BOSS_USERNAME',
+    password: 'BOSS_PASSWORD',
+    displayName: 'BOSS_DISPLAY_NAME',
+    optional: true,
+  },
   admin: {
     username: 'ADMIN_USERNAME',
     password: 'ADMIN_PASSWORD',
@@ -22,18 +29,27 @@ export const ACCOUNT_ENV = {
   },
 };
 
+/** 与 migration / 云函数保持一致的权限口径：logger 默认流水写权限，管理角色为空数组。 */
+export const DEFAULT_LOGGER_PERMISSIONS = ['movements:write'];
+
 /** 新变量优先；未设置时回退旧变量名（VIEWER_* / EDITOR_*）。 */
 function readEnvValue(env, key, legacyKey) {
   const value = env[key];
   if (value !== undefined && value !== '') {
     return value;
   }
-  return env[legacyKey];
+  return legacyKey === undefined ? undefined : env[legacyKey];
 }
 
 export function readAccountsFromEnv(env = process.env) {
-  const accounts = Object.entries(ACCOUNT_ENV).map(([role, keys]) => {
-    const username = (readEnvValue(env, keys.username, keys.legacyUsername) ?? '').trim();
+  const accounts = [];
+  for (const [role, keys] of Object.entries(ACCOUNT_ENV)) {
+    const rawUsername = readEnvValue(env, keys.username, keys.legacyUsername);
+    // boss 可选：未配置 BOSS_USERNAME 时跳过，不影响既有 admin / logger 流程
+    if (keys.optional && (rawUsername ?? '').trim() === '') {
+      continue;
+    }
+    const username = (rawUsername ?? '').trim();
     const password = readEnvValue(env, keys.password, keys.legacyPassword) ?? '';
     const displayName =
       (readEnvValue(env, keys.displayName, keys.legacyDisplayName) ?? '').trim() || username;
@@ -51,13 +67,19 @@ export function readAccountsFromEnv(env = process.env) {
     if (displayName.length > 50) {
       throw new Error(`${keys.displayName} 不能超过 50 个字符。`);
     }
-    return { role, username, password, displayName };
-  });
+    accounts.push({
+      role,
+      username,
+      password,
+      displayName,
+      permissions: role === 'logger' ? DEFAULT_LOGGER_PERMISSIONS : [],
+    });
+  }
 
   const usernames = new Set();
   for (const account of accounts) {
     if (usernames.has(account.username)) {
-      throw new Error(`admin 与 logger 的用户名不能重复：${account.username}`);
+      throw new Error(`boss / admin / logger 的用户名不能重复：${account.username}`);
     }
     usernames.add(account.username);
   }
@@ -71,11 +93,17 @@ export async function createAccounts({ env = process.env, log = console.log } = 
     for (const account of accounts) {
       const passwordHash = await hashPassword(account.password);
       const query = await client.query(
-        `INSERT INTO users (username, password_hash, display_name, role)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO users (username, password_hash, display_name, role, permissions)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
          ON CONFLICT (username) WHERE deleted_at IS NULL DO NOTHING
          RETURNING username`,
-        [account.username, passwordHash, account.displayName, account.role],
+        [
+          account.username,
+          passwordHash,
+          account.displayName,
+          account.role,
+          JSON.stringify(account.permissions),
+        ],
       );
       const created = (query.rowCount ?? 0) > 0;
       results.push({ role: account.role, username: account.username, created });

@@ -14,7 +14,7 @@ const TABS: TabDefinition[] = [
   { key: 'home', label: '首页', icon: 'home' },
   { key: 'movements', label: '流水', icon: 'list' },
   { key: 'stock', label: '结存', icon: 'box' },
-  { key: 'workers', label: '工人', icon: 'users' },
+  { key: 'workers', label: '职工', icon: 'users' },
   { key: 'manage', label: '管理', icon: 'settings' },
 ];
 

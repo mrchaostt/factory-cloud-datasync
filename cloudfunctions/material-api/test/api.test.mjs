@@ -23,6 +23,7 @@ const PROJECT_ROOT = resolve(HERE, '../../..');
 const MIGRATIONS_DIR = join(PROJECT_ROOT, 'cloudbase/migrations');
 const DB_PASSWORD = 'factory_api_test_pw';
 const JWT_SECRET = 'integration-test-jwt-secret';
+const MOBILE_ROLE_DENIED_MESSAGE = '手机端仅限老板或管理员账号（boss / admin）登录。';
 
 async function findFreePort() {
   const server = net.createServer();
@@ -91,22 +92,30 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   const loggerHash = await hashPassword('logger-pass-1');
   const adminHash = await hashPassword('admin-pass-1');
+  const bossHash = await hashPassword('boss-pass-1');
   const users = await client.query(
-    `insert into users (username, password_hash, display_name, role, enabled)
-     values ('logger_t', $1, '王建国', 'logger', true),
-            ('admin_t', $2, '李海燕', 'admin', true),
-            ('disabled_t', $2, '停用账号', 'logger', false)
+    `insert into users (username, password_hash, display_name, role, permissions, enabled)
+     values ('boss_t', $3, '张老板', 'boss', '[]'::jsonb, true),
+            ('admin_t', $2, '李海燕', 'admin', '[]'::jsonb, true),
+            ('logger_t', $1, '王建国', 'logger', '["movements:write"]'::jsonb, true),
+            ('no_perm_t', $1, '无权限录入员', 'logger', '[]'::jsonb, true),
+            ('workers_t', $1, '职工管理员', 'logger', '["movements:write","workers:manage"]'::jsonb, true),
+            ('disabled_t', $2, '停用账号', 'logger', '["movements:write"]'::jsonb, false)
      returning id, username`,
-    [loggerHash, adminHash],
+    [loggerHash, adminHash, bossHash],
   );
   const userIds = new Map(users.rows.map((row) => [row.username, row.id]));
   const loggerId = userIds.get('logger_t');
+  const bossId = userIds.get('boss_t');
+  const adminId = userIds.get('admin_t');
+  const noPermId = userIds.get('no_perm_t');
 
   Object.assign(process.env, {
     JWT_SECRET,
   });
   const api = await import('../index.js');
-  const server = api.createServer({ store: createPgStore(client) });
+  const store = createPgStore(client);
+  const server = api.createServer({ store });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const serverAddress = server.address();
   assert.ok(serverAddress && typeof serverAddress === 'object');
@@ -133,9 +142,25 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       body = JSON.stringify(options.body);
       headers['Content-Type'] = 'application/json';
     }
-    const response = await fetch(`${base}${path}`, { method, headers, body });
+    const response = await fetch(`${options.base ?? base}${path}`, { method, headers, body });
     const text = await response.text();
     return { status: response.status, text, body: text === '' ? undefined : JSON.parse(text) };
+  }
+
+  /** 直读库内账号状态，用于校验 token_version / 启用 / 角色等落库结果。 */
+  async function userState(userId) {
+    const { rows } = await client.query(
+      `select username, display_name, role, enabled, permissions, token_version, deleted_at, password_hash
+         from users
+        where id = $1`,
+      [userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** 解析 JWT payload（仅测试用，不校验签名）。 */
+  function tokenPayload(token) {
+    return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
   }
 
   async function login(username, password) {
@@ -191,17 +216,22 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   let loggerToken;
   let adminToken;
+  let bossToken;
   let defaultWorkerId;
 
-  await t.test('登录：复用 scrypt 格式，签发 30 天 JWT', async () => {
+  await t.test('登录：复用 scrypt 格式，签发 30 天 JWT，返回 role 与 permissions', async () => {
     const result = await request('POST', '/auth/login', {
       body: { username: 'logger_t', password: 'logger-pass-1' },
     });
     assert.equal(result.status, 200);
     loggerToken = result.body.data.token;
-    assert.equal(result.body.data.user.id, loggerId);
-    assert.equal(result.body.data.user.displayName, '王建国');
-    assert.equal(result.body.data.user.role, 'logger');
+    assert.deepEqual(result.body.data.user, {
+      id: loggerId,
+      username: 'logger_t',
+      displayName: '王建国',
+      role: 'logger',
+      permissions: ['movements:write'],
+    });
 
     const payload = JSON.parse(Buffer.from(loggerToken.split('.')[1], 'base64url').toString('utf8'));
     assert.equal(payload.sub, loggerId);
@@ -210,7 +240,32 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const authRes = await request('GET', '/movements', { token: loggerToken });
     assert.equal(authRes.status, 200);
 
+    // /auth/me 与登录返回同一口径（供客户端刷新会话用）
+    const me = await request('GET', '/auth/me', { token: loggerToken });
+    assert.equal(me.status, 200, me.text);
+    assert.deepEqual(me.body.data, result.body.data.user);
+
     adminToken = await login('admin_t', 'admin-pass-1');
+    bossToken = await login('boss_t', 'boss-pass-1');
+
+    const bossLogin = await request('POST', '/auth/login', {
+      body: { username: 'boss_t', password: 'boss-pass-1' },
+    });
+    assert.equal(bossLogin.status, 200, bossLogin.text);
+    assert.deepEqual(bossLogin.body.data.user, {
+      id: bossId,
+      username: 'boss_t',
+      displayName: '张老板',
+      role: 'boss',
+      permissions: [],
+    });
+
+    const adminLogin = await request('POST', '/auth/login', {
+      body: { username: 'admin_t', password: 'admin-pass-1' },
+    });
+    assert.equal(adminLogin.status, 200, adminLogin.text);
+    assert.deepEqual(adminLogin.body.data.user.permissions, []);
+    assert.equal(adminLogin.body.data.user.username, 'admin_t');
 
     for (const [username, password] of [
       ['logger_t', 'wrong-pass'],
@@ -261,28 +316,34 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(forgedRes.status, 401);
 
     const material = await createMaterial('鉴权用物料');
-    const adminCreate = await createMovement(adminToken, {
-      direction: 'in',
-      occurredOn: day.m10,
-      materialId: material.id,
-      quantity: '1',
-      weightKg: '1',
-    });
-    assert.equal(adminCreate.status, 403);
-    assert.equal(adminCreate.body.error.code, 'FORBIDDEN');
+    // boss / admin 隐含全部业务权限：桌面端写入口放行（用空 body / 不存在 id 判定已过权限门禁）
+    for (const [label, token] of [['boss', bossToken], ['admin', adminToken]]) {
+      const write = await request('POST', '/movements', { token, body: {} });
+      assert.equal(write.status, 400, `${label} 新增流水应过权限门禁：${write.text}`);
+      assert.equal(write.body.error.code, 'VALIDATION_ERROR');
+      const patched = await request('PATCH', '/movements/not-a-uuid', {
+        token,
+        body: { quantity: '2' },
+      });
+      assert.equal(patched.status, 404, `${label} 修改流水应过权限门禁：${patched.text}`);
+      const deleted = await request('DELETE', '/movements/not-a-uuid', { token });
+      assert.equal(deleted.status, 404, `${label} 删除流水应过权限门禁：${deleted.text}`);
+    }
 
-    const adminPatch = await request('PATCH', '/movements/00000000-0000-4000-8000-000000000000', {
-      token: adminToken,
-      body: { quantity: '2' },
-    });
-    assert.equal(adminPatch.status, 403);
+    // 没有 movements:write 的录入员：权限门禁先于字段校验，一律 403
+    const noPermToken = await login('no_perm_t', 'logger-pass-1');
+    for (const [method, path, body] of [
+      ['POST', '/movements', {}],
+      ['POST', '/movements/batch', {}],
+      ['PATCH', '/movements/not-a-uuid', { quantity: '1' }],
+      ['DELETE', '/movements/not-a-uuid', undefined],
+    ]) {
+      const denied = await request(method, path, { token: noPermToken, body });
+      assert.equal(denied.status, 403, `${method} ${path}：${denied.text}`);
+      assert.equal(denied.body.error.code, 'FORBIDDEN');
+    }
 
-    const adminDelete = await request('DELETE', '/movements/00000000-0000-4000-8000-000000000000', {
-      token: adminToken,
-    });
-    assert.equal(adminDelete.status, 403);
-
-    // 老板（admin）与录入员均可新增物料规格（供「设置 → 常用物料管理」使用）
+    // 老板与录入员均可新增物料规格（供「设置 → 常用物料管理」使用）
     const adminMaterial = await request('POST', '/materials', {
       token: adminToken,
       body: { name: '老板新建物料' },
@@ -297,13 +358,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(adminStats.status, 200);
   });
 
-  await t.test('手机端限制：logger 登录与访问均 403，admin 正常放行', async () => {
+  await t.test('手机端限制：logger 登录与写操作 403，boss/admin 放行且流水仍只读', async () => {
     const loggerMobileLogin = await request('POST', '/auth/login', {
       body: { username: 'logger_t', password: 'logger-pass-1', client: 'MOBILE' },
     });
     assert.equal(loggerMobileLogin.status, 403);
     assert.equal(loggerMobileLogin.body.error.code, 'FORBIDDEN');
-    assert.equal(loggerMobileLogin.body.error.message, '手机端仅限老板账号（admin）登录。');
+    assert.equal(loggerMobileLogin.body.error.message, MOBILE_ROLE_DENIED_MESSAGE);
 
     // 只带请求头（值为任意大小写）同样拦截
     const headerOnly = await request('POST', '/auth/login', {
@@ -312,6 +373,12 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(headerOnly.status, 403);
     assert.equal(headerOnly.body.error.code, 'FORBIDDEN');
+
+    // 带 workers:manage 的 logger 也不能登录手机端：手机端只按角色判定
+    const workersMobileLogin = await request('POST', '/auth/login', {
+      body: { username: 'workers_t', password: 'logger-pass-1', client: 'mobile' },
+    });
+    assert.equal(workersMobileLogin.status, 403);
 
     const loggerMobileAccess = await request('GET', '/workers', {
       token: loggerToken,
@@ -327,23 +394,409 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(loggerDesktopAccess.status, 200);
 
-    const adminMobileLogin = await request('POST', '/auth/login', {
+    for (const [label, username, password] of [
+      ['admin', 'admin_t', 'admin-pass-1'],
+      ['boss', 'boss_t', 'boss-pass-1'],
+    ]) {
+      const mobileLogin = await request('POST', '/auth/login', {
+        headers: { 'X-Client-Type': 'mobile' },
+        body: { username, password },
+      });
+      assert.equal(mobileLogin.status, 200, `${label} 手机端登录：${mobileLogin.text}`);
+      assert.equal(mobileLogin.body.data.user.role, label);
+      const mobileToken = mobileLogin.body.data.token;
+
+      const mobileAccess = await request('GET', '/workers', {
+        token: mobileToken,
+        headers: { 'x-client-type': 'mobile' },
+      });
+      assert.equal(mobileAccess.status, 200, `${label} 手机端读职工：${mobileAccess.text}`);
+      const mobileUsers = await request('GET', '/users', {
+        token: mobileToken,
+        headers: { 'x-client-type': 'mobile' },
+      });
+      assert.equal(mobileUsers.status, 200, `${label} 手机端读账号：${mobileUsers.text}`);
+
+      // 手机端流水严格只读：即使 boss / admin 具备 movements:write 也一律 403
+      const mobileWrite = await request('POST', '/movements', {
+        token: mobileToken,
+        headers: { 'x-client-type': 'mobile' },
+        body: {
+          direction: 'in',
+          occurredOn: day.m10,
+          materialId: '00000000-0000-4000-8000-000000000000',
+          workerId: '00000000-0000-4000-8000-000000000000',
+          quantity: '1',
+          weightKg: '1',
+        },
+      });
+      assert.equal(mobileWrite.status, 403, `${label} 手机端写流水：${mobileWrite.text}`);
+      assert.equal(mobileWrite.body.error.code, 'FORBIDDEN');
+      assert.match(mobileWrite.body.error.message, /手机端/);
+
+      const mobilePatch = await request('PATCH', '/movements/00000000-0000-4000-8000-000000000000', {
+        token: mobileToken,
+        headers: { 'x-client-type': 'mobile' },
+        body: { quantity: '2' },
+      });
+      assert.equal(mobilePatch.status, 403, `${label} 手机端改流水：${mobilePatch.text}`);
+      const mobileDelete = await request('DELETE', '/movements/00000000-0000-4000-8000-000000000000', {
+        token: mobileToken,
+        headers: { 'x-client-type': 'mobile' },
+      });
+      assert.equal(mobileDelete.status, 403, `${label} 手机端删流水：${mobileDelete.text}`);
+    }
+  });
+
+  await t.test('B1：手机端 JWT 不带请求头也禁止全部写接口，桌面 JWT 带 body.client=mobile 同样拒绝', async () => {
+    const mobileLogin = await request('POST', '/auth/login', {
       headers: { 'X-Client-Type': 'mobile' },
-      body: { username: 'admin_t', password: 'admin-pass-1' },
+      body: { username: 'boss_t', password: 'boss-pass-1' },
     });
-    assert.equal(adminMobileLogin.status, 200, adminMobileLogin.text);
-    assert.equal(adminMobileLogin.body.data.user.role, 'admin');
-    const adminMobileToken = adminMobileLogin.body.data.token;
-    const adminMobileAccess = await request('GET', '/workers', {
-      token: adminMobileToken,
-      headers: { 'x-client-type': 'mobile' },
+    assert.equal(mobileLogin.status, 200, mobileLogin.text);
+    const mobileToken = mobileLogin.body.data.token;
+    const mobilePayload = JSON.parse(
+      Buffer.from(mobileToken.split('.')[1], 'base64url').toString('utf8'),
+    );
+    assert.equal(mobilePayload.client, 'mobile');
+    assert.equal(typeof mobilePayload.tv, 'number');
+
+    const unknownId = '00000000-0000-4000-8000-000000000000';
+    const movementBody = {
+      direction: 'in',
+      occurredOn: day.m10,
+      materialId: unknownId,
+      workerId: unknownId,
+      quantity: '1',
+      weightKg: '1',
+    };
+    const batchBody = {
+      ...movementBody,
+      items: [{ materialId: unknownId, quantity: '1', weightKg: '1' }],
+    };
+
+    // 不带任何 X-Client-Type 请求头，仅凭 JWT 内的 client=mobile 就应拦截全部 6 个写入口
+    const mobileWrites = [
+      ['POST', '/movements', movementBody],
+      ['POST', '/movements/batch', batchBody],
+      ['PATCH', `/movements/${unknownId}`, { quantity: '2' }],
+      ['DELETE', `/movements/${unknownId}`, undefined],
+      ['POST', '/materials', { name: '手机端不应新增' }],
+      ['PUT', '/materials/quick-config', { direction: 'in', materialIds: [] }],
+    ];
+    for (const [method, path, body] of mobileWrites) {
+      const denied = await request(method, path, { token: mobileToken, body });
+      assert.equal(denied.status, 403, `${method} ${path}（无请求头）：${denied.text}`);
+      assert.equal(denied.body.error.code, 'FORBIDDEN');
+      assert.match(denied.body.error.message, /手机端/);
+    }
+
+    // 桌面端 JWT 显式声明 body.client=mobile 同样收紧，不能靠伪造 body 字段绕过
+    const desktopClaims = [
+      ['POST', '/movements', movementBody],
+      ['POST', '/movements/batch', batchBody],
+      ['PATCH', `/movements/${unknownId}`, { quantity: '2' }],
+      ['DELETE', `/movements/${unknownId}`, {}],
+      ['POST', '/materials', { name: '桌面伪造手机端' }],
+      ['PUT', '/materials/quick-config', { direction: 'in', materialIds: [] }],
+    ];
+    for (const [method, path, body] of desktopClaims) {
+      const denied = await request(method, path, {
+        token: bossToken,
+        body: { ...body, client: 'mobile' },
+      });
+      assert.equal(denied.status, 403, `${method} ${path}（body.client=mobile）：${denied.text}`);
+      assert.equal(denied.body.error.code, 'FORBIDDEN');
+    }
+
+    // 桌面端 JWT 改用请求头 X-Client-Type: mobile 同样收紧（两种来源都不可绕过）
+    for (const [method, path, body] of [
+      ['POST', '/movements', movementBody],
+      ['DELETE', `/movements/${unknownId}`, undefined],
+      ['POST', '/materials', { name: '桌面伪造请求头' }],
+      ['PUT', '/materials/quick-config', { direction: 'in', materialIds: [] }],
+    ]) {
+      const denied = await request(method, path, {
+        token: bossToken,
+        headers: { 'X-Client-Type': 'mobile' },
+        body,
+      });
+      assert.equal(denied.status, 403, `${method} ${path}（X-Client-Type）：${denied.text}`);
+      assert.equal(denied.body.error.code, 'FORBIDDEN');
+    }
+
+    // 手机端签发的 token 仍可读（只读边界只收紧写接口）
+    for (const path of ['/movements', '/stock', '/materials', '/workers', '/materials/quick?direction=in']) {
+      const read = await request('GET', path, { token: mobileToken });
+      assert.equal(read.status, 200, `手机端读取 ${path}：${read.text}`);
+    }
+
+    // 企业老板在桌面端只有显式声明 mobile 才被收紧；手机端 token 即使带 desktop 头也不能写
+    const mobileTokenWithDesktopHeader = await request('POST', '/movements', {
+      token: mobileToken,
+      headers: { 'X-Client-Type': 'desktop' },
+      body: movementBody,
     });
-    assert.equal(adminMobileAccess.status, 200);
-    const adminMobileUsers = await request('GET', '/users', {
-      token: adminMobileToken,
-      headers: { 'x-client-type': 'mobile' },
+    assert.equal(mobileTokenWithDesktopHeader.status, 403, mobileTokenWithDesktopHeader.text);
+
+    // 桌面端 boss 不带 mobile 声明时写入口仍然放行（空 body 落到字段校验 400）
+    const desktopAllowed = await request('POST', '/movements', { token: bossToken, body: {} });
+    assert.equal(desktopAllowed.status, 400, desktopAllowed.text);
+  });
+
+  await t.test('B2：账号写操作在 SQL 事务内锁行重验 actor（降级/停用/改密后旧会话不能写入）', async () => {
+    // 直连 store 并传入「鉴权时读到的」actor 凭据，模拟鉴权与写入之间 actor 状态被改写：
+    // 单条 data-modifying CTE 内 `for update` 锁行后重验，任何不一致都返回拒绝状态且不落任何写。
+    async function stateOf(userId) {
+      return userState(userId);
+    }
+
+    const actorOf = async (userId) => {
+      const row = await stateOf(userId);
+      return { id: userId, tokenVersion: Number(row.token_version) };
+    };
+
+    const target = await client.query(
+      `insert into users (username, password_hash, display_name, role, permissions)
+       values ('b2_target', $1, 'B2目标账号', 'logger', '["movements:write"]'::jsonb)
+       returning id`,
+      [loggerHash],
+    );
+    const targetId = target.rows[0].id;
+
+    // 1) 角色降级：actor 在鉴权时是 admin，写入前已被降为 logger → actor_forbidden
+    const tempAdmin = await client.query(
+      `insert into users (username, password_hash, display_name, role, permissions)
+       values ('b2_temp_admin', $1, 'B2临时管理员', 'admin', '[]'::jsonb)
+       returning id`,
+      [adminHash],
+    );
+    const tempAdminId = tempAdmin.rows[0].id;
+    const demotedActor = await actorOf(tempAdminId);
+    await client.query('update users set role = $2 where id = $1', [tempAdminId, 'logger']);
+
+    for (const call of [
+      () =>
+        store.createUser({
+          actor: demotedActor,
+          username: 'b2_should_not_exist',
+          displayName: '不该创建',
+          role: 'logger',
+          permissions: ['movements:write'],
+          passwordHash: loggerHash,
+        }),
+      () =>
+        store.updateUser({
+          actor: demotedActor,
+          userId: targetId,
+          displayName: '不该改名',
+        }),
+      () => store.deleteUser({ actor: demotedActor, userId: targetId }),
+      () =>
+        store.resetUserPassword({
+          actor: demotedActor,
+          userId: targetId,
+          passwordHash: adminHash,
+        }),
+    ]) {
+      const result = await call();
+      assert.equal(result.status, 'actor_forbidden', JSON.stringify(result));
+    }
+    const afterDemote = await stateOf(targetId);
+    assert.equal(afterDemote.display_name, 'B2目标账号', '降级 actor 不得写入目标账号');
+    assert.equal(afterDemote.password_hash, loggerHash, '降级 actor 不得重置目标密码');
+    assert.equal(afterDemote.deleted_at, null);
+    const ghost = await client.query("select id from users where username = 'b2_should_not_exist'");
+    assert.equal(ghost.rowCount, 0, '降级 actor 不得新增账号');
+
+    // 恢复为 admin，供后续停用 / token_version 用例复用
+    await client.query('update users set role = $2 where id = $1', [tempAdminId, 'admin']);
+
+    // 2) 停用：actor 鉴权后被停用（但 token_version 尚未变化）→ actor_unauthorized
+    const disabledActor = await actorOf(tempAdminId);
+    await client.query('update users set enabled = false where id = $1', [tempAdminId]);
+    for (const result of [
+      await store.updateUser({ actor: disabledActor, userId: targetId, displayName: '停用越权' }),
+      await store.deleteUser({ actor: disabledActor, userId: targetId }),
+      await store.resetUserPassword({
+        actor: disabledActor,
+        userId: targetId,
+        passwordHash: adminHash,
+      }),
+      await store.createUser({
+        actor: disabledActor,
+        username: 'b2_disabled_actor',
+        displayName: '停用越权',
+        role: 'logger',
+        permissions: ['movements:write'],
+        passwordHash: loggerHash,
+      }),
+    ]) {
+      assert.equal(result.status, 'actor_unauthorized', JSON.stringify(result));
+    }
+    await client.query('update users set enabled = true where id = $1', [tempAdminId]);
+
+    // 3) token_version 已推进（改密/重置/停用后自增）：旧版本凭据一律 actor_unauthorized
+    const staleActor = await actorOf(tempAdminId);
+    await client.query('update users set token_version = token_version + 1 where id = $1', [
+      tempAdminId,
+    ]);
+    for (const result of [
+      await store.updateUser({ actor: staleActor, userId: targetId, displayName: '版本越权' }),
+      await store.deleteUser({ actor: staleActor, userId: targetId }),
+      await store.resetUserPassword({
+        actor: staleActor,
+        userId: targetId,
+        passwordHash: adminHash,
+      }),
+      await store.createUser({
+        actor: staleActor,
+        username: 'b2_stale_actor',
+        displayName: '版本越权',
+        role: 'logger',
+        permissions: ['movements:write'],
+        passwordHash: loggerHash,
+      }),
+    ]) {
+      assert.equal(result.status, 'actor_unauthorized', JSON.stringify(result));
+    }
+
+    // 4) 已删除 actor：软删后旧凭据同样 actor_unauthorized
+    const currentAdminActor = await actorOf(tempAdminId);
+    await client.query(
+      'update users set deleted_at = now(), enabled = false, token_version = token_version + 1 where id = $1',
+      [tempAdminId],
+    );
+    const deletedActorResult = await store.updateUser({
+      actor: currentAdminActor,
+      userId: targetId,
+      displayName: '删除越权',
     });
-    assert.equal(adminMobileUsers.status, 200);
+    assert.equal(deletedActorResult.status, 'actor_unauthorized');
+
+    // 5) 非法 actor 凭据（缺 tokenVersion / 非法 uuid）直接拒绝，不执行任何 SQL 写入
+    for (const badActor of [null, {}, { id: targetId }, { id: 'not-a-uuid', tokenVersion: 1 }]) {
+      const result = await store.updateUser({
+        actor: badActor,
+        userId: targetId,
+        displayName: '非法凭据',
+      });
+      assert.equal(result.status, 'actor_unauthorized', JSON.stringify(badActor));
+    }
+
+    // 6) 有效 actor 仍可正常写入（对照组，证明上面不是 SQL 本身失败）
+    const validActor = await client.query(
+      `insert into users (username, password_hash, display_name, role, permissions)
+       values ('b2_valid_admin', $1, 'B2有效管理员', 'admin', '[]'::jsonb)
+       returning id, token_version`,
+      [adminHash],
+    );
+    const renamed = await store.updateUser({
+      actor: { id: validActor.rows[0].id, tokenVersion: Number(validActor.rows[0].token_version) },
+      userId: targetId,
+      displayName: 'B2已改名',
+    });
+    assert.equal(renamed.status, 'ok', JSON.stringify(renamed));
+    assert.equal(renamed.row.display_name, 'B2已改名');
+
+    // 7) HTTP 端到端：鉴权通过后、写事务前 actor 被降级/停用/推进版本，写请求必须 403/401。
+    //    用代理 store 在真正调用写方法前改写 actor 行，精确复现「鉴权与写入之间」的时间窗。
+    const raceScenarios = [
+      {
+        label: '降级为录入员',
+        username: 'b2_race_demoted',
+        expectedStatus: 403,
+        expectedCode: 'FORBIDDEN',
+        mutate: async (actorId) => {
+          await client.query(
+            `update users set role = 'logger', permissions = '[]'::jsonb where id = $1`,
+            [actorId],
+          );
+        },
+      },
+      {
+        label: '停用',
+        username: 'b2_race_disabled',
+        expectedStatus: 401,
+        expectedCode: 'UNAUTHORIZED',
+        mutate: async (actorId) => {
+          await client.query('update users set enabled = false where id = $1', [actorId]);
+        },
+      },
+      {
+        label: 'token_version 推进',
+        username: 'b2_race_versioned',
+        expectedStatus: 401,
+        expectedCode: 'UNAUTHORIZED',
+        mutate: async (actorId) => {
+          await client.query('update users set token_version = token_version + 1 where id = $1', [
+            actorId,
+          ]);
+        },
+      },
+    ];
+    for (const scenario of raceScenarios) {
+      const createdAdmin = await request('POST', '/users', {
+        token: bossToken,
+        body: {
+          username: scenario.username,
+          displayName: `B2竞态${scenario.label}`,
+          role: 'admin',
+          password: 'b2-race-pass',
+        },
+      });
+      assert.equal(createdAdmin.status, 201, createdAdmin.text);
+      const raceActorId = createdAdmin.body.data.id;
+      const raceToken = await login(scenario.username, 'b2-race-pass');
+
+      let fired = false;
+      const raceStore = new Proxy(store, {
+        get(target, prop) {
+          if (prop === 'updateUser') {
+            return async (...args) => {
+              if (!fired) {
+                fired = true;
+                await scenario.mutate(raceActorId);
+              }
+              return target.updateUser(...args);
+            };
+          }
+          const value = target[prop];
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const raceServer = api.createServer({ store: raceStore });
+      await new Promise((ok) => raceServer.listen(0, '127.0.0.1', ok));
+      const raceAddress = raceServer.address();
+      assert.ok(raceAddress && typeof raceAddress === 'object');
+      const raceBase = `http://127.0.0.1:${raceAddress.port}`;
+      try {
+        const denied = await request('PATCH', `/users/${targetId}`, {
+          base: raceBase,
+          token: raceToken,
+          body: { displayName: `竞态写入-${scenario.label}` },
+        });
+        assert.equal(denied.status, scenario.expectedStatus, `${scenario.label}：${denied.text}`);
+        assert.equal(denied.body.error.code, scenario.expectedCode, scenario.label);
+        assert.equal(fired, true, `${scenario.label}：竞态改写必须发生在写事务之前`);
+      } finally {
+        raceServer.closeIdleConnections();
+        await new Promise((ok) => raceServer.close(() => ok()));
+      }
+
+      // 该次写入没有落库：目标显示名仍是上一次有效写入的值
+      const targetAfterRace = await stateOf(targetId);
+      assert.equal(targetAfterRace.display_name, 'B2已改名', scenario.label);
+
+      // 用仍有权限的 boss 清理该竞态账号（降级/停用后的账号都可删除）
+      const removedAdmin = await request('DELETE', `/users/${raceActorId}`, { token: bossToken });
+      assert.equal(removedAdmin.status, 200, removedAdmin.text);
+    }
+
+    // 清理
+    await client.query('delete from users where id = any($1::uuid[])', [
+      [targetId, tempAdminId, validActor.rows[0].id],
+    ]);
   });
 
   const materials = {};
@@ -389,9 +842,16 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
   const workers = {};
 
-  await t.test('工人主数据：重名允许、姓名/电话 trim、软删离厂、admin 可写', async () => {
-    const created = await request('POST', '/workers', {
+  await t.test('职工主数据：重名允许、姓名/电话 trim、软删离厂、仅老板（admin）可写', async () => {
+    const loggerCreate = await request('POST', '/workers', {
       token: loggerToken,
+      body: { name: '录入员越权' },
+    });
+    assert.equal(loggerCreate.status, 403, loggerCreate.text);
+    assert.equal(loggerCreate.body.error.code, 'FORBIDDEN');
+
+    const created = await request('POST', '/workers', {
+      token: adminToken,
       body: { name: '  王师傅  ', phone: '  13800138000  ' },
     });
     assert.equal(created.status, 201, created.text);
@@ -402,6 +862,16 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(workers.main.deactivatedAt, null);
     assert.match(workers.main.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     assert.match(workers.main.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    const loggerUpdate = await request('PATCH', `/workers/${workers.main.id}`, {
+      token: loggerToken,
+      body: { name: '越权改名' },
+    });
+    assert.equal(loggerUpdate.status, 403, loggerUpdate.text);
+    const loggerDelete = await request('DELETE', `/workers/${workers.main.id}`, {
+      token: loggerToken,
+    });
+    assert.equal(loggerDelete.status, 403, loggerDelete.text);
 
     const adminCreated = await request('POST', '/workers', {
       token: adminToken,
@@ -414,19 +884,19 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(workers.second.phone, null);
 
     const blankPhone = await request('POST', '/workers', {
-      token: loggerToken,
+      token: adminToken,
       body: { name: '电话空白', phone: '   ' },
     });
     assert.equal(blankPhone.status, 201, blankPhone.text);
     assert.equal(blankPhone.body.data.phone, null);
     const blankPhoneDeleted = await request('DELETE', `/workers/${blankPhone.body.data.id}`, {
-      token: loggerToken,
+      token: adminToken,
     });
     assert.equal(blankPhoneDeleted.status, 200);
 
-    // 工人允许重名：同名再建一条也成功
+    // 职工允许重名：同名再建一条也成功
     const duplicated = await request('POST', '/workers', {
-      token: loggerToken,
+      token: adminToken,
       body: { name: '王师傅' },
     });
     assert.equal(duplicated.status, 201, duplicated.text);
@@ -435,12 +905,12 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.notEqual(workers.duplicate.id, workers.main.id);
 
     workers.temp = (
-      await request('POST', '/workers', { token: loggerToken, body: { name: '临时工人' } })
+      await request('POST', '/workers', { token: adminToken, body: { name: '临时职工' } })
     ).body.data;
 
     for (const badName of ['', '   ', 'x'.repeat(51), 42, null]) {
-      const bad = await request('POST', '/workers', { token: loggerToken, body: { name: badName } });
-      assert.equal(bad.status, 400, `应拒绝工人姓名：${String(badName)}`);
+      const bad = await request('POST', '/workers', { token: adminToken, body: { name: badName } });
+      assert.equal(bad.status, 400, `应拒绝职工姓名：${String(badName)}`);
       assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
       assert.equal(bad.body.error.details.field, 'name');
     }
@@ -494,7 +964,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 停用离厂 + 复职
     const deactivated = await request('PATCH', `/workers/${workers.second.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: { active: false },
     });
     assert.equal(deactivated.status, 200, deactivated.text);
@@ -513,7 +983,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.ok(inactiveRow.deactivatedAt);
 
     const reactivated = await request('PATCH', `/workers/${workers.second.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: { active: true },
     });
     assert.equal(reactivated.status, 200, reactivated.text);
@@ -521,7 +991,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(reactivated.body.data.deactivatedAt, null);
 
     // 软删除：保留记录但离厂，列表默认排除；历史流水不受影响
-    const deleted = await request('DELETE', `/workers/${workers.temp.id}`, { token: loggerToken });
+    const deleted = await request('DELETE', `/workers/${workers.temp.id}`, { token: adminToken });
     assert.equal(deleted.status, 200, deleted.text);
     assert.equal(deleted.body.data, null);
     const afterDelete = await request('GET', '/workers?includeInactive=true', { token: loggerToken });
@@ -534,45 +1004,45 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
 
     // 二次删除仍视为记录存在（幂等），未知 id 才是 404
     const deleteAgain = await request('DELETE', `/workers/${workers.temp.id}`, {
-      token: loggerToken,
+      token: adminToken,
     });
     assert.equal(deleteAgain.status, 200);
     for (const method of ['PATCH', 'DELETE']) {
       const missing = await request(method, '/workers/11111111-1111-4111-8111-111111111111', {
-        token: loggerToken,
+        token: adminToken,
         body: method === 'PATCH' ? { name: '未知' } : undefined,
       });
       assert.equal(missing.status, 404);
       assert.equal(missing.body.error.code, 'NOT_FOUND');
     }
-    const badId = await request('DELETE', '/workers/not-a-uuid', { token: loggerToken });
+    const badId = await request('DELETE', '/workers/not-a-uuid', { token: adminToken });
     assert.equal(badId.status, 404);
     const badNamePatch = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: { name: '   ' },
     });
     assert.equal(badNamePatch.status, 400);
     const emptyPatch = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: {},
     });
     assert.equal(emptyPatch.status, 400);
     const badActive = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: { active: 'false' },
     });
     assert.equal(badActive.status, 400);
 
     for (const badPhone of ['x'.repeat(31), 42, true]) {
       const badCreatePhone = await request('POST', '/workers', {
-        token: loggerToken,
+        token: adminToken,
         body: { name: '电话非法', phone: badPhone },
       });
-      assert.equal(badCreatePhone.status, 400, `应拒绝工人电话：${String(badPhone)}`);
+      assert.equal(badCreatePhone.status, 400, `应拒绝职工电话：${String(badPhone)}`);
       assert.equal(badCreatePhone.body.error.details.field, 'phone');
     }
     const badPhonePatch = await request('PATCH', `/workers/${workers.main.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: { phone: 'x'.repeat(31) },
     });
     assert.equal(badPhonePatch.status, 400);
@@ -1300,12 +1770,12 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(stock.balanceWeight, '0.001');
   });
 
-  await t.test('流水批量录入、按工人筛选与快照保留、工人产量统计', async () => {
+  await t.test('流水批量录入、按职工筛选与快照保留、职工产量统计', async () => {
     const prodWorker = (
-      await request('POST', '/workers', { token: loggerToken, body: { name: '赵产量' } })
+      await request('POST', '/workers', { token: adminToken, body: { name: '赵产量' } })
     ).body.data;
     const otherWorker = (
-      await request('POST', '/workers', { token: loggerToken, body: { name: '钱辅助' } })
+      await request('POST', '/workers', { token: adminToken, body: { name: '钱辅助' } })
     ).body.data;
     const matA = await createMaterial('产量规格A');
     const matB = await createMaterial('产量规格B');
@@ -1415,7 +1885,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal((await stockOf(matA.id)).balanceQty, '11.000');
     assert.equal((await stockOf(matB.id)).balanceQty, '5.000');
 
-    // admin 不能批量录入
+    // boss / admin 隐含 movements:write，可批量录入
     const adminBatch = await request('POST', '/movements/batch', {
       token: adminToken,
       body: {
@@ -1425,7 +1895,45 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
         items: [{ materialId: matA.id, quantity: '1', weightKg: '1' }],
       },
     });
-    assert.equal(adminBatch.status, 403);
+    assert.equal(adminBatch.status, 201, adminBatch.text);
+    assert.equal((await request('DELETE', `/movements/${adminBatch.body.data[0].id}`, {
+      token: adminToken,
+    })).status, 200);
+
+    // 没有 movements:write 的录入员：单条/批量/改/删 一律 403
+    const noPermToken = await login('no_perm_t', 'logger-pass-1');
+    const noPermSingle = await request('POST', '/movements', {
+      token: noPermToken,
+      body: {
+        direction: 'in',
+        occurredOn: day.m1,
+        materialId: matA.id,
+        workerId: prodWorker.id,
+        quantity: '1',
+        weightKg: '1',
+      },
+    });
+    assert.equal(noPermSingle.status, 403, noPermSingle.text);
+    assert.equal(noPermSingle.body.error.code, 'FORBIDDEN');
+    const noPermBatch = await request('POST', '/movements/batch', {
+      token: noPermToken,
+      body: {
+        direction: 'in',
+        occurredOn: day.m1,
+        workerId: prodWorker.id,
+        items: [{ materialId: matA.id, quantity: '1', weightKg: '1' }],
+      },
+    });
+    assert.equal(noPermBatch.status, 403, noPermBatch.text);
+    const noPermPatch = await request('PATCH', `/movements/${batchIn.body.data[0].id}`, {
+      token: noPermToken,
+      body: { quantity: '1' },
+    });
+    assert.equal(noPermPatch.status, 403, noPermPatch.text);
+    const noPermDelete = await request('DELETE', `/movements/${batchIn.body.data[0].id}`, {
+      token: noPermToken,
+    });
+    assert.equal(noPermDelete.status, 403, noPermDelete.text);
 
     // GET /movements 按 workerId、工人名与出库去向 keyword 查询
     const byWorkerId = await request('GET', `/movements?workerId=${prodWorker.id}`, { token: loggerToken });
@@ -1454,13 +1962,13 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const badWorkerIdQuery = await request('GET', '/movements?workerId=not-a-uuid', { token: loggerToken });
     assert.equal(badWorkerIdQuery.status, 400);
 
-    // 工人改名并离厂：历史流水快照不变，离厂后仍可查历史产量
+    // 职工改名并离厂：历史流水快照不变，离厂后仍可查历史产量
     const renamed = await request('PATCH', `/workers/${prodWorker.id}`, {
-      token: loggerToken,
+      token: adminToken,
       body: { name: '赵产量新名' },
     });
     assert.equal(renamed.status, 200);
-    const deactivated = await request('DELETE', `/workers/${prodWorker.id}`, { token: loggerToken });
+    const deactivated = await request('DELETE', `/workers/${prodWorker.id}`, { token: adminToken });
     assert.equal(deactivated.status, 200);
 
     const afterLeaveMovements = await request('GET', `/movements?workerId=${prodWorker.id}`, {
@@ -1594,7 +2102,7 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const prodFiltered = await request(
       'GET',
       `/workers/${prodWorker.id}/production?from=${day.m3}&to=${day.m1}&direction=out`,
-      { token: loggerToken },
+      { token: adminToken },
     );
     assert.equal(prodFiltered.status, 200, prodFiltered.text);
     assert.equal(prodFiltered.body.data.from, day.m3);
@@ -1606,13 +2114,74 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     const prodMissing = await request(
       'GET',
       '/workers/11111111-1111-4111-8111-111111111111/production',
-      { token: loggerToken },
+      { token: adminToken },
     );
     assert.equal(prodMissing.status, 404);
+
+    // 没有 workers:manage 的录入员：产量查询与职工写操作均 403
+    for (const [method, path, body] of [
+      ['GET', `/workers/${prodWorker.id}/production`, undefined],
+      ['POST', '/workers', { name: '越权新建' }],
+      ['PATCH', `/workers/${prodWorker.id}`, { name: '越权改名' }],
+      ['DELETE', `/workers/${prodWorker.id}`, undefined],
+    ]) {
+      const denied = await request(method, path, { token: loggerToken, body });
+      assert.equal(denied.status, 403, `${method} ${path}：${denied.text}`);
+      assert.equal(denied.body.error.code, 'FORBIDDEN');
+    }
   });
 
-  await t.test('账号与密码管理：admin 专属、角色不可切换、账号软删除', async () => {
-    // logger 访问 /users 全部 403（含新增的删除接口）
+  await t.test('职工管理权限：workers:manage 的录入员可维护职工与查产量', async () => {
+    const workersManagerToken = await login('workers_t', 'logger-pass-1');
+    const created = await request('POST', '/workers', {
+      token: workersManagerToken,
+      body: { name: '权限职工', phone: '13700137000' },
+    });
+    assert.equal(created.status, 201, created.text);
+    const workerId = created.body.data.id;
+
+    const renamed = await request('PATCH', `/workers/${workerId}`, {
+      token: workersManagerToken,
+      body: { name: '权限职工改名' },
+    });
+    assert.equal(renamed.status, 200, renamed.text);
+
+    const production = await request('GET', `/workers/${workerId}/production`, {
+      token: workersManagerToken,
+    });
+    assert.equal(production.status, 200, production.text);
+    assert.equal(production.body.data.worker.name, '权限职工改名');
+
+    const material = await createMaterial('权限职工产量');
+    const outbound = await createMovement(workersManagerToken, {
+      direction: 'in',
+      occurredOn: day.m4,
+      materialId: material.id,
+      workerId,
+      quantity: '3',
+      weightKg: '6',
+    });
+    assert.equal(outbound.status, 201, outbound.text);
+
+    const deleted = await request('DELETE', `/workers/${workerId}`, { token: workersManagerToken });
+    assert.equal(deleted.status, 200, deleted.text);
+
+    // boss / admin 同样可维护职工
+    for (const [label, token] of [['boss', bossToken], ['admin', adminToken]]) {
+      const byManager = await request('POST', '/workers', {
+        token,
+        body: { name: `${label}建职工` },
+      });
+      assert.equal(byManager.status, 201, `${label}：${byManager.text}`);
+      assert.equal(
+        (await request('DELETE', `/workers/${byManager.body.data.id}`, { token })).status,
+        200,
+      );
+    }
+  });
+
+  await t.test('账号管理：录入员全部 403、账号列表含 permissions 且不含密码哈希', async () => {
+    // logger 访问 /users 全部 403（含删除与重置密码）
     const loggerListUsers = await request('GET', '/users', { token: loggerToken });
     assert.equal(loggerListUsers.status, 403);
     const loggerCreateUser = await request('POST', '/users', {
@@ -1633,55 +2202,90 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     });
     assert.equal(loggerResetUser.status, 403);
 
-    // admin 列出账号：严禁包含 password_hash
     const usersList = await request('GET', '/users', { token: adminToken });
     assert.equal(usersList.status, 200, usersList.text);
+    // 严禁泄露密码哈希
     assert.equal(usersList.text.includes('password_hash'), false);
     assert.equal(usersList.text.includes('passwordHash'), false);
-    const adminRow = usersList.body.data.items.find((u) => u.username === 'admin_t');
-    assert.ok(adminRow);
 
-    // 老板账号只有一位：新增非 logger 角色一律 400
-    for (const role of ['admin', 'editor', 'viewer']) {
+    // 列表形状：{ id, username, displayName, role, permissions, enabled, createdAt }
+    for (const row of usersList.body.data.items) {
+      assert.deepEqual(Object.keys(row).sort(), [
+        'createdAt',
+        'displayName',
+        'enabled',
+        'id',
+        'permissions',
+        'role',
+        'username',
+      ]);
+      assert.ok(Array.isArray(row.permissions));
+    }
+    const byUsername = new Map(usersList.body.data.items.map((row) => [row.username, row]));
+    assert.equal(byUsername.get('boss_t').role, 'boss');
+    assert.deepEqual(byUsername.get('boss_t').permissions, []);
+    assert.equal(byUsername.get('admin_t').role, 'admin');
+    assert.deepEqual(byUsername.get('admin_t').permissions, []);
+    assert.deepEqual(byUsername.get('logger_t').permissions, ['movements:write']);
+    assert.deepEqual(byUsername.get('no_perm_t').permissions, []);
+    assert.deepEqual(byUsername.get('workers_t').permissions, ['movements:write', 'workers:manage']);
+
+    // admin 也能列出账号（含 boss 与自身）
+    assert.ok(byUsername.has('boss_t'));
+  });
+
+  await t.test('新增账号：boss 唯一不可创建、admin 仅 boss 可建、logger 权限默认与校验', async () => {
+    // role 非法 / 试图创建 boss 一律 400
+    for (const role of ['boss', 'editor', 'viewer']) {
       const forbiddenRole = await request('POST', '/users', {
-        token: adminToken,
+        token: bossToken,
         body: { username: `role_${role}`, displayName: '角色非法', role, password: 'pass-01' },
       });
       assert.equal(forbiddenRole.status, 400, String(role));
       assert.equal(forbiddenRole.body.error.code, 'VALIDATION_ERROR');
-      assert.equal(forbiddenRole.body.error.message, '老板账号只有一位，不能新增。');
       assert.equal(forbiddenRole.body.error.details.field, 'role');
+      assert.equal(
+        forbiddenRole.body.error.message,
+        role === 'boss' ? '老板账号唯一，不能新增。' : '角色只能是 admin 或 logger。',
+      );
     }
 
-    // 创建后不可切换角色：PATCH 只要携带 role 就拒绝
-    for (const role of ['admin', 'logger']) {
-      const switchRole = await request('PATCH', `/users/${adminRow.id}`, {
-        token: adminToken,
-        body: { role },
-      });
-      assert.equal(switchRole.status, 400, String(role));
-      assert.equal(switchRole.body.error.message, '不支持切换角色，请新建账号并删除原账号。');
-      assert.equal(switchRole.body.error.details.field, 'role');
-    }
-
-    // 老板账号不可停用
-    const disableAdmin = await request('PATCH', `/users/${adminRow.id}`, {
+    // admin 不能新增管理员；boss 可以
+    const adminForbidden = await request('POST', '/users', {
       token: adminToken,
-      body: { enabled: false },
+      body: { username: 'admin_by_admin', displayName: '越权管理员', role: 'admin', password: 'pass-01' },
     });
-    assert.equal(disableAdmin.status, 400);
-    assert.equal(disableAdmin.body.error.code, 'VALIDATION_ERROR');
-    assert.equal(disableAdmin.body.error.message, '老板账号不可停用。');
-    assert.equal(disableAdmin.body.error.details.field, 'enabled');
+    assert.equal(adminForbidden.status, 403, adminForbidden.text);
+    assert.equal(adminForbidden.body.error.code, 'FORBIDDEN');
+    assert.equal(adminForbidden.body.error.message, '仅老板账号（boss）可以新增管理员。');
 
-    // admin 新增 logger：省略 role 时默认 logger；用户名/显示名 trim
-    const createdUser = await request('POST', '/users', {
-      token: adminToken,
+    const adminCreated = await request('POST', '/users', {
+      token: bossToken,
+      body: { username: 'admin_by_boss', displayName: '新管理员', role: 'admin', password: 'pass-01' },
+    });
+    assert.equal(adminCreated.status, 201, adminCreated.text);
+    assert.equal(adminCreated.body.data.role, 'admin');
+    // 管理角色权限恒为空数组，即使显式提交权限也会被清空
+    assert.deepEqual(adminCreated.body.data.permissions, []);
+    const adminByBossId = adminCreated.body.data.id;
+
+    const adminWithPermissions = await request('POST', '/users', {
+      token: bossToken,
       body: {
-        username: '  clerk_new  ',
-        displayName: '  新仓管  ',
+        username: 'admin_perm',
+        displayName: '带权限管理员',
+        role: 'admin',
+        permissions: ['workers:manage'],
         password: 'pass-01',
       },
+    });
+    assert.equal(adminWithPermissions.status, 201, adminWithPermissions.text);
+    assert.deepEqual(adminWithPermissions.body.data.permissions, []);
+
+    // 省略 role 默认 logger，省略 permissions 默认流水写权限
+    const createdUser = await request('POST', '/users', {
+      token: adminToken,
+      body: { username: '  clerk_new  ', displayName: '  新仓管  ', password: 'pass-01' },
     });
     assert.equal(createdUser.status, 201, createdUser.text);
     const clerk = createdUser.body.data;
@@ -1689,91 +2293,361 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
     assert.equal(clerk.displayName, '新仓管');
     assert.equal(clerk.role, 'logger');
     assert.equal(clerk.enabled, true);
+    assert.deepEqual(clerk.permissions, ['movements:write']);
 
-    // 显式传 logger 同样允许
-    const explicitLogger = await request('POST', '/users', {
+    // 显式指定权限：归一化去重并按规范顺序输出
+    const customPermissions = await request('POST', '/users', {
       token: adminToken,
       body: {
-        username: 'clerk_two',
-        displayName: '第二仓管',
+        username: 'clerk_perm',
+        displayName: '双权限仓管',
         role: 'logger',
+        permissions: ['workers:manage', 'movements:write', 'workers:manage'],
         password: 'pass-01',
       },
     });
-    assert.equal(explicitLogger.status, 201, explicitLogger.text);
-    assert.equal(explicitLogger.body.data.role, 'logger');
+    assert.equal(customPermissions.status, 201, customPermissions.text);
+    assert.deepEqual(customPermissions.body.data.permissions, ['movements:write', 'workers:manage']);
+
+    const emptyPermissions = await request('POST', '/users', {
+      token: adminToken,
+      body: {
+        username: 'clerk_empty',
+        displayName: '无权限仓管',
+        role: 'logger',
+        permissions: [],
+        password: 'pass-01',
+      },
+    });
+    assert.equal(emptyPermissions.status, 201, emptyPermissions.text);
+    assert.deepEqual(emptyPermissions.body.data.permissions, []);
+
+    for (const badPermissions of ['movements:write', ['movements:write', 'unknown'], [42], { a: 1 }]) {
+      const bad = await request('POST', '/users', {
+        token: adminToken,
+        body: {
+          username: 'clerk_bad_perm',
+          displayName: '权限非法',
+          role: 'logger',
+          permissions: badPermissions,
+          password: 'pass-01',
+        },
+      });
+      assert.equal(bad.status, 400, JSON.stringify(badPermissions));
+      assert.equal(bad.body.error.details.field, 'permissions');
+    }
 
     const dupUser = await request('POST', '/users', {
       token: adminToken,
-      body: {
-        username: 'clerk_new',
-        displayName: '重名',
-        role: 'logger',
-        password: 'pass-01',
-      },
+      body: { username: 'clerk_new', displayName: '重名', role: 'logger', password: 'pass-01' },
     });
     assert.equal(dupUser.status, 400);
     assert.equal(dupUser.body.error.details.field, 'username');
 
-    // 新账号登录并自己改密：原密码错 400，改密成功后旧 Token 立刻 401，新密码可立刻重登
-    const clerkOldToken = await login('clerk_new', 'pass-01');
-    const wrongCurrent = await request('POST', '/auth/change-password', {
-      token: clerkOldToken,
-      body: { currentPassword: 'wrong-password', newPassword: 'pass-02' },
-    });
-    assert.equal(wrongCurrent.status, 400);
-    assert.equal(wrongCurrent.body.error.message, '原密码不正确。');
-    assert.equal(wrongCurrent.body.error.details.field, 'currentPassword');
+    // 清理：删除临时管理员与带权限管理员（logger 账号留给后续用例）
+    assert.equal(
+      (await request('DELETE', `/users/${adminByBossId}`, { token: bossToken })).status,
+      200,
+    );
+    assert.equal(
+      (await request('DELETE', `/users/${adminWithPermissions.body.data.id}`, { token: bossToken })).status,
+      200,
+    );
+    assert.equal(
+      (await request('DELETE', `/users/${emptyPermissions.body.data.id}`, { token: adminToken })).status,
+      200,
+    );
+  });
 
-    const shortNew = await request('POST', '/auth/change-password', {
-      token: clerkOldToken,
-      body: { currentPassword: 'pass-01', newPassword: '12345' },
-    });
-    assert.equal(shortNew.status, 400);
-    assert.equal(shortNew.body.error.details.field, 'newPassword');
+  await t.test('老板账号保护：不可停用/降级/改权限/删除，本人可改显示名与改密', async () => {
+    // B5：老板本人提交启用状态（即使 enabled:true）、角色或权限一律 400，只允许改显示名
+    for (const patch of [
+      { enabled: false },
+      { enabled: true },
+      { role: 'admin' },
+      { role: 'logger' },
+      { permissions: ['workers:manage'] },
+    ]) {
+      const rejected = await request('PATCH', `/users/${bossId}`, { token: bossToken, body: patch });
+      assert.equal(rejected.status, 400, JSON.stringify(patch));
+      assert.equal(
+        rejected.body.error.message,
+        '老板账号仅允许本人修改显示名，不可修改启用状态、角色或权限。',
+      );
+    }
 
-    // 确保改密时间严格晚于旧 token 签发毫秒
-    await new Promise((ok) => setTimeout(ok, 15));
+    // admin 不能修改老板任何字段（含显示名/启用）
+    for (const patch of [
+      { displayName: '越权改名' },
+      { enabled: false },
+      { enabled: true },
+      { role: 'logger' },
+      { permissions: [] },
+    ]) {
+      const denied = await request('PATCH', `/users/${bossId}`, { token: adminToken, body: patch });
+      assert.equal(denied.status, 403, JSON.stringify(patch));
+      assert.equal(denied.body.error.message, '仅老板本人可修改自己的显示名。');
+    }
+
+    // 老板本人可改自己的显示名
+    const renamedBoss = await request('PATCH', `/users/${bossId}`, {
+      token: bossToken,
+      body: { displayName: '  张老板改  ' },
+    });
+    assert.equal(renamedBoss.status, 200, renamedBoss.text);
+    assert.equal(renamedBoss.body.data.displayName, '张老板改');
+    assert.equal(renamedBoss.body.data.role, 'boss');
+    assert.deepEqual(renamedBoss.body.data.permissions, []);
+
+    // B5：即使显式提交与当前值相同的 enabled=true 也必须 400（不做「无操作放行」特判），
+    // 且拒绝后库内状态不变，老板仍是启用状态。
+    const keptEnabled = await request('PATCH', `/users/${bossId}`, {
+      token: bossToken,
+      body: { enabled: true },
+    });
+    assert.equal(keptEnabled.status, 400, keptEnabled.text);
+    assert.equal(keptEnabled.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(
+      keptEnabled.body.error.message,
+      '老板账号仅允许本人修改显示名，不可修改启用状态、角色或权限。',
+    );
+    assert.equal(keptEnabled.body.error.details.field, 'enabled');
+    const bossRowAfterReject = await client.query(
+      'select enabled, role, permissions, token_version from users where id = $1',
+      [bossId],
+    );
+    assert.equal(bossRowAfterReject.rows[0].enabled, true);
+    assert.equal(bossRowAfterReject.rows[0].role, 'boss');
+    assert.deepEqual(bossRowAfterReject.rows[0].permissions, []);
+
+    // 老板本人可改自己的密码
     const changed = await request('POST', '/auth/change-password', {
-      token: clerkOldToken,
-      body: { currentPassword: 'pass-01', newPassword: 'pass-02' },
+      token: bossToken,
+      body: { currentPassword: 'boss-pass-1', newPassword: 'boss-pass-2' },
     });
     assert.equal(changed.status, 200, changed.text);
-    assert.equal(changed.body.data, null);
+    bossToken = await login('boss_t', 'boss-pass-2');
 
-    const staleAfterChange = await request('GET', '/workers', { token: clerkOldToken });
-    assert.equal(staleAfterChange.status, 401);
+    // 老板账号不可删除（本人与 admin）
+    for (const [label, token] of [['boss 本人', bossToken], ['admin', adminToken]]) {
+      const deleteBoss = await request('DELETE', `/users/${bossId}`, { token });
+      assert.equal(deleteBoss.status, 400, `${label} 删除 boss：${deleteBoss.text}`);
+      assert.equal(deleteBoss.body.error.message, '老板账号不可删除。');
+    }
+  });
 
-    const clerkToken2 = await login('clerk_new', 'pass-02');
-    const okAfterRelogin = await request('GET', '/workers', { token: clerkToken2 });
-    assert.equal(okAfterRelogin.status, 200);
-
-    // 管理员只能改显示名/启用状态（role 已被上面的用例拒绝）
-    const renamedClerk = await request('PATCH', `/users/${clerk.id}`, {
-      token: adminToken,
-      body: { displayName: '新仓管改名' },
+  await t.test('管理员层级：admin 仅能管录入员，boss 可提升/降级/停用/删除管理员', async () => {
+    // boss 新建一名 admin 作为被管理层级对象
+    const managed = await request('POST', '/users', {
+      token: bossToken,
+      body: { username: 'admin_managed', displayName: '受管管理员', role: 'admin', password: 'pass-01' },
     });
-    assert.equal(renamedClerk.status, 200, renamedClerk.text);
-    assert.equal(renamedClerk.body.data.displayName, '新仓管改名');
-    assert.equal(renamedClerk.body.data.role, 'logger');
+    assert.equal(managed.status, 201, managed.text);
+    const managedId = managed.body.data.id;
 
-    // admin 重置目标账号密码 -> 旧 Token 立刻 401，新密码可登录
-    const clerkToken3 = await login('clerk_new', 'pass-02');
+    // admin 不能改其他 admin（含改名/停用/改角色）
+    for (const patch of [{ displayName: '越权改名' }, { enabled: false }, { role: 'logger' }]) {
+      const denied = await request('PATCH', `/users/${managedId}`, { token: adminToken, body: patch });
+      assert.equal(denied.status, 403, JSON.stringify(patch));
+      assert.equal(denied.body.error.message, '仅老板账号（boss）可以管理其他管理员账号。');
+    }
+    // admin 不能删除其他 admin
+    const adminDeleteAdmin = await request('DELETE', `/users/${managedId}`, { token: adminToken });
+    assert.equal(adminDeleteAdmin.status, 403, adminDeleteAdmin.text);
+    assert.equal(adminDeleteAdmin.body.error.message, '仅老板账号（boss）可以删除管理员账号。');
+    // admin 不能重置其他 admin 的密码
+    const adminResetAdmin = await request('POST', `/users/${managedId}/reset-password`, {
+      token: adminToken,
+      body: { newPassword: 'pass-02' },
+    });
+    assert.equal(adminResetAdmin.status, 403, adminResetAdmin.text);
+    assert.equal(adminResetAdmin.body.error.message, '仅老板账号（boss）可以重置管理员或老板密码。');
+
+    // admin 自身：只能改显示名，改启用/角色/权限一律 403
+    const selfRename = await request('PATCH', `/users/${adminId}`, {
+      token: adminToken,
+      body: { displayName: '李海燕改' },
+    });
+    assert.equal(selfRename.status, 200, selfRename.text);
+    assert.equal(selfRename.body.data.displayName, '李海燕改');
+    for (const patch of [{ enabled: false }, { role: 'logger' }, { permissions: [] }]) {
+      const denied = await request('PATCH', `/users/${adminId}`, { token: adminToken, body: patch });
+      assert.equal(denied.status, 403, JSON.stringify(patch));
+      assert.equal(denied.body.error.message, '仅老板账号（boss）可以调整管理员状态或角色。');
+    }
+    // admin 可重置自己的密码
+    const selfReset = await request('POST', `/users/${adminId}/reset-password`, {
+      token: adminToken,
+      body: { newPassword: 'admin-pass-2' },
+    });
+    assert.equal(selfReset.status, 200, selfReset.text);
+    adminToken = await login('admin_t', 'admin-pass-2');
+
+    // boss 可改管理员显示名 + 停用 + 启用（旧 token 在停用后立即失效）
+    const managedToken = await login('admin_managed', 'pass-01');
     await new Promise((ok) => setTimeout(ok, 15));
-    const resetRes = await request('POST', `/users/${clerk.id}/reset-password`, {
-      token: adminToken,
-      body: { newPassword: 'pass-03' },
+    const bossRenameAdmin = await request('PATCH', `/users/${managedId}`, {
+      token: bossToken,
+      body: { displayName: '受管管理员改名' },
     });
-    assert.equal(resetRes.status, 200, resetRes.text);
-    assert.equal(resetRes.body.data, null);
-    const staleAfterReset = await request('GET', '/workers', { token: clerkToken3 });
-    assert.equal(staleAfterReset.status, 401);
+    assert.equal(bossRenameAdmin.status, 200, bossRenameAdmin.text);
+    assert.equal(bossRenameAdmin.body.data.displayName, '受管管理员改名');
 
-    const clerkToken4 = await login('clerk_new', 'pass-03');
-    assert.equal((await request('GET', '/users', { token: clerkToken4 })).status, 403);
+    const bossDisableAdmin = await request('PATCH', `/users/${managedId}`, {
+      token: bossToken,
+      body: { enabled: false },
+    });
+    assert.equal(bossDisableAdmin.status, 200, bossDisableAdmin.text);
+    assert.equal(bossDisableAdmin.body.data.enabled, false);
+    assert.equal((await request('GET', '/workers', { token: managedToken })).status, 401);
+    const bossEnableAdmin = await request('PATCH', `/users/${managedId}`, {
+      token: bossToken,
+      body: { enabled: true },
+    });
+    assert.equal(bossEnableAdmin.status, 200, bossEnableAdmin.text);
+    assert.equal(bossEnableAdmin.body.data.enabled, true);
 
+    // boss 降级 admin -> logger：权限回填默认流水写权限
+    const demoted = await request('PATCH', `/users/${managedId}`, {
+      token: bossToken,
+      body: { role: 'logger' },
+    });
+    assert.equal(demoted.status, 200, demoted.text);
+    assert.equal(demoted.body.data.role, 'logger');
+    assert.deepEqual(demoted.body.data.permissions, ['movements:write']);
+
+    // 降级后的账号按 logger 口径：admin 可管理
+    const adminManageDemoted = await request('PATCH', `/users/${managedId}`, {
+      token: adminToken,
+      body: { displayName: '降级后改名' },
+    });
+    assert.equal(adminManageDemoted.status, 200, adminManageDemoted.text);
+
+    // boss 再把 logger 提升为 admin：权限清空为 []
+    const promoted = await request('PATCH', `/users/${managedId}`, {
+      token: bossToken,
+      body: { role: 'admin' },
+    });
+    assert.equal(promoted.status, 200, promoted.text);
+    assert.equal(promoted.body.data.role, 'admin');
+    assert.deepEqual(promoted.body.data.permissions, []);
+
+    // 停用状态不能在降级时覆盖 permissions 之外的东西：显式提交权限对 admin 仍为 []
+    const adminPermPatch = await request('PATCH', `/users/${managedId}`, {
+      token: bossToken,
+      body: { permissions: ['workers:manage'] },
+    });
+    assert.equal(adminPermPatch.status, 200, adminPermPatch.text);
+    assert.deepEqual(adminPermPatch.body.data.permissions, []);
+
+    // boss 删除管理员
+    const bossDeleteAdmin = await request('DELETE', `/users/${managedId}`, { token: bossToken });
+    assert.equal(bossDeleteAdmin.status, 200, bossDeleteAdmin.text);
+    assert.equal(
+      (await request('GET', '/users', { token: bossToken })).body.data.items.some(
+        (row) => row.id === managedId,
+      ),
+      false,
+    );
+  });
+
+  await t.test('录入员层级：admin 可提升为 admin 被拒、boss 可提升，admin 可重置录入员密码', async () => {
+    // admin 不能把 logger 提升为 admin
+    const promoteByAdmin = await request('PATCH', `/users/${noPermId}`, {
+      token: adminToken,
+      body: { role: 'admin' },
+    });
+    assert.equal(promoteByAdmin.status, 403, promoteByAdmin.text);
+    assert.equal(promoteByAdmin.body.error.message, '仅老板账号（boss）可以将账号提升为管理员。');
+    assert.equal(promoteByAdmin.body.error.details.field, 'role');
+
+    // admin 可调整 logger 的权限与启用状态
+    const permissionsPatch = await request('PATCH', `/users/${noPermId}`, {
+      token: adminToken,
+      body: { permissions: ['workers:manage'] },
+    });
+    assert.equal(permissionsPatch.status, 200, permissionsPatch.text);
+    assert.deepEqual(permissionsPatch.body.data.permissions, ['workers:manage']);
+    // 提交相同角色（logger）且未提交权限：保留原有权限，不回退默认值
+    const sameRoleKeepPermissions = await request('PATCH', `/users/${noPermId}`, {
+      token: adminToken,
+      body: { role: 'logger', displayName: '无权限录入员改' },
+    });
+    assert.equal(sameRoleKeepPermissions.status, 200, sameRoleKeepPermissions.text);
+    assert.equal(sameRoleKeepPermissions.body.data.role, 'logger');
+    assert.deepEqual(sameRoleKeepPermissions.body.data.permissions, ['workers:manage']);
+    assert.equal(
+      (await request('PATCH', `/users/${noPermId}`, {
+        token: adminToken,
+        body: { permissions: [] },
+      })).body.data.permissions.length,
+      0,
+    );
+
+    // boss 可提升 logger 为 admin：权限清空
+    const promotedByBoss = await request('PATCH', `/users/${noPermId}`, {
+      token: bossToken,
+      body: { role: 'admin' },
+    });
+    assert.equal(promotedByBoss.status, 200, promotedByBoss.text);
+    assert.equal(promotedByBoss.body.data.role, 'admin');
+    assert.deepEqual(promotedByBoss.body.data.permissions, []);
+    // 还原为 logger（避免影响后续权限用例）
+    assert.equal(
+      (await request('PATCH', `/users/${noPermId}`, {
+        token: bossToken,
+        body: { role: 'logger' },
+      })).status,
+      200,
+    );
+
+    // admin 可重置录入员密码；旧 token 立即失效
+    const noPermTokenBefore = await login('no_perm_t', 'logger-pass-1');
+    await new Promise((ok) => setTimeout(ok, 15));
+    const resetByAdmin = await request('POST', `/users/${noPermId}/reset-password`, {
+      token: adminToken,
+      body: { newPassword: 'pass-02' },
+    });
+    assert.equal(resetByAdmin.status, 200, resetByAdmin.text);
+    assert.equal((await request('GET', '/workers', { token: noPermTokenBefore })).status, 401);
+    assert.ok(await login('no_perm_t', 'pass-02'));
+
+    // 不能删除当前登录账号
+    const deleteSelf = await request('DELETE', `/users/${adminId}`, { token: adminToken });
+    assert.equal(deleteSelf.status, 400, deleteSelf.text);
+    assert.equal(deleteSelf.body.error.message, '不能删除当前登录账号。');
+
+    // PATCH 校验：空 body、非法 role、非法 enabled、非法 permissions
+    for (const [body, field] of [
+      [{}, 'body'],
+      [{ role: 'boss' }, 'role'],
+      [{ role: 'editor' }, 'role'],
+      [{ enabled: 'false' }, 'enabled'],
+      [{ permissions: 'movements:write' }, 'permissions'],
+    ]) {
+      const invalid = await request('PATCH', `/users/${noPermId}`, { token: bossToken, body });
+      assert.equal(invalid.status, 400, JSON.stringify(body));
+      assert.equal(invalid.body.error.code, 'VALIDATION_ERROR');
+      assert.equal(invalid.body.error.details.field, field);
+    }
+
+    // 不存在的账号统一 404
+    for (const [method, path, body] of [
+      ['PATCH', `/users/11111111-1111-4111-8111-111111111111`, { displayName: '未知' }],
+      ['DELETE', '/users/11111111-1111-4111-8111-111111111111', undefined],
+      ['POST', '/users/11111111-1111-4111-8111-111111111111/reset-password', { newPassword: 'pass-03' }],
+      ['PATCH', '/users/not-a-uuid', { displayName: '未知' }],
+      ['DELETE', '/users/not-a-uuid', undefined],
+    ]) {
+      const missing = await request(method, path, { token: bossToken, body });
+      assert.equal(missing.status, 404, `${method} ${path}`);
+    }
+  });
+
+  await t.test('账号停用与软删：旧 token 立即 401，历史流水保留创建人显示名', async () => {
     // logger 录入一条流水，供软删后核查历史 created_by 显示名
-    const clerkMovement = await createMovement(clerkToken4, {
+    const clerkToken = await login('clerk_new', 'pass-01');
+    const clerkMovement = await createMovement(clerkToken, {
       direction: 'in',
       occurredOn: day.m1,
       materialId: materials.steel1.id,
@@ -1781,108 +2655,318 @@ test('material-api 集成测试（嵌入式 PostgreSQL）', { timeout: 300_000 }
       weightKg: '2',
     });
     assert.equal(clerkMovement.status, 201, clerkMovement.text);
-    assert.equal(clerkMovement.body.data.createdBy, clerk.id);
-    assert.equal(clerkMovement.body.data.createdByName, '新仓管改名');
+    const clerkId = clerkMovement.body.data.createdBy;
 
-    // 停用 logger：旧 Token 立刻 401，重新启用也不会复活停用前的 Token
+    // 停用：旧 Token 立即 401，重新启用也不会复活停用前的 Token
     await new Promise((ok) => setTimeout(ok, 15));
-    const disabledClerk = await request('PATCH', `/users/${clerk.id}`, {
+    const disabledClerk = await request('PATCH', `/users/${clerkId}`, {
       token: adminToken,
       body: { enabled: false },
     });
     assert.equal(disabledClerk.status, 200, disabledClerk.text);
     assert.equal(disabledClerk.body.data.enabled, false);
-    assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
+    assert.equal((await request('GET', '/workers', { token: clerkToken })).status, 401);
+    const loginDisabled = await request('POST', '/auth/login', {
+      body: { username: 'clerk_new', password: 'pass-01' },
+    });
+    assert.equal(loginDisabled.status, 401);
 
-    const reenabledClerk = await request('PATCH', `/users/${clerk.id}`, {
+    const reenabledClerk = await request('PATCH', `/users/${clerkId}`, {
       token: adminToken,
       body: { enabled: true },
     });
     assert.equal(reenabledClerk.status, 200, reenabledClerk.text);
     assert.equal(reenabledClerk.body.data.enabled, true);
-    assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
+    assert.equal((await request('GET', '/workers', { token: clerkToken })).status, 401);
 
-    // 不存在的账号重置返回 404
-    const resetMissing = await request(
-      'POST',
-      '/users/11111111-1111-4111-8111-111111111111/reset-password',
-      { token: adminToken, body: { newPassword: 'pass-03' } },
-    );
-    assert.equal(resetMissing.status, 404);
+    const freshClerkToken = await login('clerk_new', 'pass-01');
 
-    // 老板账号不可删除
-    const deleteAdmin = await request('DELETE', `/users/${adminRow.id}`, { token: adminToken });
-    assert.equal(deleteAdmin.status, 400);
-    assert.equal(deleteAdmin.body.error.code, 'VALIDATION_ERROR');
-    assert.equal(deleteAdmin.body.error.message, '老板账号不可删除。');
-
-    // 软删 logger：旧 Token 立刻 401，列表不再返回，历史流水仍显示创建人
-    const deletedClerk = await request('DELETE', `/users/${clerk.id}`, { token: adminToken });
+    // 软删：旧 Token 立刻 401，列表不再返回，历史流水仍显示创建人
+    const deletedClerk = await request('DELETE', `/users/${clerkId}`, { token: adminToken });
     assert.equal(deletedClerk.status, 200, deletedClerk.text);
     assert.equal(deletedClerk.body.data, null);
-    assert.equal((await request('GET', '/workers', { token: clerkToken4 })).status, 401);
-    const loginDeleted = await request('POST', '/auth/login', {
-      body: { username: 'clerk_new', password: 'pass-03' },
-    });
-    assert.equal(loginDeleted.status, 401);
-
-    const usersAfterDelete = await request('GET', '/users', { token: adminToken });
+    assert.equal((await request('GET', '/workers', { token: freshClerkToken })).status, 401);
+    const usersAfterDelete = await request('GET', '/users', { token: bossToken });
     assert.equal(
-      usersAfterDelete.body.data.items.some((row) => row.id === clerk.id),
+      usersAfterDelete.body.data.items.some((row) => row.id === clerkId),
       false,
     );
 
     const clerkHistory = await request(
       'GET',
       `/movements?from=${day.m1}&to=${day.m1}&pageSize=100`,
-      { token: adminToken },
+      { token: bossToken },
     );
     assert.equal(clerkHistory.status, 200, clerkHistory.text);
-    const clerkHistoryRow = clerkHistory.body.data.items.find((row) => row.id === clerkMovement.body.data.id);
+    const clerkHistoryRow = clerkHistory.body.data.items.find(
+      (row) => row.id === clerkMovement.body.data.id,
+    );
     assert.ok(clerkHistoryRow);
-    assert.equal(clerkHistoryRow.createdBy, clerk.id);
-    assert.equal(clerkHistoryRow.createdByName, '新仓管改名');
+    assert.equal(clerkHistoryRow.createdBy, clerkId);
+    assert.equal(clerkHistoryRow.createdByName, '新仓管');
 
     // 已删除账号：再次删除/重置按不存在处理
+    assert.equal((await request('DELETE', `/users/${clerkId}`, { token: adminToken })).status, 404);
     assert.equal(
-      (await request('DELETE', `/users/${clerk.id}`, { token: adminToken })).status,
-      404,
-    );
-    assert.equal(
-      (await request('POST', `/users/${clerk.id}/reset-password`, {
+      (await request('POST', `/users/${clerkId}/reset-password`, {
         token: adminToken,
         body: { newPassword: 'pass-04' },
       })).status,
       404,
     );
-    assert.equal(
-      (await request('DELETE', '/users/not-a-uuid', { token: adminToken })).status,
-      404,
-    );
 
-    // 删除后用户名释放：同名可重建并登录
+    // 删除后用户名释放：同名可重建并登录（默认 logger 权限）
     const recreated = await request('POST', '/users', {
       token: adminToken,
-      body: {
-        username: 'clerk_new',
-        displayName: '重建仓管',
-        role: 'logger',
-        password: 'pass-04',
-      },
+      body: { username: 'clerk_new', displayName: '重建仓管', password: 'pass-05' },
     });
     assert.equal(recreated.status, 201, recreated.text);
-    assert.notEqual(recreated.body.data.id, clerk.id);
+    assert.notEqual(recreated.body.data.id, clerkId);
     assert.equal(recreated.body.data.role, 'logger');
-    const recreatedToken = await login('clerk_new', 'pass-04');
+    assert.deepEqual(recreated.body.data.permissions, ['movements:write']);
+    const recreatedToken = await login('clerk_new', 'pass-05');
     assert.equal((await request('GET', '/workers', { token: recreatedToken })).status, 200);
-
-    // 清理显式创建的第二个 logger 与重建账号
-    assert.equal(
-      (await request('DELETE', `/users/${explicitLogger.body.data.id}`, { token: adminToken })).status,
-      200,
-    );
     assert.equal(
       (await request('DELETE', `/users/${recreated.body.data.id}`, { token: adminToken })).status,
+      200,
+    );
+  });
+
+  await t.test('B3：token_version 在改密/重置/停用/删除时单调递增，旧 token 立即 401', async () => {
+    const created = await request('POST', '/users', {
+      token: bossToken,
+      body: { username: 'b3_user', displayName: 'B3账号', role: 'logger', password: 'b3-pass-1' },
+    });
+    assert.equal(created.status, 201, created.text);
+    const b3Id = created.body.data.id;
+
+    const initial = await userState(b3Id);
+    const startVersion = Number(initial.token_version);
+    assert.equal(Number.isSafeInteger(startVersion), true);
+    assert.ok(startVersion >= 1);
+
+    const firstToken = await login('b3_user', 'b3-pass-1');
+    assert.equal(tokenPayload(firstToken).tv, startVersion);
+    assert.equal((await request('GET', '/auth/me', { token: firstToken })).status, 200);
+
+    // 1) 自助改密：token_version +1，旧 token 立即 401
+    const changed = await request('POST', '/auth/change-password', {
+      token: firstToken,
+      body: { currentPassword: 'b3-pass-1', newPassword: 'b3-pass-2' },
+    });
+    assert.equal(changed.status, 200, changed.text);
+    const afterChange = await userState(b3Id);
+    assert.equal(Number(afterChange.token_version), startVersion + 1);
+    assert.equal((await request('GET', '/auth/me', { token: firstToken })).status, 401);
+
+    const secondToken = await login('b3_user', 'b3-pass-2');
+    assert.equal(tokenPayload(secondToken).tv, startVersion + 1);
+    assert.equal((await request('GET', '/auth/me', { token: secondToken })).status, 200);
+
+    // 2) 管理员重置密码：token_version +1，旧 token 立即 401
+    const reset = await request('POST', `/users/${b3Id}/reset-password`, {
+      token: adminToken,
+      body: { newPassword: 'b3-pass-3' },
+    });
+    assert.equal(reset.status, 200, reset.text);
+    const afterReset = await userState(b3Id);
+    assert.equal(Number(afterReset.token_version), startVersion + 2);
+    assert.equal((await request('GET', '/auth/me', { token: secondToken })).status, 401);
+    const thirdToken = await login('b3_user', 'b3-pass-3');
+    assert.equal(tokenPayload(thirdToken).tv, startVersion + 2);
+
+    // 3) 停用 → 启用：token_version +1，旧 token 不因重新启用而复活
+    const disabled = await request('PATCH', `/users/${b3Id}`, {
+      token: adminToken,
+      body: { enabled: false },
+    });
+    assert.equal(disabled.status, 200, disabled.text);
+    const afterDisable = await userState(b3Id);
+    assert.equal(Number(afterDisable.token_version), startVersion + 3);
+    assert.equal((await request('GET', '/auth/me', { token: thirdToken })).status, 401);
+
+    const reenabled = await request('PATCH', `/users/${b3Id}`, {
+      token: adminToken,
+      body: { enabled: true },
+    });
+    assert.equal(reenabled.status, 200, reenabled.text);
+    assert.equal(Number((await userState(b3Id)).token_version), startVersion + 3, '启用不自增版本');
+    assert.equal((await request('GET', '/auth/me', { token: thirdToken })).status, 401);
+
+    const fourthToken = await login('b3_user', 'b3-pass-3');
+    assert.equal(tokenPayload(fourthToken).tv, startVersion + 3);
+    assert.equal((await request('GET', '/auth/me', { token: fourthToken })).status, 200);
+
+    // 4) 删除：token_version +1，旧 token 立即 401，登录失败
+    const deleted = await request('DELETE', `/users/${b3Id}`, { token: bossToken });
+    assert.equal(deleted.status, 200, deleted.text);
+    const afterDelete = await userState(b3Id);
+    assert.equal(Number(afterDelete.token_version), startVersion + 4);
+    assert.ok(afterDelete.deleted_at);
+    assert.equal((await request('GET', '/auth/me', { token: fourthToken })).status, 401);
+    assert.equal(
+      (await request('POST', '/auth/login', {
+        body: { username: 'b3_user', password: 'b3-pass-3' },
+      })).status,
+      401,
+    );
+
+    // 5) 非法的 token_version 声明（缺失 / 字符串 / 小数 / 旧版本）一律 401，不因签名有效而放行
+    const validUser = await request('POST', '/users', {
+      token: bossToken,
+      body: { username: 'b3_claims', displayName: 'B3声明校验', role: 'logger', password: 'b3-pass-1' },
+    });
+    assert.equal(validUser.status, 201, validUser.text);
+    const claimsId = validUser.body.data.id;
+    const claimsVersion = Number((await userState(claimsId)).token_version);
+    const exp = Math.floor(Date.now() / 1000) + 600;
+    const iat = Math.floor(Date.now() / 1000);
+    for (const payload of [
+      { sub: claimsId, iat, iatMs: Date.now(), exp },
+      { sub: claimsId, iat, iatMs: Date.now(), exp, tv: String(claimsVersion) },
+      { sub: claimsId, iat, iatMs: Date.now(), exp, tv: claimsVersion + 0.5 },
+      { sub: claimsId, iat, iatMs: Date.now(), exp, tv: claimsVersion + 7 },
+    ]) {
+      const forgedTv = signTokenWithSecret(payload);
+      const res = await request('GET', '/auth/me', { token: forgedTv });
+      assert.equal(res.status, 401, JSON.stringify(payload));
+      assert.equal(res.body.error.code, 'UNAUTHORIZED');
+    }
+    const goodClaims = signTokenWithSecret({
+      sub: claimsId,
+      iat,
+      iatMs: Date.now(),
+      exp,
+      tv: claimsVersion,
+    });
+    assert.equal((await request('GET', '/auth/me', { token: goodClaims })).status, 200);
+
+    // 6) 登录签发 token 时使用「验密前」读到的版本：验密后并发重置会让该 token 立刻失效
+    //    用代理 store 在 findUserForLogin 返回前插入一次重置，模拟真实竞态。
+    const raceReset = {
+      fired: false,
+      async findUserForLogin(username) {
+        const row = await store.findUserForLogin(username);
+        if (!raceReset.fired && row) {
+          raceReset.fired = true;
+          // 模拟并发管理员重置：直接落库（与 resetUserPassword 相同的效果）
+          await client.query(
+            `update users
+                set password_hash = $2,
+                    password_updated_at = now(),
+                    token_version = token_version + 1
+              where id = $1`,
+            [row.id, await hashPassword('b3-race-reset')],
+          );
+        }
+        return row;
+      },
+    };
+    const raceStore = new Proxy(store, {
+      get(target, prop) {
+        const override = raceReset[prop];
+        if (typeof override === 'function' && prop === 'findUserForLogin') {
+          return override;
+        }
+        const value = target[prop];
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const raceServer = api.createServer({ store: raceStore });
+    await new Promise((ok) => raceServer.listen(0, '127.0.0.1', ok));
+    const raceAddress = raceServer.address();
+    assert.ok(raceAddress && typeof raceAddress === 'object');
+    const raceBase = `http://127.0.0.1:${raceAddress.port}`;
+    try {
+      const raceLogin = await request('POST', '/auth/login', {
+        base: raceBase,
+        body: { username: 'b3_claims', password: 'b3-pass-1' },
+      });
+      assert.equal(raceLogin.status, 200, raceLogin.text);
+      assert.equal(raceReset.fired, true);
+      const raceToken = raceLogin.body.data.token;
+      // 签发时用的是重置前版本，因此该 token 一出生就是旧的
+      assert.equal((await request('GET', '/auth/me', { token: raceToken })).status, 401);
+      // 用重置后的密码重新登录得到当前版本，可正常使用
+      const freshAfterRace = await login('b3_claims', 'b3-race-reset');
+      assert.equal((await request('GET', '/auth/me', { token: freshAfterRace })).status, 200);
+    } finally {
+      raceServer.closeIdleConnections();
+      await new Promise((ok) => raceServer.close(() => ok()));
+    }
+
+    // 7) 过期会话发起的改密不得覆盖并发重置：代理 store 在 findUserCredentials 前后插入重置
+    const staleToken = await login('b3_claims', 'b3-race-reset');
+    const stalePayload = tokenPayload(staleToken);
+    let injected = false;
+    const raceChangeStore = new Proxy(store, {
+      get(target, prop) {
+        if (prop === 'findUserCredentials') {
+          return async (userId) => {
+            const credentials = await target.findUserCredentials(userId);
+            if (!injected) {
+              injected = true;
+              // 并发重置（版本 +1、密码改写），此后旧会话的 changePassword 应条件失败
+              await client.query(
+                `update users
+                    set password_hash = $2,
+                        password_updated_at = now(),
+                        token_version = token_version + 1
+                  where id = $1`,
+                [userId, await hashPassword('b3-reset-wins')],
+              );
+            }
+            return credentials;
+          };
+        }
+        const value = target[prop];
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const raceChangeServer = api.createServer({ store: raceChangeStore });
+    await new Promise((ok) => raceChangeServer.listen(0, '127.0.0.1', ok));
+    const raceChangeAddress = raceChangeServer.address();
+    assert.ok(raceChangeAddress && typeof raceChangeAddress === 'object');
+    const raceChangeBase = `http://127.0.0.1:${raceChangeAddress.port}`;
+    try {
+      const staleChange = await request('POST', '/auth/change-password', {
+        base: raceChangeBase,
+        token: staleToken,
+        body: { currentPassword: 'b3-race-reset', newPassword: 'b3-stale-wins' },
+      });
+      assert.equal(staleChange.status, 401, staleChange.text);
+      assert.equal(staleChange.body.error.code, 'UNAUTHORIZED');
+      assert.equal(injected, true);
+    } finally {
+      raceChangeServer.closeIdleConnections();
+      await new Promise((ok) => raceChangeServer.close(() => ok()));
+    }
+
+    // 并发重置是最终胜者：旧密码/被覆盖的新密码都不可登录，重置后的密码可用
+    assert.equal(
+      (await request('POST', '/auth/login', {
+        body: { username: 'b3_claims', password: 'b3-stale-wins' },
+      })).status,
+      401,
+    );
+    assert.equal(
+      (await request('POST', '/auth/login', {
+        body: { username: 'b3_claims', password: 'b3-race-reset' },
+      })).status,
+      401,
+    );
+    const finalToken = await login('b3_claims', 'b3-reset-wins');
+    assert.equal(
+      tokenPayload(finalToken).tv,
+      Number((await userState(claimsId)).token_version),
+      '重置后的版本一致',
+    );
+    assert.notEqual(tokenPayload(finalToken).tv, stalePayload.tv);
+    assert.equal((await request('GET', '/auth/me', { token: staleToken })).status, 401);
+
+    // 清理
+    assert.equal(
+      (await request('DELETE', `/users/${claimsId}`, { token: bossToken })).status,
       200,
     );
   });

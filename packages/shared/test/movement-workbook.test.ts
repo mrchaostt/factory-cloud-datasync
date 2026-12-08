@@ -1,466 +1,263 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { inflateRawSync } from 'node:zlib';
 
-import { unzipSync } from 'fflate';
-
-import type { MovementWorkbookRow } from '../src/movement-workbook.js';
 import {
-  DETAIL_HEADERS,
-  SHEET_NAMES,
+  SUMMARY_HEADERS,
+  SUMMARY_SHEET_NAME,
+  WORKER_DETAIL_HEADERS,
   buildMovementsWorkbook,
   excelDateSerial,
+  isExcelExactDecimal,
+  sanitizeSheetName,
 } from '../src/movement-workbook.js';
 
-const DAY = '2026-11-30';
-const PREVIOUS_DAY = '2026-11-29';
-const PRECISE = '123456789012345.678';
+function unzipEntries(bytes: Uint8Array): Map<string, string> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocdOffset = -1;
+  for (let offset = bytes.length - 22; offset >= 0; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054b50) {
+      eocdOffset = offset;
+      break;
+    }
+  }
+  assert.notEqual(eocdOffset, -1, '找不到 ZIP EOCD');
+  const entryCount = view.getUint16(eocdOffset + 10, true);
+  let offset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const entries = new Map<string, string>();
+  for (let index = 0; index < entryCount; index += 1) {
+    assert.equal(view.getUint32(offset, true), 0x02014b50);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const localOffset = view.getUint32(offset + 42, true);
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
 
-interface ParsedCell {
-  type?: string;
-  value?: string;
-  formula?: string;
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+    entries.set(name, decoder.decode(inflateRawSync(compressed)));
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
 }
 
-type Range = Array<number | string | undefined>;
-
-function decodeXml(value: unknown): string {
-  return String(value)
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
+function unescapeXml(text: string): string {
+  return text
     .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
     .replace(/&amp;/g, '&');
 }
 
 function parseSharedStrings(xml: string): string[] {
-  return [...xml.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)].map((match) => decodeXml(match[1]));
+  const strings: string[] = [];
+  for (const match of xml.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)) {
+    strings.push(unescapeXml(match[1] ?? '').replace(/_x005F_x([0-9a-fA-F]{4})_/g, '_x$1_'));
+  }
+  return strings;
 }
 
-function parseCells(sheetXml: string, sharedStrings: string[]): Map<string, ParsedCell> {
-  const cells = new Map<string, ParsedCell>();
-  for (const match of sheetXml.matchAll(/<c r="([A-Z]+\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-    const ref = match[1];
-    if (ref === undefined) {
-      continue;
-    }
-    const attrs = match[2] ?? '';
-    const inner = match[3] ?? '';
-    const type = /t="([^"]+)"/.exec(attrs)?.[1];
-    const formula = /<f>([\s\S]*?)<\/f>/.exec(inner)?.[1];
-    const raw = /<v>([\s\S]*?)<\/v>/.exec(inner)?.[1];
-    cells.set(ref, {
-      type,
-      value: raw === undefined ? undefined : type === 's' ? sharedStrings[Number(raw)] : raw,
-      formula: formula === undefined ? undefined : decodeXml(formula),
-    });
+function parseSheetCells(xml: string, sharedStrings: readonly string[]): Map<string, { type: string; value: string }> {
+  const cells = new Map<string, { type: string; value: string }>();
+  for (const match of xml.matchAll(/<c ([^>]*?)>(?:<v>([\s\S]*?)<\/v>)?<\/c>/g)) {
+    const attrs = match[1] ?? '';
+    const refMatch = /r="([A-Z]+\d+)"/.exec(attrs);
+    if (!refMatch) continue;
+    const typeMatch = /t="([^"]+)"/.exec(attrs);
+    const type = typeMatch?.[1] ?? 'n';
+    const raw = match[2] ?? '';
+    const value = type === 's' ? (sharedStrings[Number(raw)] ?? '') : raw;
+    cells.set(refMatch[1]!, { type, value });
   }
   return cells;
 }
 
-function readSheet(files: Record<string, Uint8Array>, sharedStrings: string[], index: number): Map<string, ParsedCell> {
-  return parseCells(readText(files, `xl/worksheets/sheet${index}.xml`), sharedStrings);
+function parseWorkbookSheets(xml: string): string[] {
+  return [...xml.matchAll(/<sheet name="([^"]+)"/g)].map((m) => unescapeXml(m[1]!));
 }
 
-function readText(files: Record<string, Uint8Array>, name: string): string {
-  const bytes = files[name];
-  if (bytes === undefined) {
-    throw new Error(`缺少工作簿部件：${name}`);
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
-function milliFromText(value: string): bigint {
-  const negative = value.startsWith('-');
-  const [integer, fraction = ''] = (negative ? value.slice(1) : value).split('.');
-  const milli = BigInt(integer || '0') * 1000n + BigInt((fraction + '000').slice(0, 3));
-  return negative ? -milli : milli;
-}
-
-function textFromMilli(value: bigint): string {
-  const negative = value < 0n;
-  const absolute = negative ? -value : value;
-  return `${negative ? '-' : ''}${absolute / 1000n}.${String(absolute % 1000n).padStart(3, '0')}`;
-}
-
-function expectedTotals(rows: MovementWorkbookRow[], predicate: (row: MovementWorkbookRow) => boolean) {
-  let inQty = 0n;
-  let outQty = 0n;
-  for (const row of rows) {
-    if (!predicate(row)) {
-      continue;
-    }
-    const quantity = milliFromText(row.quantity);
-    if (row.direction === 'in') {
-      inQty += quantity;
-    } else {
-      outQty += quantity;
-    }
-  }
-  return {
-    inText: textFromMilli(inQty),
-    outText: textFromMilli(outQty),
-    balanceText: textFromMilli(inQty - outQty),
-  };
-}
-
-/** 测试内最小公式求值器：只覆盖本工作簿查询页用到的函数，用于执行生成的公式文本。 */
-function formulaToJs(formula: string): string {
-  let result = '';
-  let index = 0;
-  while (index < formula.length) {
-    if (formula[index] === '"') {
-      let end = index + 1;
-      while (end < formula.length) {
-        if (formula[end] === '"') {
-          if (formula[end + 1] === '"') {
-            end += 2;
-            continue;
-          }
-          break;
-        }
-        end += 1;
-      }
-      result += formula.slice(index, end + 1);
-      index = end + 1;
-    } else {
-      let end = index;
-      while (end < formula.length && formula[end] !== '"') {
-        end += 1;
-      }
-      result += formula
-        .slice(index, end)
-        .replace(/明细表!\$?([A-Z]{1,2})\$?\d+:\$?([A-Z]{1,2})\$?\d+/g, (_match, left, right) => {
-          assert.equal(left, right, '公式范围必须同列');
-          return `RANGE("${left}")`;
-        })
-        .replace(/\$?([A-Z]{1,2})\$?(\d+)/g, (_match, column, row) => `cells.${column}${row}`)
-        .replace(/<>/g, '!=')
-        .replace(/(?<![<>!])=(?!=)/g, '==')
-        .replace(/&/g, '+');
-      index = end;
-    }
-  }
-  return result;
-}
-
-function SUM(range: Range): number {
-  let total = 0;
-  for (const value of range) {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      total += value;
-    }
-  }
-  return total;
-}
-
-function criteriaMatches(value: unknown, criterion: unknown): boolean {
-  if (typeof criterion === 'number') {
-    return value === criterion;
-  }
-  const text = String(criterion);
-  if (text.startsWith('=')) {
-    return value === text.slice(1).replace(/~([*?~])/g, '$1');
-  }
-  return value === text;
-}
-
-function SUMIFS(sumRange: Range, ...criteria: unknown[]): number {
-  let total = 0;
-  for (let index = 0; index < sumRange.length; index += 1) {
-    let matched = true;
-    for (let pair = 0; pair < criteria.length; pair += 2) {
-      const values = criteria[pair] as Range;
-      if (!criteriaMatches(values[index], criteria[pair + 1])) {
-        matched = false;
-        break;
-      }
-    }
-    const value = sumRange[index];
-    if (matched && typeof value === 'number' && Number.isFinite(value)) {
-      total += value;
-    }
-  }
-  return total;
-}
-
-function SUBSTITUTE(text: unknown, search: unknown, replacement: unknown): string {
-  return String(text).split(String(search)).join(String(replacement));
-}
-
-function MOD(value: number, divisor: number): number {
-  return ((value % divisor) + divisor) % divisor;
-}
-
-function INT(value: number): number {
-  return Math.floor(value);
-}
-
-function TEXT(value: unknown, format: unknown): string {
-  const number = Math.trunc(Number(value));
-  const sign = number < 0 ? '-' : '';
-  return sign + String(Math.abs(number)).padStart(String(format).length, '0');
-}
-
-const IF = (condition: boolean, whenTrue: unknown, whenFalse: unknown): unknown => (condition ? whenTrue : whenFalse);
-const OR = (...values: unknown[]): boolean => values.some(Boolean);
-const AND = (...values: unknown[]): boolean => values.every(Boolean);
-
-function evaluateFormula(formula: string, cells: Record<string, unknown>, range: (column: string) => Range) {
-  const body = formulaToJs(formula);
-  const run = new Function(
-    'cells',
-    'RANGE',
-    'SUM',
-    'SUMIFS',
-    'SUBSTITUTE',
-    'MOD',
-    'INT',
-    'TEXT',
-    'IF',
-    'OR',
-    'AND',
-    `return (${body});`,
-  );
-  return run(cells, range, SUM, SUMIFS, SUBSTITUTE, MOD, INT, TEXT, IF, OR, AND) as unknown;
-}
-
-function buildCellResolver(
-  formulas: Map<string, string>,
-  constants: Record<string, unknown>,
-  range: (column: string) => Range,
-): Record<string, unknown> {
-  const cache = new Map<string, unknown>();
-  let resolver: Record<string, unknown>;
-  resolver = new Proxy<Record<string, unknown>>(
-    {},
-    {
-      get(_target, key) {
-        if (typeof key !== 'string') {
-          return undefined;
-        }
-        if (Object.prototype.hasOwnProperty.call(constants, key)) {
-          return constants[key];
-        }
-        if (cache.has(key)) {
-          return cache.get(key);
-        }
-        const formula = formulas.get(key);
-        if (formula === undefined) {
-          throw new Error(`公式引用了未定义单元格：${key}`);
-        }
-        const value = evaluateFormula(formula, resolver, range);
-        cache.set(key, value);
-        return value;
+test('buildMovementsWorkbook 生成首表产量汇总 + 每位职工独立明细表', () => {
+  const workbook = buildMovementsWorkbook({
+    from: '2026-12-01',
+    to: '2026-12-05',
+    rows: [
+      {
+        occurredOn: '2026-12-02',
+        workerId: 'w-zhang',
+        workerName: '张三',
+        materialName: 'A100规格',
+        quantity: '10.500',
+        weightKg: '25.250',
+        createdAt: '2026-12-02T09:00:00Z',
       },
-    },
-  );
-  return resolver;
-}
+      {
+        occurredOn: '2026-12-01',
+        workerId: 'w-zhang',
+        workerName: '张三',
+        materialName: 'A100规格',
+        quantity: '4.500',
+        weightKg: '10.750',
+        createdAt: '2026-12-01T08:00:00Z',
+      },
+      {
+        occurredOn: '2026-12-03',
+        workerId: 'w-zhang',
+        workerName: '张三',
+        materialName: 'B200规格',
+        quantity: '3.000',
+        weightKg: '6.000',
+        createdAt: '2026-12-03T10:00:00Z',
+      },
+      {
+        occurredOn: '2026-12-04',
+        workerId: 'w-li',
+        workerName: '李四',
+        materialName: 'A100规格',
+        quantity: '8.000',
+        weightKg: '16.000',
+        createdAt: '2026-12-04T11:00:00Z',
+      },
+    ],
+  });
 
-function detailRanges(detailCells: Map<string, ParsedCell>, lastRow: number): (column: string) => Range {
-  const columns = new Map<string, Range>();
-  const length = Math.max(0, lastRow - 1);
-  for (const [ref, cell] of detailCells) {
-    const match = /^([A-Z]+)(\d+)$/.exec(ref);
-    if (!match) {
-      continue;
-    }
-    const row = Number(match[2]);
-    if (row < 2 || row > lastRow || cell.value === undefined) {
-      continue;
-    }
-    const column = match[1];
-    if (column === undefined) {
-      continue;
-    }
-    if (!columns.has(column)) {
-      columns.set(column, new Array<number | string | undefined>(length));
-    }
-    const values = columns.get(column);
-    if (values !== undefined) {
-      values[row - 2] = cell.type === 's' ? cell.value : Number(cell.value);
-    }
-  }
-  return (column: string) => columns.get(column) ?? new Array<number | string | undefined>(length);
-}
+  assert.equal(workbook.rowCount, 4);
+  assert.equal(workbook.workerCount, 2);
+  assert.equal(workbook.sheetNames[0], SUMMARY_SHEET_NAME);
+  assert.equal(workbook.sheetNames.length, 3);
+  assert.ok(workbook.sheetNames.includes('张三'));
+  assert.ok(workbook.sheetNames.includes('李四'));
 
-function build(rows: MovementWorkbookRow[]) {
-  const { bytes } = buildMovementsWorkbook({ occurredOn: DAY, rows });
-  const files = unzipSync(bytes);
-  const sharedStrings = parseSharedStrings(readText(files, 'xl/sharedStrings.xml'));
-  return {
-    files,
-    sharedStrings,
-    detailXml: readText(files, 'xl/worksheets/sheet5.xml'),
-    queryXml: readText(files, 'xl/worksheets/sheet4.xml'),
-    detailCells: readSheet(files, sharedStrings, 5),
-    queryCells: readSheet(files, sharedStrings, 4),
-  };
-}
+  const entries = unzipEntries(workbook.bytes);
+  const sheetNames = parseWorkbookSheets(entries.get('xl/workbook.xml')!);
+  assert.deepEqual(sheetNames, workbook.sheetNames);
 
-test('正常整数数量：查询页保持原有简单公式，不写隐藏辅助列', () => {
-  const { detailXml, queryXml, detailCells, queryCells } = build([
-    { occurredOn: DAY, materialName: '普通物料', direction: 'in', quantity: '5.000', weightKg: '2.500' },
-    { occurredOn: DAY, materialName: '普通物料', direction: 'out', quantity: '2.000', weightKg: '1.000' },
-  ]);
+  const shared = parseSharedStrings(entries.get('xl/sharedStrings.xml')!);
+  const summaryCells = parseSheetCells(entries.get('xl/worksheets/sheet1.xml')!, shared);
 
-  assert.equal(detailCells.has('J3'), false);
-  assert.equal(detailCells.has('M4'), false);
-  assert.equal(detailXml.includes('hidden="1"'), false);
-  assert.equal(queryXml.includes('hidden="1"'), false);
-  assert.equal(queryCells.has('H10'), false);
-  assert.match(queryCells.get('C6')?.formula ?? '', /SUMIFS\(明细表!E\$2:E\$999995/);
-  assert.match(queryCells.get('C7')?.formula ?? '', /SUMIFS\(明细表!F\$2:F\$999995/);
-  assert.equal(queryCells.get('C8')?.formula, 'C6-C7');
-});
-
-test('高精度数量：查询 C6:C8 仍是动态公式，明细/查询写隐藏分段辅助列', () => {
-  const { detailXml, queryXml, detailCells, queryCells } = build([
-    { occurredOn: DAY, materialName: '超高精度', direction: 'in', quantity: PRECISE, weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '超高精度', direction: 'out', quantity: '0.001', weightKg: '0.001' },
-  ]);
-
-  assert.equal(detailCells.get('J3')?.value, '12345678');
-  assert.equal(detailCells.get('K3')?.value, '9012345');
-  assert.equal(detailCells.get('L3')?.value, '678');
-  assert.equal(detailCells.get('M3'), undefined);
-  assert.equal(detailCells.get('M4')?.value, '0');
-  assert.equal(detailCells.get('N4')?.value, '0');
-  assert.equal(detailCells.get('O4')?.value, '1');
-  assert.match(detailXml, /<col min="10" max="15"[^>]*hidden="1"\/>/);
-  assert.match(queryXml, /<col min="8" max="9"[^>]*hidden="1"\/>/);
-  assert.equal(queryCells.get('C6')?.formula?.includes('TEXT'), true);
-  assert.equal(queryCells.get('C7')?.formula?.includes('TEXT'), true);
-  assert.equal(queryCells.get('C8')?.formula?.includes('TEXT'), true);
-  assert.equal(queryCells.get('C6')?.value, undefined);
-  assert.equal(queryCells.get('C7')?.value, undefined);
-  assert.equal(queryCells.get('C8')?.value, undefined);
-  for (let row = 10; row <= 23; row += 1) {
-    for (const column of ['H', 'I']) {
-      const cell = queryCells.get(`${column}${row}`);
-      if (cell !== undefined) {
-        assert.ok(cell.formula, `${column}${row} 应是隐藏中间公式`);
-        assert.equal(cell.value, undefined, `${column}${row} 不应带静态缓存值`);
-      }
-    }
-  }
-  assert.ok(queryCells.get('F1')?.value?.includes('隐藏分段公式'));
-});
-
-test('工作簿结构：10 页、明细 9 列表头与前 3 列留空、汇总高精度静态值', () => {
-  const rows: MovementWorkbookRow[] = [
-    { occurredOn: DAY, materialName: '普通物料', direction: 'in', quantity: '5.000', weightKg: '2.500' },
-    { occurredOn: DAY, materialName: '超高精度', direction: 'in', quantity: PRECISE, weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '超高精度', direction: 'out', quantity: '0.001', weightKg: '0.001' },
-  ];
-  const { files, sharedStrings, detailCells, queryCells } = build(rows);
-
-  const workbookXml = readText(files, 'xl/workbook.xml');
+  assert.equal(summaryCells.get('A1')?.value, '职工产量汇总（2026-12-01 至 2026-12-05）');
   assert.deepEqual(
-    [...workbookXml.matchAll(/<sheet name="([^"]+)"/g)].map((match) => decodeXml(match[1])),
-    [...SHEET_NAMES],
+    SUMMARY_HEADERS.map((_h, i) => summaryCells.get(`${String.fromCharCode(65 + i)}3`)?.value),
+    [...SUMMARY_HEADERS],
   );
-  assert.match(workbookXml, /fullCalcOnLoad="1"/);
 
+  // 总计行检查：张三 18.000 / 42.000 + 李四 8.000 / 16.000 = 26.000 / 58.000
+  const allValues = [...summaryCells.values()].map((c) => c.value);
+  assert.ok(allValues.includes('总计'));
+  assert.ok(allValues.includes('26.000'));
+  assert.ok(allValues.includes('58.000'));
+  assert.ok(allValues.includes('15.000')); // 张三 A100 合并 10.500 + 4.500
+  assert.ok(allValues.includes('36.000')); // 张三 A100 重量 25.250 + 10.750
+
+  // 校验张三的明细 Sheet（按日期升序：12-01 在 12-02 之前）
+  const zhangIndex = workbook.sheetNames.indexOf('张三') + 1;
+  const zhangCells = parseSheetCells(entries.get(`xl/worksheets/sheet${zhangIndex}.xml`)!, shared);
+  assert.equal(zhangCells.get('A1')?.value, '张三 产量明细（2026-12-01 至 2026-12-05）');
   assert.deepEqual(
-    DETAIL_HEADERS.map((_header, index) => detailCells.get(`${String.fromCharCode(65 + index)}2`)?.value),
-    [...DETAIL_HEADERS],
+    WORKER_DETAIL_HEADERS.map((_h, i) => zhangCells.get(`${String.fromCharCode(65 + i)}3`)?.value),
+    [...WORKER_DETAIL_HEADERS],
   );
-  assert.equal(detailCells.has('J2'), false, '明细表只有 9 列');
-  for (const ref of ['B3', 'D3', 'G3']) {
-    const cell = detailCells.get(ref);
-    assert.ok(cell, `${ref} 应保留空单元格样式`);
-    assert.equal(cell.value, undefined);
-    assert.equal(cell.formula, undefined);
-  }
-  assert.equal(Number(detailCells.get('A3')?.value), excelDateSerial(DAY), '日期写成 Excel 数值');
-  for (const rowIndex of [3, 4, 5]) {
-    for (const column of ['P', 'Q', 'R', 'S', 'T']) {
-      assert.equal(detailCells.has(`${column}${rowIndex}`), false, `不应写入 ${column} 列`);
-    }
-  }
-
-  const summaryCells = readSheet(files, sharedStrings, 3);
-  assert.equal(summaryCells.get('A3')?.value, '普通物料');
-  assert.match(summaryCells.get('B3')?.formula ?? '', /SUMIFS\(明细表!E\$2:E\$999995/);
-  assert.equal(summaryCells.get('A4')?.value, '超高精度');
-  assert.equal(summaryCells.get('B4')?.value, PRECISE, '高精度入库按十进制精确静态写入');
-  assert.equal(summaryCells.get('C4')?.value, '0.001');
-  assert.equal(summaryCells.get('D4')?.value, '123456789012345.677', '库存为精确差');
-  assert.equal(summaryCells.get('B4')?.formula, undefined);
-  assert.ok(summaryCells.get('I1')?.value?.includes('按文本原样保留'));
-
-  assert.ok(queryCells.get('D3'), '查询页保留商品名称下拉单元格');
+  assert.equal(zhangCells.get('A4')?.value, String(excelDateSerial('2026-12-01')));
+  assert.equal(zhangCells.get('B4')?.value, '张三');
+  assert.equal(zhangCells.get('C4')?.value, 'A100规格');
+  assert.equal(zhangCells.get('D4')?.value, '4.500');
+  assert.equal(zhangCells.get('E4')?.value, '10.750');
+  assert.equal(zhangCells.get('A5')?.value, String(excelDateSerial('2026-12-02')));
+  assert.equal(zhangCells.get('A7')?.value, '合计');
+  assert.equal(zhangCells.get('D7')?.value, '18.000');
+  assert.equal(zhangCells.get('E7')?.value, '42.000');
 });
 
-test('查询公式求值：空/日期/物料条件、正负结存、进位借位与精确文本', () => {
-  const rows: MovementWorkbookRow[] = [
-    { occurredOn: DAY, materialName: '普通物料', direction: 'in', quantity: '5.000', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '普通物料', direction: 'out', quantity: '2.000', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '超高精度', direction: 'in', quantity: PRECISE, weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '超高精度', direction: 'out', quantity: '0.001', weightKg: '0.001' },
-    { occurredOn: PREVIOUS_DAY, materialName: '超高精度', direction: 'in', quantity: '2.000', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '负结存', direction: 'in', quantity: '2.000', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '负结存', direction: 'out', quantity: '3.000', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '进位物料', direction: 'in', quantity: '9999999.999', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: '进位物料', direction: 'in', quantity: '0.001', weightKg: '1.000' },
-    { occurredOn: DAY, materialName: 'A*B?C~D', direction: 'in', quantity: '1.000', weightKg: '1.000' },
-  ];
-  const { detailCells, queryCells } = build(rows);
-  const lastRow = rows.length + 2;
-  const range = detailRanges(detailCells, lastRow);
-  const formulas = new Map<string, string>();
-  for (const [ref, cell] of queryCells) {
-    if (cell.formula !== undefined) {
-      formulas.set(ref, cell.formula);
-    }
-  }
+test('同名不同 workerId 职工自动区分，未登记职工归入末尾', () => {
+  const workbook = buildMovementsWorkbook({
+    from: '2026-12-01',
+    to: '2026-12-01',
+    rows: [
+      { occurredOn: '2026-12-01', workerId: 'w-1', workerName: '王五', materialName: 'M1', quantity: '1.000', weightKg: '2.000' },
+      { occurredOn: '2026-12-01', workerId: 'w-2', workerName: '王五', materialName: 'M2', quantity: '3.000', weightKg: '4.000' },
+      { occurredOn: '2026-12-01', workerId: null, workerName: null, materialName: 'M3', quantity: '5.000', weightKg: '6.000' },
+    ],
+  });
 
-  const scenarios = [
-    { name: '空条件', date: '', material: '', predicate: () => true },
-    {
-      name: '仅日期',
-      date: excelDateSerial(DAY),
-      material: '',
-      predicate: (row: MovementWorkbookRow) => row.occurredOn === DAY,
-    },
-    {
-      name: '仅物料',
-      date: '',
-      material: '超高精度',
-      predicate: (row: MovementWorkbookRow) => row.materialName === '超高精度',
-    },
-    {
-      name: '日期+物料',
-      date: excelDateSerial(DAY),
-      material: '超高精度',
-      predicate: (row: MovementWorkbookRow) => row.occurredOn === DAY && row.materialName === '超高精度',
-    },
-    {
-      name: '负结存',
-      date: '',
-      material: '负结存',
-      predicate: (row: MovementWorkbookRow) => row.materialName === '负结存',
-    },
-    {
-      name: '进位',
-      date: '',
-      material: '进位物料',
-      predicate: (row: MovementWorkbookRow) => row.materialName === '进位物料',
-    },
-    {
-      name: '通配符字面物料',
-      date: '',
-      material: 'A*B?C~D',
-      predicate: (row: MovementWorkbookRow) => row.materialName === 'A*B?C~D',
-    },
-  ];
+  assert.deepEqual(workbook.sheetNames, ['产量汇总', '王五', '王五(2)', '未登记职工']);
+  assert.equal(workbook.workerCount, 3);
+});
 
-  for (const scenario of scenarios) {
-    const cells = buildCellResolver(formulas, { B3: scenario.date, D3: scenario.material }, range);
-    const expected = expectedTotals(rows, scenario.predicate);
-    assert.equal(cells.C6, expected.inText, `${scenario.name} 入库`);
-    assert.equal(cells.C7, expected.outText, `${scenario.name} 出库`);
-    assert.equal(cells.C8, expected.balanceText, `${scenario.name} 库存`);
-  }
+test('空时间段仅生成产量汇总并提示无记录', () => {
+  const workbook = buildMovementsWorkbook({
+    from: '2026-12-01',
+    to: '2026-12-07',
+    rows: [],
+  });
+  assert.equal(workbook.rowCount, 0);
+  assert.equal(workbook.workerCount, 0);
+  assert.deepEqual(workbook.sheetNames, ['产量汇总']);
+
+  const entries = unzipEntries(workbook.bytes);
+  const shared = parseSharedStrings(entries.get('xl/sharedStrings.xml')!);
+  const summaryCells = parseSheetCells(entries.get('xl/worksheets/sheet1.xml')!, shared);
+  assert.equal(summaryCells.get('A4')?.value, '该时间段内暂无职工生产入库记录');
+});
+
+test('超 15 位高精度数值按文本精确保留并正确十进制汇总', () => {
+  const high = '123456789012345.125';
+  assert.equal(isExcelExactDecimal(high), false);
+  const workbook = buildMovementsWorkbook({
+    from: '2026-12-01',
+    to: '2026-12-01',
+    rows: [
+      { occurredOn: '2026-12-01', workerId: 'w-1', workerName: '精度测试', materialName: '超精', quantity: high, weightKg: '1.000' },
+      { occurredOn: '2026-12-01', workerId: 'w-1', workerName: '精度测试', materialName: '超精', quantity: '0.876', weightKg: '2.000' },
+    ],
+  });
+  const entries = unzipEntries(workbook.bytes);
+  const shared = parseSharedStrings(entries.get('xl/sharedStrings.xml')!);
+  const summaryCells = parseSheetCells(entries.get('xl/worksheets/sheet1.xml')!, shared);
+  assert.equal(summaryCells.get('C4')?.type, 's');
+  assert.equal(summaryCells.get('C4')?.value, '123456789012346.001');
+});
+
+test('sanitizeSheetName 清洗非法字符、首尾单引号空白、控制空白、UTF-16 31 码元并大小写不敏感去重', () => {
+  const used = new Set<string>(['产量汇总']);
+  assert.equal(sanitizeSheetName("张/三:*?[测试]'", used), '张_三____测试_');
+  assert.equal(sanitizeSheetName(" '王师傅\t\n' ", used), '王师傅__');
+  assert.equal(sanitizeSheetName('产量汇总', used), '产量汇总(2)');
+  const longName = '一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五';
+  const s1 = sanitizeSheetName(longName, used);
+  const s2 = sanitizeSheetName(longName, used);
+  assert.ok(s1.length <= 31);
+  assert.ok(s2.length <= 31);
+  assert.notEqual(s1, s2);
+  // 含代理对（emoji 每个占 2 个 UTF-16 码元）：严格不超过 31 UTF-16 码元且不截断代理对
+  const emojiName = '😀'.repeat(20);
+  const sEmoji = sanitizeSheetName(emojiName, used);
+  assert.ok(sEmoji.length <= 31);
+  assert.equal(sEmoji, '😀'.repeat(15));
+});
+
+test('同名与「张三(2)」撞名不冲突，同 workerId 期间改名固定取最新记录姓名', () => {
+  const workbook = buildMovementsWorkbook({
+    from: '2026-12-01',
+    to: '2026-12-05',
+    rows: [
+      { occurredOn: '2026-12-01', workerId: 'w-1', workerName: '张三', materialName: 'M1', quantity: '1.000', weightKg: '1.000' },
+      { occurredOn: '2026-12-02', workerId: 'w-2', workerName: '张三', materialName: 'M1', quantity: '2.000', weightKg: '2.000' },
+      { occurredOn: '2026-12-03', workerId: 'w-3', workerName: '张三(2)', materialName: 'M1', quantity: '3.000', weightKg: '3.000' },
+      // w-4 先后改名，故意倒序传入，展示名应稳定取 12-04 的最新姓名「赵新名」
+      { occurredOn: '2026-12-04', workerId: 'w-4', workerName: '赵新名', materialName: 'M1', quantity: '4.000', weightKg: '4.000' },
+      { occurredOn: '2026-12-01', workerId: 'w-4', workerName: '赵旧名', materialName: 'M1', quantity: '1.000', weightKg: '1.000' },
+    ],
+  });
+  assert.equal(new Set(workbook.sheetNames).size, workbook.sheetNames.length);
+  assert.ok(workbook.sheetNames.includes('赵新名'));
+  assert.ok(!workbook.sheetNames.includes('赵旧名'));
+});
+
+test('非法日期或 from > to 抛出 TypeError', () => {
+  assert.throws(() => buildMovementsWorkbook({ from: '2026-02-30', to: '2026-03-01', rows: [] }), TypeError);
+  assert.throws(() => buildMovementsWorkbook({ from: '2026-12-05', to: '2026-12-01', rows: [] }), TypeError);
 });

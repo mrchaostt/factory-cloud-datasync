@@ -11,6 +11,7 @@ import type {
   Movement,
   MovementBatchInput,
   MovementExcelExport,
+  MovementExportRange,
   MovementInput,
   MovementPatch,
   MovementQuery,
@@ -23,6 +24,7 @@ import type {
   StockRow,
   StatsToday,
   UpdateUserInput,
+  User,
   UserAccount,
   UserListResult,
   Worker,
@@ -32,19 +34,24 @@ import type {
   WorkerProductionResult,
 } from './dto.js';
 import { bytesToBase64 } from './binary.js';
+import { buildMovementDetailsWorkbook } from './movement-detail-workbook.js';
+import type { MovementDetailWorkbook } from './movement-detail-workbook.js';
 import { buildMovementsWorkbook } from './movement-workbook.js';
 import type { MovementWorkbook } from './movement-workbook.js';
 import { ApiError } from './errors.js';
-import { isDirection, isOccurredOn, normalizePageParams } from './validation.js';
+import { isDirection, isManagerRole, isOccurredOn, normalizePageParams } from './validation.js';
 
-/** 导出只依赖流水里的这些字段，其余（工人/创建人/时间）既不读取也不写入工作簿。 */
+/** 导出流程依赖的流水字段 */
 interface MovementRowForExport {
   id: string;
   occurredOn: string;
+  workerId?: string | null;
+  workerName?: string | null;
   materialName: string;
   direction: Direction;
   quantity: string;
   weightKg: string;
+  createdAt?: string;
 }
 
 export interface ApiResponseLike {
@@ -141,6 +148,14 @@ export class ApiClient {
     return this.#request<HealthStatus>('GET', '/health', { auth: false });
   }
 
+  /**
+   * 读取当前登录账号（服务端按 Bearer token 解析）。
+   * 返回口径与登录响应中的 `user` 一致：`{ id, username?, displayName, role, permissions }`。
+   */
+  async me(): Promise<User> {
+    return this.#request<User>('GET', '/auth/me', { auth: true });
+  }
+
   async listMovements(query: MovementQuery = {}): Promise<Paginated<Movement>> {
     const { page, pageSize } = normalizePageParams(query);
     return this.#request<Paginated<Movement>>('GET', '/movements', {
@@ -173,42 +188,100 @@ export class ApiClient {
   }
 
   /**
-   * 按业务日导出全部未删除流水为 XLSX；日期为 YYYY-MM-DD，不受列表分页/筛选影响。
+   * 按时间段导出全部未删除入库流水为「职工产量统计」XLSX；起止日期均为 YYYY-MM-DD，不受列表分页/筛选影响。
    *
-   * 数据全部经现有的 `GET /movements?from=to=date` 分页接口读取，XLSX 在本机生成后
-   * 仍返回与云端导出相同的 `{ fileName, base64, rowCount }` 契约，调用方无需感知变化。
-   *
-   * 跨页一致性：接口没有快照隔离，这里逐页核对 `total` 不变、行 ID 不重复、
-   * `occurredOn` 都等于导出日，且短页只允许出现在取满 `total` 之后；任一项不满足即抛错，
-   * 不返回残缺文件。无法检测的场景见 `#readDayMovements` 的说明。
+   * 兼容传入单日字符串（等价于 `{ from: date, to: date }`）。
+   * 仅老板 / 管理员（boss / admin）可导出：导出前调用 `GET /auth/me` 校验角色，录入员即使拥有
+   * `workers:manage` 权限也会被拒绝（产量表含全部职工的个人产出，口径上只对管理层开放）。
+   * 数据全部经 `GET /movements?direction=in&from=...&to=...` 分页接口读取，XLSX 在本机生成：
+   * - 首个 Sheet 为「产量汇总」（罗列每位职工在该时间段内各规格产出及个人小计、全厂总计）；
+   * - 后续 Sheet 按每位职工独立拆分，展示该职工在该时间段内的全部入库明细与个人合计。
    */
-  async exportMovementsExcel(occurredOn: string): Promise<MovementExcelExport> {
-    if (!isOccurredOn(occurredOn)) {
-      throw new ApiError('VALIDATION_ERROR', 'date 必须是 YYYY-MM-DD 的有效日期。', {
-        details: { field: 'date' },
+  async exportWorkerProductionExcel(
+    rangeOrDate: MovementExportRange | string,
+  ): Promise<MovementExcelExport> {
+    const range = resolveExportRange(rangeOrDate);
+    const currentUser = await this.me();
+    if (!isManagerRole(currentUser.role)) {
+      throw new ApiError('FORBIDDEN', '仅老板或管理员（boss / admin）可以导出职工产量表。', {
+        status: 403,
       });
     }
-    const movements = await this.#readDayMovements(occurredOn);
+    const movements = await this.#readRangeMovements(range.from, range.to, 'in');
     let workbook: MovementWorkbook;
     try {
       workbook = buildMovementsWorkbook({
-        occurredOn,
+        from: range.from,
+        to: range.to,
+        rows: movements.map((movement) => ({
+          occurredOn: movement.occurredOn,
+          workerId: movement.workerId ?? null,
+          workerName: movement.workerName ?? null,
+          materialName: movement.materialName,
+          quantity: movement.quantity,
+          weightKg: movement.weightKg,
+          createdAt: movement.createdAt,
+        })),
+      });
+    } catch (error) {
+      throw new ApiError('INTERNAL_ERROR', '导出数据格式不正确，无法生成 Excel。', { cause: error });
+    }
+    const fileName =
+      range.from === range.to
+        ? `职工产量统计-${range.from}.xlsx`
+        : `职工产量统计-${range.from}_至_${range.to}.xlsx`;
+    return {
+      fileName,
+      base64: bytesToBase64(workbook.bytes),
+      rowCount: workbook.rowCount,
+      workerCount: workbook.workerCount,
+    };
+  }
+
+  /**
+   * 按时间段导出「流水表（物料进出明细）」XLSX；起止日期均为 YYYY-MM-DD，不受列表分页/筛选影响。
+   *
+   * 兼容传入单日字符串（等价于 `{ from: date, to: date }`）。
+   * 与职工产量导出不同，这里不传 `direction`，读取该时间段内的全部入库与出库流水；
+   * 工作簿复刻原「简易出入库表」结构（主页 / 说明 / 出入库汇总 / 查询 / 明细表 / 商品名称 / Sheet1~4），
+   * 明细表不含职工、创建人与去向。
+   */
+  async exportMovementDetailsExcel(
+    rangeOrDate: MovementExportRange | string,
+  ): Promise<MovementExcelExport> {
+    const range = resolveExportRange(rangeOrDate);
+    const movements = await this.#readRangeMovements(range.from, range.to);
+    let workbook: MovementDetailWorkbook;
+    try {
+      workbook = buildMovementDetailsWorkbook({
+        from: range.from,
+        to: range.to,
         rows: movements.map((movement) => ({
           occurredOn: movement.occurredOn,
           materialName: movement.materialName,
           direction: movement.direction,
           quantity: movement.quantity,
           weightKg: movement.weightKg,
+          createdAt: movement.createdAt,
         })),
       });
     } catch (error) {
       throw new ApiError('INTERNAL_ERROR', '导出数据格式不正确，无法生成 Excel。', { cause: error });
     }
+    const fileName =
+      range.from === range.to
+        ? `简易出入库表-${range.from}.xlsx`
+        : `简易出入库表-${range.from}_至_${range.to}.xlsx`;
     return {
-      fileName: `出入库明细-${occurredOn}.xlsx`,
+      fileName,
       base64: bytesToBase64(workbook.bytes),
       rowCount: workbook.rowCount,
     };
+  }
+
+  /** 兼容别名：等价于 {@link exportWorkerProductionExcel}（历史调用方仍按职工产量统计导出）。 */
+  async exportMovementsExcel(rangeOrDate: MovementExportRange | string): Promise<MovementExcelExport> {
+    return this.exportWorkerProductionExcel(rangeOrDate);
   }
 
   async listStock(query: StockQuery = {}): Promise<Paginated<StockRow>> {
@@ -316,28 +389,25 @@ export class ApiClient {
   }
 
   /**
-   * 逐页读取单日全部流水并做跨页一致性校验。
+   * 逐页读取时间段内的全部流水并做跨页一致性校验。
    *
-   * 接口按 `occurred_on desc, id desc` 稳定排序，且 from=to=date 时 occurred_on 恒定，
-   * 同一数据集内分页顺序确定，因此可以靠结构信号发现导出期间的并发变更：
-   * - 各页返回的 `total` 必须一致；
-   * - 同一 `id` 不得出现两次（并发插入把某行挤到下一页时会重复）；
-   * - 每行 `occurredOn` 必须等于导出日；
-   * - 只允许在已取满 `total` 后出现短页，否则说明数据在读取中减少。
+   * 接口按 `occurred_on desc, id desc` 稳定排序，逐页核对：
+   * - 各页返回的 `total` 一致；
+   * - 同一 `id` 不得重复；
+   * - 传入 `direction` 时每行必须与之一致；每行都必须满足 `from <= occurredOn <= to`；
+   * - 只允许在已取满 `total` 后出现短页。
    *
-   * 接口没有快照隔离，以下场景无法检测（只能接受后由用户重试）：
-   * - 同总数下「删一行 + 增一行」，且新增行的 id 恰好补在其它分页窗口之外；
-   * - 已读行被并发修改了数量/重量/物料名（id、日期都不变）；
-   * - 数据在第 1 页之后整体替换为另一批同总数、同日期且 id 完全不重叠的行。
+   * 不传 `direction` 时读取全部入库与出库（流水明细表导出）。
    */
-  async #readDayMovements(occurredOn: string): Promise<MovementRowForExport[]> {
+  async #readRangeMovements(from: string, to: string, direction?: Direction): Promise<MovementRowForExport[]> {
     const movements: MovementRowForExport[] = [];
     const seenIds = new Set<string>();
     let total: number | null = null;
     for (let page = 1; ; page += 1) {
       const result = await this.listMovements({
-        from: occurredOn,
-        to: occurredOn,
+        direction,
+        from,
+        to,
         page,
         pageSize: EXPORT_PAGE_SIZE,
       });
@@ -362,7 +432,11 @@ export class ApiClient {
         if (!isMovementRow(item)) {
           throw new ApiError('INTERNAL_ERROR', '服务端响应格式不正确。');
         }
-        if (item.occurredOn !== occurredOn) {
+        if (
+          (direction !== undefined && item.direction !== direction) ||
+          item.occurredOn < from ||
+          item.occurredOn > to
+        ) {
           throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
         }
         if (seenIds.has(item.id)) {
@@ -372,7 +446,6 @@ export class ApiClient {
         movements.push(item);
       }
       if (result.items.length < EXPORT_PAGE_SIZE) {
-        // 过早短页：还没取满 total 就没有数据了，说明有行在读取期间被删除/移动
         if (movements.length !== total) {
           throw new ApiError('INTERNAL_ERROR', '导出数据在读取过程中发生变化，请重新导出。');
         }
@@ -464,6 +537,30 @@ function safeJsonParse(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** 导出入口统一校验日期范围：兼容单日字符串，并校验格式与起止顺序。 */
+function resolveExportRange(rangeOrDate: MovementExportRange | string): MovementExportRange {
+  const range: MovementExportRange =
+    typeof rangeOrDate === 'string'
+      ? { from: rangeOrDate, to: rangeOrDate }
+      : rangeOrDate;
+  if (!isRecord(range) || !isOccurredOn(range.from)) {
+    throw new ApiError('VALIDATION_ERROR', '开始日期必须是 YYYY-MM-DD 的有效日期。', {
+      details: { field: 'from' },
+    });
+  }
+  if (!isOccurredOn(range.to)) {
+    throw new ApiError('VALIDATION_ERROR', '结束日期必须是 YYYY-MM-DD 的有效日期。', {
+      details: { field: 'to' },
+    });
+  }
+  if (range.from > range.to) {
+    throw new ApiError('VALIDATION_ERROR', '开始日期不能晚于结束日期。', {
+      details: { field: 'from' },
+    });
+  }
+  return { from: range.from, to: range.to };
 }
 
 function toApiError(status: number, payload: unknown): ApiError {

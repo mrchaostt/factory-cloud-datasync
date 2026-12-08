@@ -18,7 +18,9 @@ const CHANNELS = {
   syncJournalLoad: 'desktop:sync-journal:load',
   syncJournalSave: 'desktop:sync-journal:save',
   masterCacheLoad: 'desktop:master-cache:load',
-  masterCacheSave: 'desktop:master-cache:save'
+  masterCacheSave: 'desktop:master-cache:save',
+  offlineDataDirGet: 'desktop:offline-data-dir:get',
+  offlineDataDirOpen: 'desktop:offline-data-dir:open'
 } as const;
 
 const bridge: DesktopBridge = {
@@ -33,7 +35,9 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(CHANNELS.syncJournalSave, entries),
   loadMasterCache: () => ipcRenderer.invoke(CHANNELS.masterCacheLoad),
   saveMasterCache: (cache: MasterCacheSnapshot) =>
-    ipcRenderer.invoke(CHANNELS.masterCacheSave, cache)
+    ipcRenderer.invoke(CHANNELS.masterCacheSave, cache),
+  getOfflineDataDir: () => ipcRenderer.invoke(CHANNELS.offlineDataDirGet),
+  openOfflineDataDir: () => ipcRenderer.invoke(CHANNELS.offlineDataDirOpen)
 };
 
 contextBridge.exposeInMainWorld('desktopBridge', bridge);

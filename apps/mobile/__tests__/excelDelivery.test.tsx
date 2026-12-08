@@ -90,9 +90,31 @@ test('把 base64 写成缓存目录里的真实 .xlsx 后交给系统分享', as
   expect(mockFileWrite).toHaveBeenCalledWith('UEsDBAoAAAAA', { encoding: 'base64' });
   expect(mockShareAsync).toHaveBeenCalledWith(
     'file:///cache/movements-export/report.xlsx',
-    expect.objectContaining({ mimeType: XLSX_MIME_TYPE }),
+    expect.objectContaining({
+      mimeType: XLSX_MIME_TYPE,
+      dialogTitle: '保存或分享 Excel',
+      UTI: 'org.openxmlformats.spreadsheetml.sheet',
+    }),
   );
   expect(mockDirectoryDelete).toHaveBeenCalledTimes(1);
+});
+
+test('自定义 dialogTitle 原样透传给系统分享面板', async () => {
+  await deliverExcelFile(RESULT, '2026-11-29', '保存或分享流水表 Excel');
+
+  expect(mockShareAsync).toHaveBeenCalledWith(
+    'file:///cache/movements-export/report.xlsx',
+    expect.objectContaining({ dialogTitle: '保存或分享流水表 Excel' }),
+  );
+});
+
+test('dialogTitle 为空白时回退为通用文案', async () => {
+  await deliverExcelFile(RESULT, '2026-11-29', '   ');
+
+  expect(mockShareAsync).toHaveBeenCalledWith(
+    'file:///cache/movements-export/report.xlsx',
+    expect.objectContaining({ dialogTitle: '保存或分享 Excel' }),
+  );
 });
 
 test('空文件或非法记录数在写盘前拒绝', async () => {

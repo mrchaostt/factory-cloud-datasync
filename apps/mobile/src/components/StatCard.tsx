@@ -2,7 +2,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Direction } from '@factory-cloud-datasnyc/shared';
 import { formatQuantity } from '../lib/format';
-import { cardShadow, colors, numberText, radius } from '../theme';
+import { cardShadow, colors, numberText, radius, serifTitle } from '../theme';
 
 export interface StatCardProps {
   direction: Direction;
@@ -91,8 +91,9 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   value: {
+    ...serifTitle,
     fontSize: 20,
-    fontWeight: '600',
+    fontWeight: '500',
     letterSpacing: -0.2,
     color: colors.ink,
     ...numberText,

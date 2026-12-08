@@ -9,11 +9,26 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { ApiError, Role, User, UserAccount } from '@factory-cloud-datasnyc/shared';
+import type {
+  ApiError,
+  AssignableRole,
+  Permission,
+  Role,
+  User,
+  UserAccount,
+} from '@factory-cloud-datasnyc/shared';
 import {
+  ALL_PERMISSIONS,
+  DEFAULT_LOGGER_PERMISSIONS,
   DISPLAY_NAME_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
+  canEditDisplayName,
+  canManageAccount,
+  canResetUserPassword,
+  isAssignableRole,
+  isBossRole,
+  normalizePermissions,
   validatePassword,
 } from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
@@ -26,18 +41,56 @@ import { describeError, toApiError } from '../lib/apiError';
 import { colors, radius } from '../theme';
 
 const ROLE_LABELS: Record<Role, string> = {
+  boss: '老板 boss',
+  admin: '管理员 admin',
   logger: '录入员 logger',
-  admin: '老板 admin',
 };
+
+const ROLE_TAG_STYLES: Record<Role, { backgroundColor: string; color: string }> = {
+  boss: { backgroundColor: colors.brandTint, color: colors.brand },
+  admin: { backgroundColor: colors.inTint, color: colors.in },
+  logger: { backgroundColor: colors.surface2, color: colors.ink3 },
+};
+
+const PERMISSION_LABELS: Record<Permission, string> = {
+  'movements:write': '流水写入',
+  'workers:manage': '职工管理',
+};
+
+/** 列表里的权限摘要：boss / admin 为全量授权，logger 按逐项授权展示 */
+export function permissionsSummary(account: Pick<UserAccount, 'role' | 'permissions'>): string {
+  if (account.role === 'boss') {
+    return '全部权限 · 可管理管理员';
+  }
+  if (account.role === 'admin') {
+    return '全部业务权限';
+  }
+  const granted = normalizePermissions(account.permissions);
+  if (granted.length === 0) {
+    return '仅查看';
+  }
+  return granted.map((permission) => PERMISSION_LABELS[permission]).join(' · ');
+}
+
+function permissionTestId(scope: 'create' | 'edit', permission: Permission): string {
+  return `${scope}-permission-${permission.replace(':', '-')}`;
+}
 
 export interface ManageScreenProps {
   currentUser: User;
   onSessionExpired: () => void;
   /** 清空本地会话并回到登录页；notice 为登录页顶部提示 */
   onSignedOut: (notice: string | null) => void;
+  /** 当前登录账号被自己修改后回传，调用方据此同步会话里的角色/显示名/权限 */
+  onCurrentUserUpdated?: (updated: UserAccount) => void;
 }
 
-export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: ManageScreenProps) {
+export function ManageScreen({
+  currentUser,
+  onSessionExpired,
+  onSignedOut,
+  onCurrentUserUpdated,
+}: ManageScreenProps) {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [usersLoading, setUsersLoading] = useState(true);
   const [usersRefreshing, setUsersRefreshing] = useState(false);
@@ -57,8 +110,19 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
   const [createUsername, setCreateUsername] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
   const [createPassword, setCreatePassword] = useState('');
+  const [createRole, setCreateRole] = useState<AssignableRole>('logger');
+  const [createPermissions, setCreatePermissions] = useState<Permission[]>([
+    ...DEFAULT_LOGGER_PERMISSIONS,
+  ]);
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+
+  const [editTarget, setEditTarget] = useState<UserAccount | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editRole, setEditRole] = useState<AssignableRole>('logger');
+  const [editPermissions, setEditPermissions] = useState<Permission[]>([]);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [resetTarget, setResetTarget] = useState<UserAccount | null>(null);
   const [resetPassword, setResetPassword] = useState('');
@@ -67,6 +131,8 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
 
   const [deleteTarget, setDeleteTarget] = useState<UserAccount | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isBoss = isBossRole(currentUser.role);
 
   const loadUsers = useCallback(async (mode: 'initial' | 'refresh' = 'initial') => {
     const ticket = ++usersTicketRef.current;
@@ -146,9 +212,18 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
     setCreateUsername('');
     setCreateDisplayName('');
     setCreatePassword('');
+    setCreateRole('logger');
+    setCreatePermissions([...DEFAULT_LOGGER_PERMISSIONS]);
     setCreateError(null);
     setCreateOpen(true);
   };
+
+  const togglePermission = (current: Permission[], permission: Permission): Permission[] =>
+    ALL_PERMISSIONS.filter((item) =>
+      item === permission
+        ? !current.includes(item)
+        : current.includes(item),
+    );
 
   const submitCreate = async () => {
     if (creating) {
@@ -178,6 +253,8 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
       setCreateError(issue);
       return;
     }
+    // 管理员只能建录入员；老板可在录入员与管理员之间选择
+    const role: AssignableRole = isBoss ? createRole : 'logger';
     setCreating(true);
     setActionError(null);
     setSuccessNotice(null);
@@ -185,7 +262,8 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
       await apiClient.createUser({
         username,
         displayName,
-        role: 'logger',
+        role,
+        ...(role === 'logger' ? { permissions: normalizePermissions(createPermissions) } : {}),
         password: createPassword,
       });
       setCreateOpen(false);
@@ -195,6 +273,80 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
       setCreateError(toApiError(caught).message);
     } finally {
       setCreating(false);
+    }
+  };
+
+  const openEdit = (account: UserAccount) => {
+    setEditTarget(account);
+    setEditDisplayName(account.displayName);
+    setEditRole(isAssignableRole(account.role) ? account.role : 'logger');
+    setEditPermissions(normalizePermissions(account.permissions));
+    setEditError(null);
+  };
+
+  /**
+   * 切换编辑对象角色时的权限口径：
+   * - 降为录入员：原本就是录入员的沿用其原权限，管理员降级则给录入员默认权限（流水写入），
+   *   绝不能落成「仅查看」这种把降级账号变成只读的意外结果；
+   * - 升为管理员：管理员天然拥有全部业务权限，权限数组清空。
+   */
+  const changeEditRole = (nextRole: AssignableRole) => {
+    setEditRole(nextRole);
+    if (nextRole === 'logger') {
+      const original = editTarget;
+      setEditPermissions(
+        original && original.role === 'logger'
+          ? normalizePermissions(original.permissions)
+          : [...DEFAULT_LOGGER_PERMISSIONS],
+      );
+    } else {
+      setEditPermissions([]);
+    }
+  };
+
+  const submitEdit = async () => {
+    if (savingEdit || !editTarget) {
+      return;
+    }
+    const displayName = editDisplayName.trim();
+    setEditError(null);
+    if (displayName.length === 0) {
+      setEditError('请输入显示名。');
+      return;
+    }
+    if (displayName.length > DISPLAY_NAME_MAX_LENGTH) {
+      setEditError(`显示名不能超过 ${DISPLAY_NAME_MAX_LENGTH} 个字符。`);
+      return;
+    }
+    const target = editTarget;
+    const manageable = canManageAccount(currentUser, target);
+    // 管理员不能改角色，其能管理的账号必然是录入员
+    const targetRole: AssignableRole =
+      isBoss && manageable ? editRole : (isAssignableRole(target.role) ? target.role : 'logger');
+    const patch = manageable
+      ? {
+          displayName,
+          ...(isBoss ? { role: targetRole } : {}),
+          ...(targetRole === 'logger'
+            ? { permissions: normalizePermissions(editPermissions) }
+            : {}),
+        }
+      : { displayName };
+    setSavingEdit(true);
+    setActionError(null);
+    setSuccessNotice(null);
+    try {
+      const updated = await apiClient.updateUser(target.id, patch);
+      setEditTarget(null);
+      if (updated.id === currentUser.id) {
+        onCurrentUserUpdated?.(updated);
+      }
+      setSuccessNotice(`账号 ${target.username} 已保存。`);
+      await loadUsers('refresh');
+    } catch (caught) {
+      setEditError(toApiError(caught).message);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -267,12 +419,21 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
     }
   };
 
+  const editManageable = editTarget ? canManageAccount(currentUser, editTarget) : false;
+  const editRoleEditable = editManageable && isBoss;
+  const editPermissionRole: AssignableRole = editRoleEditable
+    ? editRole
+    : editTarget && isAssignableRole(editTarget.role)
+      ? editTarget.role
+      : 'logger';
+  const editPermissionsVisible = editManageable && editPermissionRole === 'logger';
+
   return (
     <View style={styles.screen}>
       <ScreenHeader
         title="管理"
-        subtitle="当前账号 · 密码 · 用户角色"
-        badge="老板"
+        subtitle="当前账号 · 密码 · 用户角色与权限"
+        badge={isBoss ? '老板' : '管理员'}
         lastUpdatedAt={lastUpdatedAt}
         refreshing={usersLoading || usersRefreshing}
         error={usersError !== null}
@@ -308,7 +469,9 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
               <Feather name="user" size={15} color={colors.brand} />
               <View>
                 <Text style={styles.currentName}>{currentUser.displayName}</Text>
-                <Text style={styles.currentRole}>{ROLE_LABELS[currentUser.role]}</Text>
+                <Text style={styles.currentRole}>
+                  {ROLE_LABELS[currentUser.role]} · {permissionsSummary(currentUser)}
+                </Text>
               </View>
             </View>
             <Pressable
@@ -408,6 +571,9 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
         ) : (
           users.map((item) => {
             const isSelf = item.id === currentUser.id;
+            const canEdit = canEditDisplayName(currentUser, item);
+            const canReset = canResetUserPassword(currentUser, item);
+            const canManage = canManageAccount(currentUser, item);
             return (
               <View key={item.id} style={styles.userCard} testID={`user-account-${item.username}`}>
                 <View style={styles.userTop}>
@@ -420,17 +586,9 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
                     </Text>
                   </View>
                   <View
-                    style={[
-                      styles.roleTag,
-                      { backgroundColor: item.role === 'admin' ? colors.brandTint : colors.surface2 },
-                    ]}
+                    style={[styles.roleTag, { backgroundColor: ROLE_TAG_STYLES[item.role].backgroundColor }]}
                   >
-                    <Text
-                      style={[
-                        styles.roleText,
-                        { color: item.role === 'admin' ? colors.brand : colors.ink3 },
-                      ]}
-                    >
+                    <Text style={[styles.roleText, { color: ROLE_TAG_STYLES[item.role].color }]}>
                       {ROLE_LABELS[item.role]}
                     </Text>
                   </View>
@@ -448,37 +606,52 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
                   </View>
                   {isSelf ? <Text style={styles.selfTag}>当前登录账号</Text> : null}
                 </View>
+                <Text style={styles.permissionLine} testID={`permissions-${item.username}`}>
+                  权限：{permissionsSummary(item)}
+                </Text>
                 <View style={styles.userActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    testID={`reset-password-${item.username}`}
-                    onPress={() => openReset(item)}
-                    style={styles.actionButton}
-                  >
-                    <Text style={styles.actionText}>重置密码</Text>
-                  </Pressable>
-                  {item.role === 'logger' ? (
-                    <>
-                      <Pressable
-                        accessibilityRole="button"
-                        testID={`toggle-enabled-${item.username}`}
-                        onPress={() => void updateAccount(item, { enabled: !item.enabled })}
-                        style={styles.actionButton}
-                      >
-                        <Text style={styles.actionText}>{item.enabled ? '停用' : '启用'}</Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        testID={`delete-user-${item.username}`}
-                        onPress={() => {
-                          setActionError(null);
-                          setDeleteTarget(item);
-                        }}
-                        style={[styles.actionButton, styles.actionDanger]}
-                      >
-                        <Text style={[styles.actionText, styles.actionDangerText]}>删除账号</Text>
-                      </Pressable>
-                    </>
+                  {canEdit ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID={`edit-user-${item.username}`}
+                      onPress={() => openEdit(item)}
+                      style={styles.actionButton}
+                    >
+                      <Text style={styles.actionText}>编辑</Text>
+                    </Pressable>
+                  ) : null}
+                  {canReset ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID={`reset-password-${item.username}`}
+                      onPress={() => openReset(item)}
+                      style={styles.actionButton}
+                    >
+                      <Text style={styles.actionText}>重置密码</Text>
+                    </Pressable>
+                  ) : null}
+                  {canManage ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID={`toggle-enabled-${item.username}`}
+                      onPress={() => void updateAccount(item, { enabled: !item.enabled })}
+                      style={styles.actionButton}
+                    >
+                      <Text style={styles.actionText}>{item.enabled ? '停用' : '启用'}</Text>
+                    </Pressable>
+                  ) : null}
+                  {canManage ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID={`delete-user-${item.username}`}
+                      onPress={() => {
+                        setActionError(null);
+                        setDeleteTarget(item);
+                      }}
+                      style={[styles.actionButton, styles.actionDanger]}
+                    >
+                      <Text style={[styles.actionText, styles.actionDangerText]}>删除</Text>
+                    </Pressable>
                   ) : null}
                 </View>
               </View>
@@ -489,7 +662,7 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
 
       <ModalSheet
         visible={createOpen}
-        title="新增录入员账号"
+        title="新增账号"
         testID="manage-create-modal"
         onClose={() => {
           if (!creating) {
@@ -497,7 +670,11 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
           }
         }}
       >
-        <Text style={styles.sectionHint}>仅可新增录入员账号，老板账号唯一。</Text>
+        <Text style={styles.sectionHint}>
+          {isBoss
+            ? '可新增录入员或管理员账号；老板账号唯一，不可新增。'
+            : '管理员仅可新增录入员账号。'}
+        </Text>
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>用户名</Text>
           <TextInput
@@ -524,6 +701,73 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
             editable={!creating}
           />
         </View>
+        {isBoss ? (
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>角色</Text>
+            <View style={styles.chipRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: createRole === 'logger' }}
+                testID="create-role-logger"
+                disabled={creating}
+                onPress={() => setCreateRole('logger')}
+                style={[styles.chip, createRole === 'logger' ? styles.chipActive : null]}
+              >
+                <Text
+                  style={[styles.chipText, createRole === 'logger' ? styles.chipTextActive : null]}
+                >
+                  录入员 logger
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: createRole === 'admin' }}
+                testID="create-role-admin"
+                disabled={creating}
+                onPress={() => setCreateRole('admin')}
+                style={[styles.chip, createRole === 'admin' ? styles.chipActive : null]}
+              >
+                <Text
+                  style={[styles.chipText, createRole === 'admin' ? styles.chipTextActive : null]}
+                >
+                  管理员 admin
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <Text style={styles.fixedRole}>角色：录入员 logger</Text>
+        )}
+        {createRole === 'logger' ? (
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>权限</Text>
+            <View style={styles.chipRow}>
+              {ALL_PERMISSIONS.map((permission) => {
+                const active = createPermissions.includes(permission);
+                return (
+                  <Pressable
+                    key={permission}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: active }}
+                    testID={permissionTestId('create', permission)}
+                    disabled={creating}
+                    onPress={() =>
+                      setCreatePermissions((current) => togglePermission(current, permission))
+                    }
+                    style={[styles.chip, active ? styles.chipActive : null]}
+                  >
+                    <Text style={[styles.chipText, active ? styles.chipTextActive : null]}>
+                      {PERMISSION_LABELS[permission]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.sectionHint}>
+              录入员默认拥有「流水写入」，可按需追加「职工管理」。
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>初始密码（至少 {PASSWORD_MIN_LENGTH} 位）</Text>
           <TextInput
@@ -552,10 +796,118 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
           <Pressable
             accessibilityRole="button"
             disabled={creating}
+            testID="manage-confirm-create"
             onPress={() => void submitCreate()}
             style={[styles.modalButton, styles.modalButtonPrimary, creating ? styles.disabled : null]}
           >
             <Text style={styles.modalButtonPrimaryText}>{creating ? '创建中…' : '创建账号'}</Text>
+          </Pressable>
+        </View>
+      </ModalSheet>
+
+      <ModalSheet
+        visible={editTarget !== null}
+        title="编辑账号"
+        testID="manage-edit-modal"
+        onClose={() => {
+          if (!savingEdit) {
+            setEditTarget(null);
+          }
+        }}
+      >
+        <Text style={styles.sectionHint}>
+          {editTarget
+            ? `正在编辑 ${editTarget.displayName}（${editTarget.username}）。`
+            : ''}
+        </Text>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>显示名</Text>
+          <TextInput
+            value={editDisplayName}
+            onChangeText={setEditDisplayName}
+            accessibilityLabel="编辑显示名"
+            placeholder="界面展示的姓名"
+            placeholderTextColor={colors.ink4}
+            style={styles.input}
+            editable={!savingEdit}
+          />
+        </View>
+        {editRoleEditable ? (
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>角色</Text>
+            <View style={styles.chipRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: editRole === 'logger' }}
+                testID="edit-role-logger"
+                disabled={savingEdit}
+                onPress={() => changeEditRole('logger')}
+                style={[styles.chip, editRole === 'logger' ? styles.chipActive : null]}
+              >
+                <Text style={[styles.chipText, editRole === 'logger' ? styles.chipTextActive : null]}>
+                  录入员 logger
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: editRole === 'admin' }}
+                testID="edit-role-admin"
+                disabled={savingEdit}
+                onPress={() => changeEditRole('admin')}
+                style={[styles.chip, editRole === 'admin' ? styles.chipActive : null]}
+              >
+                <Text style={[styles.chipText, editRole === 'admin' ? styles.chipTextActive : null]}>
+                  管理员 admin
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+        {editPermissionsVisible ? (
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>权限</Text>
+            <View style={styles.chipRow}>
+              {ALL_PERMISSIONS.map((permission) => {
+                const active = editPermissions.includes(permission);
+                return (
+                  <Pressable
+                    key={permission}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: active }}
+                    testID={permissionTestId('edit', permission)}
+                    disabled={savingEdit}
+                    onPress={() =>
+                      setEditPermissions((current) => togglePermission(current, permission))
+                    }
+                    style={[styles.chip, active ? styles.chipActive : null]}
+                  >
+                    <Text style={[styles.chipText, active ? styles.chipTextActive : null]}>
+                      {PERMISSION_LABELS[permission]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+        {editError ? <Text style={styles.formError}>{editError}</Text> : null}
+        <View style={styles.modalActions}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={savingEdit}
+            onPress={() => setEditTarget(null)}
+            style={styles.modalButton}
+          >
+            <Text style={styles.modalButtonText}>取消</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={savingEdit}
+            testID="manage-confirm-edit"
+            onPress={() => void submitEdit()}
+            style={[styles.modalButton, styles.modalButtonPrimary, savingEdit ? styles.disabled : null]}
+          >
+            <Text style={styles.modalButtonPrimaryText}>{savingEdit ? '保存中…' : '保存'}</Text>
           </Pressable>
         </View>
       </ModalSheet>
@@ -621,7 +973,7 @@ export function ManageScreen({ currentUser, onSessionExpired, onSignedOut }: Man
         }}
       >
         <Text style={styles.sectionHint}>
-          确认删除录入员账号{' '}
+          确认删除账号{' '}
           {deleteTarget ? `${deleteTarget.displayName}（${deleteTarget.username}）` : ''} 吗？删除后该账号无法再登录，历史流水记录仍保留。
         </Text>
         <View style={styles.modalActions}>
@@ -725,6 +1077,10 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.ink2,
   },
+  fixedRole: {
+    fontSize: 12,
+    color: colors.ink3,
+  },
   input: {
     height: 40,
     paddingHorizontal: 11,
@@ -754,6 +1110,33 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.55,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  chip: {
+    height: 32,
+    paddingHorizontal: 11,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipActive: {
+    borderColor: colors.brand,
+    backgroundColor: colors.brandTint,
+  },
+  chipText: {
+    fontSize: 12,
+    color: colors.ink2,
+  },
+  chipTextActive: {
+    color: colors.brand,
+    fontWeight: '600',
   },
   listHead: {
     flexDirection: 'row',
@@ -835,14 +1218,20 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: colors.ink4,
   },
+  permissionLine: {
+    fontSize: 11.5,
+    color: colors.ink2,
+  },
   userActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 7,
     marginTop: 1,
   },
   actionButton: {
-    flex: 1,
+    minWidth: 74,
     height: 31,
+    paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: colors.line2,
     borderRadius: radius.sm,

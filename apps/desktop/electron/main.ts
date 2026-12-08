@@ -1,16 +1,12 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import type { DesktopConfig } from './bridge';
 import { IPC_CHANNELS } from './bridge';
 import { ConfigStore } from './config-store';
-import {
-  ExportFileNameConflictError,
-  readExportSavePayload,
-  uniqueExportFilePath,
-  writeExportFileExclusive
-} from './export-file';
+import { MainSessionTracker, saveExportWithPermission } from './export-save';
 import { OfflineStore } from './offline-store';
-import { isSessionEnvelope, SessionStore } from './token-store';
+import { isSessionEnvelope, normalizeSessionEnvelope, SessionStore } from './token-store';
 
 const isDev = !app.isPackaged;
 // 固定应用名，保证 userData / 单实例 / Windows AppUserModelId 稳定
@@ -18,24 +14,50 @@ app.setName('FactoryMaterial');
 let mainWindow: BrowserWindow | null = null;
 
 function registerIpc(config: ConfigStore, tokens: SessionStore, offline: OfflineStore): void {
-  ipcMain.handle(IPC_CHANNELS.sessionLoad, async () => ({
-    session: await tokens.load(),
-    encryptionAvailable: await tokens.isEncryptionAvailable()
-  }));
+  /**
+   * 主进程侧记录的当前登录会话：随 session:load / save / clear 更新。
+   * 导出等敏感操作只用它向服务端二次确认角色（渲染进程传参不可信，本地缓存的角色也不可信）。
+   * 会话同时绑定「登录那一刻的 API 地址」，之后 config:set 改地址不会改变校验目标。
+   */
+  const sessionTracker = new MainSessionTracker();
+
+  ipcMain.handle(IPC_CHANNELS.sessionLoad, async () => {
+    const opSeq = sessionTracker.beginSessionOp();
+    const apiBaseUrl = config.get().apiBaseUrl;
+    const stored = await tokens.load();
+    if (stored) {
+      sessionTracker.commitSession(opSeq, stored.token, apiBaseUrl);
+    } else {
+      sessionTracker.commitCleared(opSeq);
+    }
+    return {
+      session: stored,
+      encryptionAvailable: await tokens.isEncryptionAvailable()
+    };
+  });
 
   ipcMain.handle(IPC_CHANNELS.sessionSave, async (_event, value: unknown) => {
+    const opSeq = sessionTracker.beginSessionOp();
+    const apiBaseUrl = config.get().apiBaseUrl;
     const encryptionAvailable = await tokens.isEncryptionAvailable();
     if (!isSessionEnvelope(value)) {
       return { persisted: false, encryptionAvailable };
     }
+    const normalized = normalizeSessionEnvelope(value);
+    // 先校验 await 期间是否已被 session:clear 或更新的会话操作取代，避免迟到保存复活旧会话。
+    // 同 token 重复保存（如仅刷新 displayName）不会把地址改绑到当前 config。
+    if (!sessionTracker.commitSession(opSeq, normalized.token, apiBaseUrl)) {
+      return { persisted: false, encryptionAvailable };
+    }
     return {
-      persisted: await tokens.save(value),
+      persisted: await tokens.save(normalized),
       encryptionAvailable
     };
   });
 
   ipcMain.handle(IPC_CHANNELS.sessionClear, () => {
-    tokens.clear();
+    sessionTracker.clearSession();
+    return tokens.clear();
   });
 
   ipcMain.handle(IPC_CHANNELS.configGet, () => config.get());
@@ -65,46 +87,38 @@ function registerIpc(config: ConfigStore, tokens: SessionStore, offline: Offline
     offline.saveMasterCache(cache);
   });
 
-  // 导出文件只走「用户选择位置的另存对话框」：渲染进程既拿不到 fs，也不能指定路径。
-  // 落盘由主进程排他新建，目标已存在时自动改名，绝不覆盖任何已有文件。
-  ipcMain.handle(IPC_CHANNELS.saveExport, async (_event, value: unknown) => {
-    const payload = readExportSavePayload(value);
-    if (!payload) {
-      return { saved: false, canceled: false, message: '导出文件数据无效，请重新生成。' };
-    }
-    const options = {
-      title: '保存出入库流水',
-      defaultPath: uniqueExportFilePath(app.getPath('documents'), payload.fileName),
-      buttonLabel: '保存',
-      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
-      properties: ['createDirectory' as const]
-    };
-    const selection = mainWindow
-      ? await dialog.showSaveDialog(mainWindow, options)
-      : await dialog.showSaveDialog(options);
-    if (selection.canceled || !selection.filePath) {
-      return { saved: false, canceled: true };
-    }
+  // 本地离线数据目录固定是 userData；渲染进程只能读取路径或请求系统打开，不能指定目录。
+  ipcMain.handle(IPC_CHANNELS.offlineDataDirGet, () => app.getPath('userData'));
+
+  ipcMain.handle(IPC_CHANNELS.offlineDataDirOpen, async () => {
+    const userDataDir = app.getPath('userData');
     try {
-      const written = await writeExportFileExclusive(selection.filePath, payload.bytes);
-      return {
-        saved: true,
-        canceled: false,
-        fileName: written.fileName,
-        filePath: written.filePath,
-        renamed: written.renamed
-      };
+      fs.mkdirSync(userDataDir, { recursive: true });
     } catch (error) {
       return {
-        saved: false,
-        canceled: false,
-        message:
-          error instanceof ExportFileNameConflictError
-            ? error.message
-            : '写入文件失败，请确认目标位置可写后重试。'
+        ok: false,
+        path: userDataDir,
+        message: error instanceof Error ? error.message : '无法创建本地数据目录。'
       };
     }
+    const message = await shell.openPath(userDataDir);
+    return { ok: message === '', path: userDataDir, message: message || undefined };
   });
+
+  // 导出文件只走「用户选择位置的另存对话框」：渲染进程既拿不到 fs，也不能指定路径。
+  // 落盘由主进程排他新建，目标已存在时自动改名，绝不覆盖任何已有文件。
+  // 职工产量导出要求管理角色：是否要求由主进程按实际工作簿字节独立判定，
+  // 角色校验只用主进程记录的 token 问服务端，对话框前后各一次，权限被收回时绝不写盘。
+  ipcMain.handle(IPC_CHANNELS.saveExport, async (_event, value: unknown) =>
+    saveExportWithPermission(value, {
+      verifyManager: () => sessionTracker.verifyManager(),
+      defaultDirectory: () => app.getPath('documents'),
+      showSaveDialog: (options) =>
+        mainWindow
+          ? dialog.showSaveDialog(mainWindow, options)
+          : dialog.showSaveDialog(options)
+    })
+  );
 }
 
 function createWindow(): void {
@@ -114,7 +128,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    backgroundColor: '#e8ecf0',
+    backgroundColor: '#faf9f5',
     title: '工厂物料入出库管理',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

@@ -16,7 +16,7 @@ import { saveStoredSession } from '../auth/tokenStore';
 import { Banner } from '../components/Banner';
 import { describeError, toApiError } from '../lib/apiError';
 import { isAdminRole, MOBILE_ROLE_DENIED_MESSAGE, MOBILE_ROLE_DENIED_TITLE } from '../lib/roleAccess';
-import { colors } from '../theme';
+import { colors, serifTitle } from '../theme';
 
 export interface LoginScreenProps {
   onLoggedIn: (result: LoginResult, persistent: boolean) => void;
@@ -86,9 +86,9 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
           </View>
         </View>
 
-        <Text style={styles.title}>老板登录</Text>
+        <Text style={styles.title}>老板 / 管理员登录</Text>
         <Text style={styles.description}>
-          仅限老板账号登录。登录后可查看今日统计、流水和物料结存，并管理工人与后台账号。
+          仅限老板或管理员账号登录。登录后可查看今日统计、流水和物料结存，并按账号权限管理职工与后台账号。
         </Text>
 
         {!storageAvailable ? (
@@ -164,14 +164,14 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.canvas,
   },
   container: {
     flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: 24,
     paddingBottom: 28,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.canvas,
   },
   brandRow: {
     flexDirection: 'row',
@@ -184,11 +184,13 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 10,
     backgroundColor: colors.side,
+    borderWidth: 1,
+    borderColor: 'rgba(204, 120, 92, 0.35)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   markText: {
-    color: colors.surface,
+    color: colors.brand,
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.4,
@@ -206,8 +208,9 @@ const styles = StyleSheet.create({
     color: colors.ink2,
   },
   title: {
+    ...serifTitle,
     fontSize: 22,
-    fontWeight: '600',
+    fontWeight: '500',
     letterSpacing: -0.2,
     color: colors.ink,
   },

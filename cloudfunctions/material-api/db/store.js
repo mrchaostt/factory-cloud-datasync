@@ -56,6 +56,21 @@ export function jsonLiteral(value) {
   return `${literal(JSON.stringify(value))}::jsonb`;
 }
 
+/**
+ * 写事务内重验 actor 用的最小凭据：id + 签发/鉴权时读到的 token_version。
+ * 返回 null 表示入参不合法，调用方直接按 actor_unauthorized 拒绝（不落任何写）。
+ */
+function resolveActorToken(actor) {
+  if (!actor || typeof actor.id !== 'string' || !UUID_PATTERN.test(actor.id)) {
+    return null;
+  }
+  const tokenVersion = actor.tokenVersion;
+  if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) {
+    return null;
+  }
+  return { id: actor.id, tokenVersion };
+}
+
 // numeric 全链路字符串；时间统一压成 UTC ISO 串（与旧实现 JS Date#toISOString 输出一致）
 const MOVEMENT_COLUMNS = `m.id,
        m.direction,
@@ -92,7 +107,9 @@ const USER_COLUMNS = `u.id,
        u.username,
        u.display_name,
        u.role,
+       u.permissions,
        u.enabled,
+       u.token_version,
        to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at`;
 
 export function createStore(db) {
@@ -113,9 +130,12 @@ export function createStore(db) {
     async findActiveUser(userId) {
       const { rows } = await query(
         `select id,
+                username,
                 display_name,
                 role,
+                permissions,
                 enabled,
+                token_version,
                 to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
           where id = ${uuidLiteral(userId)}
@@ -127,10 +147,13 @@ export function createStore(db) {
     async findUserForLogin(username) {
       const { rows } = await query(
         `select id,
+                username,
                 password_hash,
                 display_name,
                 role,
+                permissions,
                 enabled,
+                token_version,
                 to_char(password_updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as password_updated_at
            from users
           where username = ${literal(username)}
@@ -495,118 +518,233 @@ export function createStore(db) {
       return rows;
     },
 
-    async createUser({ username, displayName, role, passwordHash }) {
+    async createUser({ actor, username, displayName, role, permissions, passwordHash }) {
+      const verifiedActor = resolveActorToken(actor);
+      if (!verifiedActor) {
+        return { status: 'actor_unauthorized', row: null };
+      }
       // 用户名冲突只针对未删除账号（部分唯一索引要求带上 WHERE 谓词）；
       // 收敛成空结果，上层统一报 400（details.field=username）。
+      // 整个「重验 actor → 插入」在单条 SQL 内完成，避免鉴权后 actor 被降级/停用仍能写入。
       const { rows } = await query(
-        `with inserted as (
-           insert into users (username, password_hash, display_name, role)
-           values (
-             ${literal(username)},
-             ${literal(passwordHash)},
-             ${literal(displayName)},
-             ${literal(role)}
-           )
+        `with locked as materialized (
+           select u.id, u.role, u.enabled, u.token_version, u.deleted_at
+             from users u
+            where u.id = ${uuidLiteral(verifiedActor.id)}
+            for update
+         ), decision as (
+           select case
+                    when not exists (select 1 from locked) then 'actor_unauthorized'
+                    when (select deleted_at from locked) is not null then 'actor_unauthorized'
+                    when (select enabled from locked) = false then 'actor_unauthorized'
+                    when (select token_version from locked) <> ${literal(verifiedActor.tokenVersion)}
+                      then 'actor_unauthorized'
+                    when (select role from locked) not in ('boss', 'admin') then 'actor_forbidden'
+                    when ${literal(role)} = 'admin'
+                      and (select role from locked) <> 'boss' then 'actor_forbidden'
+                    else 'ok'
+                  end as status
+         ), inserted as (
+           insert into users (username, password_hash, display_name, role, permissions)
+           select ${literal(username)},
+                  ${literal(passwordHash)},
+                  ${literal(displayName)},
+                  ${literal(role)},
+                  ${jsonLiteral(permissions)}
+            where (select status from decision) = 'ok'
            on conflict (username) where deleted_at is null do nothing
-           returning *
+           returning id, username, display_name, role, permissions, enabled,
+                     to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at
          )
-         select ${USER_COLUMNS} from inserted u`,
+         select (select status from decision) as status,
+                (select jsonb_build_object(
+                   'id', id,
+                   'username', username,
+                   'display_name', display_name,
+                   'role', role,
+                   'permissions', permissions,
+                   'enabled', enabled,
+                   'created_at', created_at
+                 ) from inserted) as result`,
       );
-      return rows[0] ?? null;
+      const row = rows[0];
+      if (row?.status === 'ok') {
+        return row.result
+          ? { status: 'ok', row: row.result }
+          : { status: 'username_taken', row: null };
+      }
+      return { status: row?.status ?? 'actor_unauthorized', row: null };
     },
 
     /**
-     * 账号更新：单条 SQL 内完成「目标读取 → 老板账号保护 → 更新」。
-     * 已删除账号按不存在处理；老板账号禁止停用。
+     * 账号更新：单条 SQL 内完成「锁定 actor 与目标 → 重验 actor → 角色层级判定 → 更新」，
+     * 保证 ExecutePGSql 的原子性：鉴权后 actor 被降级/停用/改密都不会留下越权写入。
+     *
+     * 层级口径（与 packages/shared/src/validation.ts 的 canManageAccount / canEditDisplayName 对齐）：
+     * - actor 不存在/已删除/已停用/token_version 不一致：actor_unauthorized；
+     * - actor 当前角色不是 boss/admin：actor_forbidden；
+     * - 目标不存在：not_found；
+     * - 目标是 boss：仅本人可改名；改启用/角色/权限一律拒绝；他人不可操作；
+     * - 目标是 admin：仅 boss 可操作；admin 本人只能改显示名，其他 admin 不可操作；
+     * - 目标是 logger：boss / admin 均可操作；admin 不能提升为 admin。
+     * 结果角色为 boss/admin 时权限恒为 []；降级为 logger 且未显式提交权限时回填默认流水写权限。
      */
-    async updateUser(userId, { displayName, enabled }) {
+    async updateUser({ actor, userId, displayName, role, permissions, enabled }) {
+      const verifiedActor = resolveActorToken(actor);
+      if (!verifiedActor) {
+        return { status: 'actor_unauthorized', row: null };
+      }
       const nextDisplayName =
         displayName === undefined ? 'null::text' : `${literal(displayName)}::text`;
+      const nextRole = role === undefined ? 'null::text' : `${literal(role)}::text`;
+      const nextPermissions = permissions === undefined ? 'null::jsonb' : jsonLiteral(permissions);
       const nextEnabled = enabled === undefined ? 'null::boolean' : `${literal(enabled)}::boolean`;
       const { rows } = await query(
         `with locked as materialized (
            select u.id,
                   u.role,
-                  u.enabled
+                  u.enabled,
+                  u.permissions,
+                  u.token_version,
+                  u.deleted_at
              from users u
-            where u.id = ${uuidLiteral(userId)}
-              and u.deleted_at is null
-              for update
+            where u.id in (${uuidLiteral(verifiedActor.id)}, ${uuidLiteral(userId)})
+            order by u.id
+            for update
+         ), actor as (
+           select * from locked where id = ${uuidLiteral(verifiedActor.id)}
          ), target as (
-           select l.id,
-                  l.role,
-                  l.enabled,
-                  ${nextDisplayName} as next_display_name,
-                  ${nextEnabled} as next_enabled
-             from locked l
+           select * from locked
+            where id = ${uuidLiteral(userId)} and deleted_at is null
          ), decision as (
            select case
+                    when not exists (select 1 from actor)
+                      or (select deleted_at from actor) is not null
+                      or (select enabled from actor) = false
+                      or (select token_version from actor) <> ${literal(verifiedActor.tokenVersion)}
+                      then 'actor_unauthorized'
+                    when (select role from actor) not in ('boss', 'admin') then 'actor_forbidden'
                     when not exists (select 1 from target) then 'not_found'
-                    when exists (
-                      select 1
-                        from target t
-                       where t.role = 'admin'
-                         and coalesce(t.next_enabled, t.enabled) = false
-                    ) then 'admin_protected'
+                    when (select role from target) = 'boss' then case
+                      when (select id from target) <> ${uuidLiteral(verifiedActor.id)} then 'boss_self_only'
+                      when ${nextRole} is not null
+                        or ${nextPermissions} is not null
+                        or ${nextEnabled} is not null then 'boss_protected'
+                      else 'ok'
+                    end
+                    when (select role from target) = 'admin' then case
+                      when (select role from actor) = 'boss' then 'ok'
+                      when (select id from target) = ${uuidLiteral(verifiedActor.id)} then case
+                        when ${nextRole} is not null
+                          or ${nextPermissions} is not null
+                          or ${nextEnabled} is not null then 'admin_self_forbidden'
+                        else 'ok'
+                      end
+                      else 'admin_others_forbidden'
+                    end
+                    when (select role from actor) = 'admin'
+                      and ${nextRole} = 'admin' then 'promote_forbidden'
                     else 'ok'
                   end as status
+         ), target_values as (
+           select id,
+                  role,
+                  permissions,
+                  ${nextDisplayName} as next_display_name,
+                  ${nextRole} as next_role,
+                  ${nextPermissions} as next_permissions,
+                  ${nextEnabled} as next_enabled
+             from target
          ), updated as (
            update users u
               set display_name = coalesce(t.next_display_name, u.display_name),
+                  role = coalesce(t.next_role, u.role),
+                  permissions = case
+                    when coalesce(t.next_role, t.role) in ('boss', 'admin') then '[]'::jsonb
+                    when t.next_permissions is not null then t.next_permissions
+                    -- 仅「降级为 logger」时回填默认流水写权限；身份未变则保留原权限
+                    when t.next_role = 'logger' and t.role <> 'logger'
+                      then '["movements:write"]'::jsonb
+                    else u.permissions
+                  end,
                   enabled = coalesce(t.next_enabled, u.enabled),
+                  token_version = case
+                    when coalesce(t.next_enabled, u.enabled) = false and u.enabled = true
+                      then u.token_version + 1
+                    else u.token_version
+                  end,
                   password_updated_at = case
-                    when t.next_enabled = false and u.enabled = true then now()
+                    when coalesce(t.next_enabled, u.enabled) = false and u.enabled = true then now()
                     else u.password_updated_at
                   end
-             from target t
+             from target_values t
             where u.id = t.id
               and (select status from decision) = 'ok'
            returning u.*
          )
-         select d.status,
-                u.id,
-                u.username,
-                u.display_name,
-                u.role,
-                u.enabled,
-                to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at
-           from decision d
-           left join updated u on true`,
+         select (select status from decision) as status,
+                (select jsonb_build_object(
+                   'id', u.id,
+                   'username', u.username,
+                   'display_name', u.display_name,
+                   'role', u.role,
+                   'permissions', u.permissions,
+                   'enabled', u.enabled,
+                   'created_at', to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                 ) from updated u) as result`,
       );
       const row = rows[0];
-      if (!row || row.status === 'not_found') {
-        return { status: 'not_found', row: null };
+      const status = row?.status ?? 'not_found';
+      if (status !== 'ok') {
+        return { status, row: null };
       }
-      if (row.status === 'admin_protected') {
-        return { status: 'admin_protected', row: null };
-      }
-      return { status: 'ok', row };
+      return { status: 'ok', row: row.result };
     },
 
     /**
-     * 账号删除：仅未删除的 logger 可软删除；老板账号不可删除。
-     * 保留记录以维持历史流水的 created_by / updated_by 关联。
+     * 账号删除：单条 SQL 内完成「锁定 actor 与目标 → 重验 actor → 角色层级判定 → 软删除」。
+     * 保留记录以维持历史流水的 created_by / updated_by 关联；自增 token_version 立即失效旧 token。
      */
-    async deleteUser(userId) {
+    async deleteUser({ actor, userId }) {
+      const verifiedActor = resolveActorToken(actor);
+      if (!verifiedActor) {
+        return { status: 'actor_unauthorized' };
+      }
       const { rows } = await query(
         `with locked as materialized (
-           select u.id, u.role
+           select u.id, u.role, u.enabled, u.token_version, u.deleted_at
              from users u
-            where u.id = ${uuidLiteral(userId)}
-              and u.deleted_at is null
-              for update
+            where u.id in (${uuidLiteral(verifiedActor.id)}, ${uuidLiteral(userId)})
+            order by u.id
+            for update
+         ), actor as (
+           select * from locked where id = ${uuidLiteral(verifiedActor.id)}
+         ), target as (
+           select * from locked
+            where id = ${uuidLiteral(userId)} and deleted_at is null
          ), decision as (
            select case
-                    when not exists (select 1 from locked) then 'not_found'
-                    when exists (select 1 from locked l where l.role = 'admin') then 'admin_protected'
+                    when not exists (select 1 from actor)
+                      or (select deleted_at from actor) is not null
+                      or (select enabled from actor) = false
+                      or (select token_version from actor) <> ${literal(verifiedActor.tokenVersion)}
+                      then 'actor_unauthorized'
+                    when (select role from actor) not in ('boss', 'admin') then 'actor_forbidden'
+                    when not exists (select 1 from target) then 'not_found'
+                    when (select role from target) = 'boss' then 'boss_protected'
+                    when (select id from target) = ${uuidLiteral(verifiedActor.id)} then 'self_protected'
+                    when (select role from target) = 'admin'
+                      and (select role from actor) <> 'boss' then 'admin_protected'
                     else 'ok'
                   end as status
          ), updated as (
            update users u
               set deleted_at = now(),
                   enabled = false,
-                  password_updated_at = now()
+                  password_updated_at = now(),
+                  token_version = u.token_version + 1
             where u.id = ${uuidLiteral(userId)}
+              and u.deleted_at is null
               and (select status from decision) = 'ok'
            returning 1 as done
          )
@@ -615,34 +753,75 @@ export function createStore(db) {
       return { status: rows[0]?.status ?? 'not_found' };
     },
 
-    async changePassword(userId, passwordHash) {
+    /**
+     * 用户自助改密：仅当库内 token_version 仍等于鉴权时版本才写入，
+     * 避免并发密码重置被后到的旧请求覆盖；成功时自增 token_version 立即失效旧 token。
+     */
+    async changePassword(userId, expectedTokenVersion, passwordHash) {
+      if (!Number.isSafeInteger(expectedTokenVersion) || expectedTokenVersion < 1) {
+        return { updated: false };
+      }
       const { rows } = await query(
         `with updated as (
            update users
               set password_hash = ${literal(passwordHash)},
-                  password_updated_at = now()
+                  password_updated_at = now(),
+                  token_version = token_version + 1
             where id = ${uuidLiteral(userId)}
               and deleted_at is null
+              and enabled = true
+              and token_version = ${literal(expectedTokenVersion)}
            returning 1 as done
          )
          select count(*)::int as count from updated`,
       );
-      return (rows[0]?.count ?? 0) > 0;
+      return { updated: (rows[0]?.count ?? 0) > 0 };
     },
 
-    async resetUserPassword(userId, passwordHash) {
+    async resetUserPassword({ actor, userId, passwordHash }) {
+      const verifiedActor = resolveActorToken(actor);
+      if (!verifiedActor) {
+        return { status: 'actor_unauthorized' };
+      }
       const { rows } = await query(
-        `with updated as (
-           update users
+        `with locked as materialized (
+           select u.id, u.role, u.enabled, u.token_version, u.deleted_at
+             from users u
+            where u.id in (${uuidLiteral(verifiedActor.id)}, ${uuidLiteral(userId)})
+            order by u.id
+            for update
+         ), actor as (
+           select * from locked where id = ${uuidLiteral(verifiedActor.id)}
+         ), target as (
+           select * from locked
+            where id = ${uuidLiteral(userId)} and deleted_at is null
+         ), decision as (
+           select case
+                    when not exists (select 1 from actor)
+                      or (select deleted_at from actor) is not null
+                      or (select enabled from actor) = false
+                      or (select token_version from actor) <> ${literal(verifiedActor.tokenVersion)}
+                      then 'actor_unauthorized'
+                    when (select role from actor) not in ('boss', 'admin') then 'actor_forbidden'
+                    when not exists (select 1 from target) then 'not_found'
+                    when (select role from actor) = 'boss' then 'ok'
+                    when (select id from target) = ${uuidLiteral(verifiedActor.id)} then 'ok'
+                    when (select role from target) = 'logger' then 'ok'
+                    else 'forbidden'
+                  end as status
+         ), updated as (
+           update users u
               set password_hash = ${literal(passwordHash)},
-                  password_updated_at = now()
-            where id = ${uuidLiteral(userId)}
-              and deleted_at is null
+                  password_updated_at = now(),
+                  token_version = u.token_version + 1
+            where u.id = ${uuidLiteral(userId)}
+              and u.deleted_at is null
+              and (select status from decision) = 'ok'
            returning 1 as done
          )
-         select count(*)::int as count from updated`,
+         select status from decision`,
       );
-      return (rows[0]?.count ?? 0) > 0;
+      return { status: rows[0]?.status ?? 'not_found' };
     },
 
     /** §6 写事务：整条写路径＝一次 ExecutePGSql 调用内的 apply_movement()，单事务、可回滚。 */

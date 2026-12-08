@@ -1,4 +1,4 @@
-import type { Direction, Role } from './dto.js';
+import type { AssignableRole, Direction, Permission, Role } from './dto.js';
 
 /** 十进制字符串：1~15 位整数 + 最多 3 位小数，不带符号 */
 export const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,3})?$/;
@@ -57,7 +57,128 @@ export function isDirection(value: unknown): value is Direction {
 }
 
 export function isRole(value: unknown): value is Role {
+  return value === 'boss' || value === 'admin' || value === 'logger';
+}
+
+/** 可分配角色：boss 唯一，不允许经接口创建或变更 */
+export function isAssignableRole(value: unknown): value is AssignableRole {
   return value === 'admin' || value === 'logger';
+}
+
+/** 全部权限码，顺序即规范归一化顺序 */
+export const ALL_PERMISSIONS: readonly Permission[] = ['movements:write', 'workers:manage'];
+
+/** 录入员默认权限：保留三期「可录入流水」行为 */
+export const DEFAULT_LOGGER_PERMISSIONS: readonly Permission[] = ['movements:write'];
+
+export function isPermission(value: unknown): value is Permission {
+  return value === 'movements:write' || value === 'workers:manage';
+}
+
+export function isBossRole(role: string | undefined | null): boolean {
+  return role === 'boss';
+}
+
+/** 管理角色：老板与管理员拥有全部业务与账号管理权限 */
+export function isManagerRole(role: string | undefined | null): boolean {
+  return role === 'boss' || role === 'admin';
+}
+
+/**
+ * 归一化权限数组：过滤非法值、去重，并按 ALL_PERMISSIONS 顺序输出。
+ * 非数组一律返回 []（缺失权限视为无权限）。
+ */
+export function normalizePermissions(value: unknown): Permission[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const granted = new Set<Permission>();
+  for (const item of value) {
+    if (isPermission(item)) {
+      granted.add(item);
+    }
+  }
+  return ALL_PERMISSIONS.filter((permission) => granted.has(permission));
+}
+
+/** 返回错误文案；合法返回 null。权限必须是由合法权限码组成的数组 */
+export function validatePermissions(value: unknown): string | null {
+  if (!Array.isArray(value)) {
+    return '权限必须是数组。';
+  }
+  for (const item of value) {
+    if (!isPermission(item)) {
+      return '权限只能是 movements:write 或 workers:manage。';
+    }
+  }
+  return null;
+}
+
+/** 权限判定：boss / admin 拥有全部权限，logger 按 permissions 逐项判定 */
+export function hasPermission(
+  user: { role: Role; permissions?: readonly Permission[] } | null | undefined,
+  permission: Permission,
+): boolean {
+  if (!user) {
+    return false;
+  }
+  if (isManagerRole(user.role)) {
+    return true;
+  }
+  return Array.isArray(user.permissions) && user.permissions.includes(permission);
+}
+
+/**
+ * 账号管理权：不可操作自己，不可操作 boss（无论操作者是谁）。
+ * boss 可管理 admin / logger；admin 仅可管理 logger。
+ */
+export function canManageAccount(
+  actor: { id: string; role: Role } | null | undefined,
+  target: { id: string; role: Role },
+): boolean {
+  if (!actor || actor.id === target.id || target.role === 'boss') {
+    return false;
+  }
+  if (actor.role === 'boss') {
+    return target.role === 'admin' || target.role === 'logger';
+  }
+  if (actor.role === 'admin') {
+    return target.role === 'logger';
+  }
+  return false;
+}
+
+/**
+ * 改名权：管理角色可改自己的展示名；改他人展示名复用账号管理权。
+ */
+export function canEditDisplayName(
+  actor: { id: string; role: Role } | null | undefined,
+  target: { id: string; role: Role },
+): boolean {
+  if (!actor || !isManagerRole(actor.role)) {
+    return false;
+  }
+  if (actor.id === target.id) {
+    return true;
+  }
+  return canManageAccount(actor, target);
+}
+
+/**
+ * 重置密码权：与改名权同口径——boss 可重置自己/管理员/录入员，
+ * admin 可重置自己/录入员；录入员不可重置任何账号。
+ */
+export function canResetUserPassword(
+  actor: { id: string; role: Role } | null | undefined,
+  target: { id: string; role: Role },
+): boolean {
+  if (!actor || !isManagerRole(actor.role)) {
+    return false;
+  }
+  if (actor.id === target.id) {
+    return true;
+  }
+  return canManageAccount(actor, target);
 }
 
 /** 校验 YYYY-MM-DD 且是真实存在的日期（拒绝 2026-02-30） */
@@ -87,12 +208,12 @@ export function normalizeMaterialName(value: string): string {
   return value.trim();
 }
 
-/** 工人姓名：去首尾空格；写库前必须调用 */
+/** 职工姓名：去首尾空格；写库前必须调用 */
 export function normalizeWorkerName(value: string): string {
   return value.trim();
 }
 
-/** 工人电话：去首尾空格；空白串按未填写处理 */
+/** 职工电话：去首尾空格；空白串按未填写处理 */
 export function normalizeWorkerPhone(value: string): string {
   return value.trim();
 }
@@ -135,17 +256,17 @@ export function validateClientRequestId(value: unknown): string | null {
   return null;
 }
 
-/** 返回错误文案；合法返回 null。工人允许重名，只校验为空与长度 */
+/** 返回错误文案；合法返回 null。职工允许重名，只校验为空与长度 */
 export function validateWorkerName(value: unknown): string | null {
   if (typeof value !== 'string') {
-    return '工人姓名必须是字符串。';
+    return '职工姓名必须是字符串。';
   }
   const name = normalizeWorkerName(value);
   if (name.length === 0) {
-    return '工人姓名不能为空。';
+    return '职工姓名不能为空。';
   }
   if (name.length > WORKER_NAME_MAX_LENGTH) {
-    return `工人姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
+    return `职工姓名不能超过 ${WORKER_NAME_MAX_LENGTH} 个字符。`;
   }
   return null;
 }
@@ -156,14 +277,14 @@ export function validateWorkerPhone(value: unknown): string | null {
     return null;
   }
   if (typeof value !== 'string') {
-    return '工人电话号码必须是字符串。';
+    return '职工电话号码必须是字符串。';
   }
   const phone = normalizeWorkerPhone(value);
   if (phone.length === 0) {
     return null;
   }
   if (phone.length > WORKER_PHONE_MAX_LENGTH) {
-    return `工人电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`;
+    return `职工电话号码不能超过 ${WORKER_PHONE_MAX_LENGTH} 个字符。`;
   }
   return null;
 }
@@ -252,10 +373,10 @@ export function validateMovementInput(
   const workerAbsent = workerId === undefined || workerId === null || workerId === '';
   if (workerAbsent) {
     if (options.requireWorker) {
-      issues.push({ field: 'workerId', message: '请选择工人。' });
+      issues.push({ field: 'workerId', message: '请选择职工。' });
     }
   } else if (!isUuid(workerId)) {
-    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+    issues.push({ field: 'workerId', message: '职工必须是有效的职工记录。' });
   }
   const destination = input.destination;
   const destinationAbsent =
@@ -323,10 +444,10 @@ export function validateMovementBatchInput(
   const workerAbsent = workerId === undefined || workerId === null || workerId === '';
   if (workerAbsent) {
     if (requireWorker) {
-      issues.push({ field: 'workerId', message: '请选择工人。' });
+      issues.push({ field: 'workerId', message: '请选择职工。' });
     }
   } else if (!isUuid(workerId)) {
-    issues.push({ field: 'workerId', message: '工人必须是有效的工人记录。' });
+    issues.push({ field: 'workerId', message: '职工必须是有效的职工记录。' });
   }
 
   const destination = input.destination;

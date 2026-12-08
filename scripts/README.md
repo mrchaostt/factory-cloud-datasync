@@ -22,15 +22,19 @@ node scripts/seed-materials.mjs "/path/to/简易出入库表(1).xlsx"
 
 ## create-accounts.mjs
 
-预建 `editor` + `viewer` 各一个账号（已存在则跳过，不改密码）：
+预建账号（已存在则跳过，不改密码）。角色可选 `boss`（老板，唯一）、`admin`（管理员）、`logger`（录入员）：
 
 ```bash
-EDITOR_USERNAME=... EDITOR_PASSWORD=... EDITOR_DISPLAY_NAME=... \
-VIEWER_USERNAME=... VIEWER_PASSWORD=... VIEWER_DISPLAY_NAME=... \
+# 老板账号（可选）：不设置 BOSS_USERNAME 时跳过
+BOSS_USERNAME=... BOSS_PASSWORD=... BOSS_DISPLAY_NAME=... \
+ADMIN_USERNAME=... ADMIN_PASSWORD=... ADMIN_DISPLAY_NAME=... \
+LOGGER_USERNAME=... LOGGER_PASSWORD=... LOGGER_DISPLAY_NAME=... \
 node scripts/create-accounts.mjs
 ```
 
-- 用户名 ≤50 字符；密码 ≥8 位；`*_DISPLAY_NAME` 缺省时用用户名。
+- 用户名 ≤50 字符；密码 ≥6 位；`*_DISPLAY_NAME` 缺省时用用户名。
+- 旧变量名 `VIEWER_*`（映射 `admin`）与 `EDITOR_*`（映射 `logger`）仍兼容。
+- 权限落库口径与迁移/云函数一致：`logger` 写 `["movements:write"]`，`boss` / `admin` 写 `[]`。
 - 密码用 `crypto.scrypt`（`N=16384, r=8, p=1, keylen=64` + 16 字节随机盐）。
 
 ## reset-password.mjs

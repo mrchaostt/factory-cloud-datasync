@@ -125,9 +125,9 @@ window.Proto = window.Proto || {};
     const workersList = Array.isArray(opts.workers) ? opts.workers : [];
     const workerSelect = h('select', {
       class: 'select',
-      'aria-label': '工人筛选',
+      'aria-label': '职工筛选',
       onChange: function (ev) { values.workerId = ev.target.value; }
-    }, [h('option', { value: '' }, '全部工人')].concat(workersList.map(function (w) {
+    }, [h('option', { value: '' }, '全部职工')].concat(workersList.map(function (w) {
       return h('option', { value: w.id, selected: values.workerId === w.id }, w.name + ' (#' + w.id + ')');
     })));
 
@@ -157,7 +157,7 @@ window.Proto = window.Proto || {};
         dirSelect
       ]) : null,
       fields.indexOf('worker') >= 0 ? h('div', { class: 'field searchbar__dir' }, [
-        h('label', { class: 'field__label' }, '工人'),
+        h('label', { class: 'field__label' }, '职工'),
         workerSelect
       ]) : null,
       fields.indexOf('from') >= 0 ? h('div', { class: 'field searchbar__date' }, [

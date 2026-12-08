@@ -196,7 +196,10 @@ export function mapSqlError(error) {
     return {
       status: BUSINESS_STATUS[payload.code],
       code: payload.code,
-      message: typeof payload.message === 'string' ? payload.message : STATUS_MESSAGE[BUSINESS_STATUS[payload.code]],
+      message:
+        typeof payload.message === 'string'
+          ? payload.message.replaceAll('工人', '职工')
+          : STATUS_MESSAGE[BUSINESS_STATUS[payload.code]],
       details: payload.details && typeof payload.details === 'object' ? payload.details : {},
     };
   }

@@ -114,9 +114,9 @@ export interface MovementFormProps {
 }
 
 const OFFLINE_BANNER_MESSAGE =
-  '当前离线：仅可选择已缓存的物料与在厂工人，保存后写入本地账本，联网后自动同步';
+  '当前离线：仅可选择已缓存的物料与在厂职工，保存后写入本地账本，联网后自动同步';
 const OFFLINE_MATERIAL_MESSAGE = '离线模式不支持新建物料，请选择本地缓存中的规格';
-const OFFLINE_WORKER_MESSAGE = '离线模式不能新建工人，请选择本地缓存的在厂工人';
+const OFFLINE_WORKER_MESSAGE = '离线模式不能新建职工，请选择本地缓存的在厂职工';
 
 type FormError =
   | {
@@ -341,7 +341,7 @@ export function MovementForm({
     }
     return [makeLine(nextLineKey.current++), makeLine(nextLineKey.current++)];
   });
-  const [activeLineKey, setActiveLineKey] = useState(lines[0]?.key ?? 0);
+  const [focusedLineKey, setFocusedLineKey] = useState<number | null>(null);
   const [quick, setQuick] = useState<Material[]>([]);
   const [activeWorkers, setActiveWorkers] = useState<Worker[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -520,7 +520,7 @@ export function MovementForm({
     }
     if (direction === 'in') {
       if (!selectedWorker && !workerText.trim()) {
-        return { target: { rowKey: null, field: 'worker' }, message: '请选择工人。' };
+        return { target: { rowKey: null, field: 'worker' }, message: '请选择职工。' };
       }
     } else {
       const trimmedDest = destination.trim();
@@ -580,15 +580,18 @@ export function MovementForm({
     }
   };
 
+  /** 常用物料芯片作用的目标行：严格跟随当前聚焦的物料框，未聚焦过时回退第 1 条 */
+  const chipTargetLine = lines.find((line) => line.key === focusedLineKey) ?? lines[0];
+
   const pickFromChips = (material: Material) => {
     if (submitting) {
       return;
     }
-    const target = lines.find((line) => line.key === activeLineKey) ?? lines[0];
-    if (!target) {
+    if (!chipTargetLine) {
       return;
     }
-    applyMaterial(target.key, material, true);
+    // 不抢物料框焦点：点完芯片光标仍停在原物料框，可连续切换不同常用物料
+    applyMaterial(chipTargetLine.key, material, false);
   };
 
   const showOfflineNotice = (message: string) => {
@@ -628,7 +631,7 @@ export function MovementForm({
         setError({
           kind: 'banner',
           tone: 'danger',
-          title: '没有新建工人的权限',
+          title: '没有新建职工的权限',
           message: apiError.message
         });
         return;
@@ -819,10 +822,10 @@ export function MovementForm({
             target: { rowKey: null, field: 'worker' },
             message:
               workerResult.reason === 'ambiguous'
-                ? '存在多名同名工人，请从下拉列表中按编号选择具体工人。'
+                ? '存在多名同名职工，请从下拉列表中按编号选择具体职工。'
                 : offline
-                  ? '请选择工人：只能从本地缓存的在厂工人中选择。'
-                  : '请选择工人：可从下拉中选择，或点「新建工人」快捷创建。'
+                  ? '请选择职工：只能从本地缓存的在厂职工中选择。'
+                  : '请选择职工：请从在厂职工列表中选择（新增职工请由具备职工管理权限的账号操作）。'
           });
           return;
         }
@@ -969,7 +972,7 @@ export function MovementForm({
     setDestination('');
     const line = makeLine(nextLineKey.current++);
     setLines([line]);
-    setActiveLineKey(line.key);
+    setFocusedLineKey(line.key);
     setError(null);
     setInvalidTarget(null);
     window.setTimeout(() => {
@@ -984,7 +987,7 @@ export function MovementForm({
   const addLine = () => {
     const line = makeLine(nextLineKey.current++);
     setLines((current) => [...current, line]);
-    setActiveLineKey(line.key);
+    setFocusedLineKey(line.key);
     setError(null);
     window.setTimeout(() => line.materialRef.current?.focus(), 0);
   };
@@ -992,8 +995,8 @@ export function MovementForm({
   const removeLine = (lineKey: number) => {
     setLines((current) => {
       const next = current.filter((line) => line.key !== lineKey);
-      if (lineKey === activeLineKey && next[0]) {
-        setActiveLineKey(next[0].key);
+      if (lineKey === focusedLineKey && next[0]) {
+        setFocusedLineKey(next[0].key);
       }
       return next;
     });
@@ -1067,7 +1070,7 @@ export function MovementForm({
         {isIn ? (
           <div className="field form__row--full">
             <label className="field__label">
-              <span className="req">*</span>工人
+              <span className="req">*</span>职工
             </label>
             <WorkerSelector
               value={workerText}
@@ -1076,7 +1079,7 @@ export function MovementForm({
               invalid={invalidTarget?.field === 'worker'}
               inputRef={workerInputRef}
               search={searchWorkers}
-              allowCreate={!offline}
+              allowCreate={false}
               offline={offline}
               cachedWorkers={cachedMaster?.workers}
               onChangeText={(text) => {
@@ -1091,8 +1094,8 @@ export function MovementForm({
               }}
             />
             {activeWorkers.length ? (
-              <div className="quick-picks worker-picks" role="group" aria-label="在厂工人快捷选择">
-                <span className="quick-picks__label worker-picks__label">在厂工人</span>
+              <div className="quick-picks worker-picks" role="group" aria-label="在厂职工快捷选择">
+                <span className="quick-picks__label worker-picks__label">在厂职工</span>
                 {activeWorkers.map((worker) => {
                   const duplicate = (workerNameCounts.get(worker.name.trim()) ?? 0) > 1;
                   const active = selectedWorker?.id === worker.id;
@@ -1146,7 +1149,7 @@ export function MovementForm({
             <div className="lines__title">
               {isIn ? '产量明细' : '出库明细'}
               <span className="lines__count">
-                {targetLines.length} 条规格 · {isIn ? '同一工人同一单据' : '同一去向同一单据'}
+                {targetLines.length} 条规格 · {isIn ? '同一职工同一单据' : '同一去向同一单据'}
               </span>
             </div>
           </div>
@@ -1159,17 +1162,12 @@ export function MovementForm({
                   key={material.id}
                   type="button"
                   className={`quick-pick${
-                    (lines.find((line) => line.key === activeLineKey) ?? lines[0])?.selected?.name ===
-                    material.name
-                      ? ' is-active'
-                      : ''
+                    chipTargetLine?.selected?.name === material.name ? ' is-active' : ''
                   }`}
-                  aria-pressed={
-                    (lines.find((line) => line.key === activeLineKey) ?? lines[0])?.selected?.name ===
-                    material.name
-                  }
+                  aria-pressed={chipTargetLine?.selected?.name === material.name}
                   title={`选用 ${material.name}`}
                   disabled={submitting}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pickFromChips(material)}
                 >
                   {material.name}
@@ -1223,8 +1221,9 @@ export function MovementForm({
                         ariaLabel={showLineNumber ? `第 ${index + 1} 条规格物料名称` : '物料名称'}
                         inputRef={line.materialRef}
                         search={searchMaterials}
+                        onFocus={() => setFocusedLineKey(line.key)}
                         onChangeText={(text) => {
-                          setActiveLineKey(line.key);
+                          setFocusedLineKey(line.key);
                           setLines((current) =>
                             current.map((item) =>
                               item.key === line.key
@@ -1241,7 +1240,7 @@ export function MovementForm({
                           );
                         }}
                         onPick={(material) => {
-                          setActiveLineKey(line.key);
+                          setFocusedLineKey(line.key);
                           applyMaterial(line.key, material, true);
                         }}
                         onCreate={(keyword) => {
@@ -1349,7 +1348,7 @@ export function MovementForm({
               ? '编辑模式只保留当前这一条；修改后立即影响结存。'
               : direction === 'out'
                 ? '可一次录入同一去向的多种规格；出库时服务端按整张单合计校验结存。'
-                : '可一次补录同一工人的多种规格；保存后按物料分别汇总结存。'}
+                : '可一次补录同一职工的多种规格；保存后按物料分别汇总结存。'}
           </div>
         </div>
 

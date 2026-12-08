@@ -7,15 +7,31 @@
 
 export type Direction = 'in' | 'out';
 
-export type Role = 'admin' | 'logger';
+/**
+ * 角色：
+ * - `boss`：老板（唯一账号，拥有全部权限）；
+ * - `admin`：管理员（管理账号与工人，拥有全部业务权限）；
+ * - `logger`：录入员（权限按 `permissions` 逐项授予）。
+ */
+export type Role = 'boss' | 'admin' | 'logger';
 
-/** 调用方类型：手机端仅允许 admin（老板）登录，服务端按该请求头区分 */
+/** 可分配角色：boss 唯一且不可由接口创建/变更 */
+export type AssignableRole = 'admin' | 'logger';
+
+/** 细粒度权限码；boss / admin 视为拥有全部权限，无需逐项授予 */
+export type Permission = 'movements:write' | 'workers:manage';
+
+/** 调用方类型：手机端仅允许管理员与老板登录，服务端按该请求头区分 */
 export type ClientType = 'desktop' | 'mobile';
 
 export interface User {
   id: string;
+  /** 登录账号名；服务端登录/me 接口返回，历史响应可能缺省 */
+  username?: string;
   displayName: string;
   role: Role;
+  /** 账号被授予的细粒度权限；boss / admin 恒为全部权限 */
+  permissions: Permission[];
 }
 
 /** 账号管理列表项（不含密码哈希等敏感字段） */
@@ -26,18 +42,26 @@ export interface UserAccount {
   role: Role;
   enabled: boolean;
   createdAt: string;
+  /** 账号被授予的细粒度权限 */
+  permissions: Permission[];
 }
 
 export interface CreateUserInput {
   username: string;
   displayName: string;
-  /** 老板账号只有一位，新建账号仅支持 logger；省略时服务端默认 logger */
-  role?: 'logger';
+  /** 老板账号只有一位，新建账号仅支持 admin / logger；省略时服务端默认 logger */
+  role?: AssignableRole;
+  /** 细粒度权限；省略时服务端按角色默认值（logger 为流水写权限） */
+  permissions?: Permission[];
   password: string;
 }
 
 export interface UpdateUserInput {
   displayName?: string;
+  /** 仅可调整为 admin / logger */
+  role?: AssignableRole;
+  /** 细粒度权限；提交即整体覆盖 */
+  permissions?: Permission[];
   enabled?: boolean;
 }
 
@@ -168,11 +192,29 @@ export interface LoginResult {
   user: User;
 }
 
-/** 按业务日导出的流水 Excel：base64 为完整 XLSX 字节，rowCount 为明细数据行数 */
+/**
+ * 按时间段导出 Excel 的起止日期（YYYY-MM-DD，均包含）。
+ *
+ * 流水明细表导出（`exportMovementDetailsExcel`）与职工产量表导出（`exportWorkerProductionExcel`）共用。
+ */
+export interface MovementExportRange {
+  from: string;
+  to: string;
+}
+
+/**
+ * 按时间段导出的 Excel 结果，适用于流水明细表与职工产量表两种导出：
+ * - `fileName`：导出文件名；
+ * - `base64`：完整 XLSX 字节的 base64 编码；
+ * - `rowCount`：明细数据行数（不含标题、表头与汇总行）；
+ * - `workerCount`：仅职工产量导出返回，为涉及的职工数量（不含汇总表，等于明细工作表数量）。
+ */
 export interface MovementExcelExport {
   fileName: string;
   base64: string;
   rowCount: number;
+  /** 涉及的职工数量（仅职工产量导出返回；不含汇总表，等于明细工作表数量） */
+  workerCount?: number;
 }
 
 export interface HealthStatus {

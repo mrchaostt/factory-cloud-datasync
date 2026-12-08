@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  ALL_PERMISSIONS,
   DECIMAL_PATTERN,
+  DEFAULT_LOGGER_PERMISSIONS,
   DESTINATION_MAX_LENGTH,
   DISPLAY_NAME_MAX_LENGTH,
   MATERIAL_NAME_MAX_LENGTH,
@@ -10,15 +12,24 @@ import {
   USERNAME_MAX_LENGTH,
   WORKER_NAME_MAX_LENGTH,
   WORKER_PHONE_MAX_LENGTH,
+  canEditDisplayName,
+  canManageAccount,
+  canResetUserPassword,
+  hasPermission,
+  isAssignableRole,
+  isBossRole,
   isDecimal,
   isDirection,
+  isManagerRole,
   isOccurredOn,
+  isPermission,
   isPositiveDecimal,
   isRole,
   isUuid,
   normalizeDestination,
   normalizeMaterialName,
   normalizePageParams,
+  normalizePermissions,
   normalizeWorkerName,
   normalizeWorkerPhone,
   validateDestination,
@@ -27,6 +38,7 @@ import {
   validateMovementInput,
   validateMovementPatch,
   validatePassword,
+  validatePermissions,
   validateWorkerName,
   validateWorkerPhone,
 } from '../src/index.js';
@@ -138,21 +150,185 @@ test('validateMovementPatch 要求至少一个业务字段', () => {
   );
 });
 
-test('工人姓名去首尾空格并限制非空、≤50', () => {
+test('职工姓名去首尾空格并限制非空、≤50', () => {
   assert.equal(normalizeWorkerName('  张三  '), '张三');
   assert.equal(validateWorkerName('  张三 '), null);
-  assert.equal(validateWorkerName('   '), '工人姓名不能为空。');
-  assert.equal(validateWorkerName('x'.repeat(51)), '工人姓名不能超过 50 个字符。');
-  assert.equal(validateWorkerName(123), '工人姓名必须是字符串。');
+  assert.equal(validateWorkerName('   '), '职工姓名不能为空。');
+  assert.equal(validateWorkerName('x'.repeat(51)), '职工姓名不能超过 50 个字符。');
+  assert.equal(validateWorkerName(123), '职工姓名必须是字符串。');
 });
 
-test('isRole 只接受 admin / logger', () => {
+test('isRole 只接受 boss / admin / logger', () => {
+  assert.equal(isRole('boss'), true);
   assert.equal(isRole('admin'), true);
   assert.equal(isRole('logger'), true);
   assert.equal(isRole('editor'), false);
   assert.equal(isRole('viewer'), false);
+  assert.equal(isRole('BOSS'), false);
   assert.equal(isRole(''), false);
   assert.equal(isRole(null), false);
+  assert.equal(isRole(undefined), false);
+  assert.equal(isRole(1), false);
+});
+
+test('isAssignableRole 只接受可分配的 admin / logger', () => {
+  assert.equal(isAssignableRole('admin'), true);
+  assert.equal(isAssignableRole('logger'), true);
+  assert.equal(isAssignableRole('boss'), false);
+  assert.equal(isAssignableRole('editor'), false);
+  assert.equal(isAssignableRole(null), false);
+  assert.equal(isAssignableRole(undefined), false);
+});
+
+test('isPermission 只接受已定义的权限码', () => {
+  for (const permission of ALL_PERMISSIONS) {
+    assert.equal(isPermission(permission), true, permission);
+  }
+  assert.equal(isPermission('movements:read'), false);
+  assert.equal(isPermission('MOVEMENTS:WRITE'), false);
+  assert.equal(isPermission(''), false);
+  assert.equal(isPermission(null), false);
+  assert.equal(isPermission(undefined), false);
+});
+
+test('ALL_PERMISSIONS 与 DEFAULT_LOGGER_PERMISSIONS 口径固定', () => {
+  assert.deepEqual([...ALL_PERMISSIONS], ['movements:write', 'workers:manage']);
+  assert.deepEqual([...DEFAULT_LOGGER_PERMISSIONS], ['movements:write']);
+  for (const permission of DEFAULT_LOGGER_PERMISSIONS) {
+    assert.equal(ALL_PERMISSIONS.includes(permission), true, permission);
+  }
+});
+
+test('isBossRole / isManagerRole 判定角色层级', () => {
+  assert.equal(isBossRole('boss'), true);
+  assert.equal(isBossRole('admin'), false);
+  assert.equal(isBossRole('logger'), false);
+  assert.equal(isBossRole(null), false);
+  assert.equal(isBossRole(undefined), false);
+
+  assert.equal(isManagerRole('boss'), true);
+  assert.equal(isManagerRole('admin'), true);
+  assert.equal(isManagerRole('logger'), false);
+  assert.equal(isManagerRole(''), false);
+  assert.equal(isManagerRole(null), false);
+  assert.equal(isManagerRole(undefined), false);
+});
+
+test('normalizePermissions 过滤非法值、去重并按规范顺序输出', () => {
+  assert.deepEqual(normalizePermissions(['workers:manage', 'movements:write']), [
+    'movements:write',
+    'workers:manage',
+  ]);
+  assert.deepEqual(normalizePermissions(['movements:write', 'movements:write']), [
+    'movements:write',
+  ]);
+  assert.deepEqual(normalizePermissions(['workers:manage', 'bogus']), ['workers:manage']);
+  assert.deepEqual(normalizePermissions([]), []);
+  assert.deepEqual(normalizePermissions(null), []);
+  assert.deepEqual(normalizePermissions(undefined), []);
+  assert.deepEqual(normalizePermissions('movements:write'), []);
+  assert.deepEqual(normalizePermissions({ 0: 'movements:write' }), []);
+  assert.deepEqual(normalizePermissions([1, null, 'workers:manage']), ['workers:manage']);
+});
+
+test('validatePermissions 要求合法权限码数组', () => {
+  assert.equal(validatePermissions([]), null);
+  assert.equal(validatePermissions(['movements:write']), null);
+  assert.equal(validatePermissions(['workers:manage', 'movements:write']), null);
+  assert.equal(validatePermissions(null), '权限必须是数组。');
+  assert.equal(validatePermissions(undefined), '权限必须是数组。');
+  assert.equal(validatePermissions('movements:write'), '权限必须是数组。');
+  assert.equal(validatePermissions(['movements:read']), '权限只能是 movements:write 或 workers:manage。');
+  assert.equal(validatePermissions(['movements:write', 1]), '权限只能是 movements:write 或 workers:manage。');
+});
+
+test('hasPermission：boss / admin 拥有全部权限，logger 按授予判定', () => {
+  assert.equal(hasPermission(null, 'movements:write'), false);
+  assert.equal(hasPermission(undefined, 'movements:write'), false);
+
+  for (const role of ['boss', 'admin'] as const) {
+    assert.equal(hasPermission({ role }, 'movements:write'), true, role);
+    assert.equal(hasPermission({ role, permissions: [] }, 'workers:manage'), true, role);
+  }
+
+  assert.equal(hasPermission({ role: 'logger', permissions: ['movements:write'] }, 'movements:write'), true);
+  assert.equal(hasPermission({ role: 'logger', permissions: ['movements:write'] }, 'workers:manage'), false);
+  assert.equal(hasPermission({ role: 'logger', permissions: ['workers:manage'] }, 'movements:write'), false);
+  assert.equal(hasPermission({ role: 'logger', permissions: [] }, 'movements:write'), false);
+  assert.equal(hasPermission({ role: 'logger' }, 'movements:write'), false);
+});
+
+test('canManageAccount：不可操作自己与 boss，boss > admin > logger', () => {
+  const boss = { id: 'u-boss', role: 'boss' as const };
+  const admin = { id: 'u-admin', role: 'admin' as const };
+  const otherAdmin = { id: 'u-admin-2', role: 'admin' as const };
+  const logger = { id: 'u-logger', role: 'logger' as const };
+
+  assert.equal(canManageAccount(null, logger), false);
+  assert.equal(canManageAccount(undefined, logger), false);
+
+  // 任何人都不能管理自己
+  assert.equal(canManageAccount(boss, boss), false);
+  assert.equal(canManageAccount(admin, admin), false);
+  assert.equal(canManageAccount(logger, logger), false);
+
+  // 任何人都不能管理 boss
+  assert.equal(canManageAccount(admin, boss), false);
+  assert.equal(canManageAccount(logger, boss), false);
+
+  // boss 可管理 admin / logger，包括其他 admin
+  assert.equal(canManageAccount(boss, admin), true);
+  assert.equal(canManageAccount(boss, otherAdmin), true);
+  assert.equal(canManageAccount(boss, logger), true);
+
+  // admin 仅可管理 logger
+  assert.equal(canManageAccount(admin, logger), true);
+  assert.equal(canManageAccount(admin, otherAdmin), false);
+
+  // logger 不能管理任何人
+  assert.equal(canManageAccount(logger, admin), false);
+  assert.equal(canManageAccount(logger, boss), false);
+});
+
+test('canEditDisplayName：管理角色可改自己，改他人复用账号管理权', () => {
+  const boss = { id: 'u-boss', role: 'boss' as const };
+  const admin = { id: 'u-admin', role: 'admin' as const };
+  const logger = { id: 'u-logger', role: 'logger' as const };
+
+  assert.equal(canEditDisplayName(null, logger), false);
+  assert.equal(canEditDisplayName(undefined, admin), false);
+  assert.equal(canEditDisplayName(logger, logger), false);
+
+  // 管理角色可改自己的展示名
+  assert.equal(canEditDisplayName(boss, boss), true);
+  assert.equal(canEditDisplayName(admin, admin), true);
+
+  // 改他人展示名与账号管理权一致
+  assert.equal(canEditDisplayName(boss, admin), true);
+  assert.equal(canEditDisplayName(boss, logger), true);
+  assert.equal(canEditDisplayName(admin, logger), true);
+  assert.equal(canEditDisplayName(admin, boss), false);
+  assert.equal(canEditDisplayName(logger, boss), false);
+});
+
+test('canResetUserPassword：boss 可重置自己/管理员/录入员，admin 可重置自己/录入员', () => {
+  const boss = { id: 'u-boss', role: 'boss' as const };
+  const admin = { id: 'u-admin', role: 'admin' as const };
+  const otherAdmin = { id: 'u-admin-2', role: 'admin' as const };
+  const logger = { id: 'u-logger', role: 'logger' as const };
+
+  assert.equal(canResetUserPassword(null, logger), false);
+  assert.equal(canResetUserPassword(undefined, boss), false);
+  assert.equal(canResetUserPassword(logger, logger), false);
+
+  assert.equal(canResetUserPassword(boss, boss), true);
+  assert.equal(canResetUserPassword(boss, admin), true);
+  assert.equal(canResetUserPassword(boss, logger), true);
+
+  assert.equal(canResetUserPassword(admin, admin), true);
+  assert.equal(canResetUserPassword(admin, logger), true);
+  assert.equal(canResetUserPassword(admin, boss), false);
+  assert.equal(canResetUserPassword(admin, otherAdmin), false);
 });
 
 test('validateMovementInput 可选校验 workerId，requireWorker 时必填', () => {
@@ -240,7 +416,7 @@ test('validatePassword 与脚本口径一致：至少 6 位、不 trim', () => {
   assert.equal(validatePassword(123456), '密码必须是字符串。');
 });
 
-test('工人电话去首尾空格：null / undefined / 空串视为未填写，非空 1~30', () => {
+test('职工电话去首尾空格：null / undefined / 空串视为未填写，非空 1~30', () => {
   assert.equal(normalizeWorkerPhone('  13800138000  '), '13800138000');
   assert.equal(normalizeWorkerPhone('   '), '');
   assert.equal(validateWorkerPhone(null), null);
@@ -248,8 +424,8 @@ test('工人电话去首尾空格：null / undefined / 空串视为未填写，�
   assert.equal(validateWorkerPhone(''), null);
   assert.equal(validateWorkerPhone('   '), null);
   assert.equal(validateWorkerPhone('  13800138000 '), null);
-  assert.equal(validateWorkerPhone('x'.repeat(31)), '工人电话号码不能超过 30 个字符。');
-  assert.equal(validateWorkerPhone(123456), '工人电话号码必须是字符串。');
+  assert.equal(validateWorkerPhone('x'.repeat(31)), '职工电话号码不能超过 30 个字符。');
+  assert.equal(validateWorkerPhone(123456), '职工电话号码必须是字符串。');
 });
 
 test('第三期契约常量与数据库/脚本口径一致', () => {

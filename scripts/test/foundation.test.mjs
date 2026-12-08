@@ -121,6 +121,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       '20261128170000_worker_productions_and_destination.sql',
       '20261128220000_worker_phone_and_roles.sql',
       '20261201120000_offline_sync_quick_config_nullable_dest.sql',
+      '20261203120000_boss_role_and_permissions.sql',
     ]);
 
     const tables = await client.query(
@@ -157,6 +158,8 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(usersTable.get('password_hash')?.data_type, 'text');
     assert.equal(usersTable.get('display_name')?.character_maximum_length, 50);
     assert.equal(usersTable.get('role')?.data_type, 'text');
+    assert.equal(usersTable.get('permissions')?.data_type, 'jsonb');
+    assert.equal(usersTable.get('permissions')?.is_nullable, 'NO');
     assert.equal(usersTable.get('enabled')?.is_nullable, 'NO');
     assert.equal(usersTable.get('created_at')?.data_type, 'timestamp with time zone');
     assert.equal(usersTable.get('password_updated_at')?.data_type, 'timestamp with time zone');
@@ -277,9 +280,17 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
       constraints.rows.some(
         (row) =>
           row.conname === 'users_role_check' &&
-          row.definition.includes("role = ANY (ARRAY['admin'::text, 'logger'::text])"),
+          row.definition.includes("role = ANY (ARRAY['boss'::text, 'admin'::text, 'logger'::text])"),
       ),
-      'users.role 仅允许 admin/logger',
+      'users.role 允许 boss/admin/logger',
+    );
+    assert.ok(
+      constraints.rows.some(
+        (row) =>
+          row.conname === 'users_permissions_check' &&
+          row.definition.includes("jsonb_typeof(permissions) = 'array'::text"),
+      ),
+      'users.permissions 必须是 jsonb 数组',
     );
     assert.ok(
       definitions.some((definition) => definition.includes('FOREIGN KEY (material_id) REFERENCES materials(id)')),
@@ -327,6 +338,9 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     const activeUsernameIndex = userIndex.get('idx_users_username_active');
     assert.ok(activeUsernameIndex?.includes('(username)'), String(activeUsernameIndex));
     assert.ok(activeUsernameIndex?.includes('WHERE (deleted_at IS NULL)'), String(activeUsernameIndex));
+    const singleBossIndex = userIndex.get('idx_users_single_boss');
+    assert.ok(singleBossIndex?.includes('(role)'), String(singleBossIndex));
+    assert.ok(singleBossIndex?.includes('WHERE ((role = \'boss\'::text) AND (deleted_at IS NULL))'), String(singleBossIndex));
   });
 
   await t.test('材料名称约束拒绝未去空格（CHECK 23514）', async () => {
@@ -382,7 +396,7 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.match(first.stdout, /logger_t（logger）已创建/);
     assert.match(first.stdout, /admin_t（admin）已创建/);
 
-    const users = await client.query('select username, display_name, role, enabled, password_hash from users order by username');
+    const users = await client.query('select username, display_name, role, enabled, password_hash, permissions from users order by username');
     assert.equal(users.rowCount, 2);
     const logger = users.rows.find((row) => row.username === 'logger_t');
     const admin = users.rows.find((row) => row.username === 'admin_t');
@@ -391,6 +405,9 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     assert.equal(logger.enabled, true);
     assert.match(logger.password_hash, /^scrypt\$16384\$8\$1\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/);
     assert.equal(admin.role, 'admin');
+    // logger 默认流水写权限；admin 权限恒为空数组
+    assert.deepEqual(logger.permissions, ['movements:write']);
+    assert.deepEqual(admin.permissions, []);
     assert.equal(await verifyPassword('logger-pass-1', logger.password_hash), true);
     assert.equal(await verifyPassword('logger-pass-2', logger.password_hash), false);
     assert.equal(await verifyPassword('admin-pass-1', admin.password_hash), true);
@@ -437,6 +454,56 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     await runScript('create-accounts.mjs', [], { ...dbEnv, ...accountEnv });
     const restored = await client.query('select count(*)::int as count from users');
     assert.equal(restored.rows[0].count, 2);
+  });
+
+  await t.test('BOSS_* 可选创建老板账号，boss 唯一性由部分唯一索引兜底', async () => {
+    await client.query('delete from users');
+    const bossEnv = {
+      BOSS_USERNAME: 'boss_t',
+      BOSS_PASSWORD: 'boss-pass-1',
+      BOSS_DISPLAY_NAME: '张老板',
+      LOGGER_USERNAME: 'logger_b',
+      LOGGER_PASSWORD: 'logger-pass-1',
+      ADMIN_USERNAME: 'admin_b',
+      ADMIN_PASSWORD: 'admin-pass-1',
+    };
+    const created = await runScript('create-accounts.mjs', [], { ...dbEnv, ...bossEnv });
+    assert.match(created.stdout, /boss_t（boss）已创建/);
+    assert.match(created.stdout, /logger_b（logger）已创建/);
+    assert.match(created.stdout, /admin_b（admin）已创建/);
+
+    const rows = await client.query(
+      'select username, role, permissions from users order by username',
+    );
+    assert.deepEqual(
+      rows.rows.map((row) => [row.username, row.role, row.permissions]),
+      [
+        ['admin_b', 'admin', []],
+        ['boss_t', 'boss', []],
+        ['logger_b', 'logger', ['movements:write']],
+      ],
+    );
+
+    // 第二位在用 boss 被部分唯一索引拒绝
+    await assert.rejects(
+      client.query(
+        "insert into users (username, password_hash, display_name, role) values ('boss_two', 'x', '二号老板', 'boss')",
+      ),
+      (error) => error.code === '23505',
+    );
+
+    // 未设置 BOSS_USERNAME 时脚本跳过老板创建，不影响既有账号
+    await client.query('delete from users');
+    const withoutBoss = await runScript('create-accounts.mjs', [], {
+      ...dbEnv,
+      LOGGER_USERNAME: 'logger_t',
+      LOGGER_PASSWORD: 'logger-pass-1',
+      ADMIN_USERNAME: 'admin_t',
+      ADMIN_PASSWORD: 'admin-pass-1',
+    });
+    assert.doesNotMatch(withoutBoss.stdout, /（boss）/);
+    const count = await client.query('select count(*)::int as count from users');
+    assert.equal(count.rows[0].count, 2);
   });
 
   await t.test('重置密码脚本按用户名更新哈希，已删除账号不重置', async () => {
@@ -822,5 +889,161 @@ test('迁移 / 种子 / 账号脚本对嵌入式 PG 实跑', { timeout: 240_000 
     await client.query('delete from worker_productions');
     await client.query('delete from movements');
     await client.query('delete from workers');
+  });
+
+  await t.test('boss/token_version 约束：版本号、老板启用状态与停用账号不被提升', async () => {
+    // 列与默认值：token_version bigint NOT NULL DEFAULT 1
+    const columns = await describeTable(client, 'users');
+    const tokenVersion = columns.get('token_version');
+    assert.ok(tokenVersion, 'users.token_version 必须存在');
+    assert.equal(tokenVersion.data_type, 'bigint');
+    assert.equal(tokenVersion.is_nullable, 'NO');
+    const columnDefault = await client.query(
+      `select column_default
+         from information_schema.columns
+        where table_schema = 'public' and table_name = 'users' and column_name = 'token_version'`,
+    );
+    assert.equal(columnDefault.rows[0]?.column_default, '1');
+
+    // 约束定义
+    const constraints = await client.query(
+      `select conname, pg_get_constraintdef(oid) as definition
+         from pg_constraint
+        where conrelid = 'public.users'::regclass
+          and conname in ('users_token_version_check', 'users_boss_enabled_check')`,
+    );
+    const byName = new Map(constraints.rows.map((row) => [row.conname, row.definition]));
+    assert.match(
+      String(byName.get('users_token_version_check')),
+      /CHECK \(\(token_version >= 1\)\)/,
+      'users_token_version_check 必须约束 token_version >= 1',
+    );
+    assert.match(
+      String(byName.get('users_boss_enabled_check')),
+      /role <> 'boss'::text/,
+      'users_boss_enabled_check 定义',
+    );
+    assert.match(
+      String(byName.get('users_boss_enabled_check')),
+      /deleted_at IS NOT NULL/,
+      'users_boss_enabled_check 允许已删除 boss',
+    );
+    assert.match(
+      String(byName.get('users_boss_enabled_check')),
+      /enabled = true/,
+      'users_boss_enabled_check 要求在用 boss 处于启用状态',
+    );
+
+    // CHECK 实际生效：token_version = 0 被拒绝
+    await assert.rejects(
+      client.query(
+        `insert into users (username, password_hash, display_name, role, token_version)
+         values ('tv_zero', 'x', '零版本', 'logger', 0)`,
+      ),
+      (error) => error.code === '23514',
+    );
+
+    // 在用 boss 不允许被停用（直接改库同样被 CHECK 拦下）
+    const boss = await client.query(
+      `insert into users (username, password_hash, display_name, role, permissions, enabled)
+       values ('boss_constraint', 'x', '约束老板', 'boss', '[]'::jsonb, true)
+       returning id, token_version`,
+    );
+    const bossId = boss.rows[0].id;
+    assert.equal(boss.rows[0].token_version, '1', '新建账号 token_version 默认 1');
+    await assert.rejects(
+      client.query('update users set enabled = false where id = $1', [bossId]),
+      (error) => error.code === '23514',
+    );
+    // 已删除 boss 不占用唯一名额，也不受「必须启用」约束
+    await client.query(
+      'update users set deleted_at = now(), enabled = false, token_version = token_version + 1 where id = $1',
+      [bossId],
+    );
+
+    // 停用 admin 不参与「存量 admin 升级为 boss」：升级语句只挑 enabled = true 的账号
+    // 此时库内已无在用 boss，重放迁移的升级语句验证停用账号不会被提升。
+    const disabledAdmin = await client.query(
+      `insert into users (username, password_hash, display_name, role, enabled, permissions)
+       values ('admin_disabled_upgrade', 'x', '停用管理员', 'admin', false, '[]'::jsonb)
+       returning id`,
+    );
+    const disabledAdminId = disabledAdmin.rows[0].id;
+    const enabledAdmin = await client.query(
+      `insert into users (username, password_hash, display_name, role, enabled, permissions)
+       values ('admin_enabled_upgrade', 'x', '在用管理员', 'admin', true, '[]'::jsonb)
+       returning id`,
+    );
+    const enabledAdminId = enabledAdmin.rows[0].id;
+
+    // 与迁移脚本一致的升级语句（只升级 username = 'admin' 的账号）
+    await client.query(
+      `update users
+          set role = 'boss',
+              permissions = '[]'::jsonb
+        where username = 'admin'
+          and deleted_at is null
+          and enabled = true
+          and role = 'admin'
+          and not exists (select 1 from users where role = 'boss' and deleted_at is null)`,
+    );
+    // 两名临时 admin 用户名都不是 admin，因此保持 admin；关键是停用账号未被提升
+    const afterUpgrade = await client.query(
+      'select username, role, enabled from users where id = any($1::uuid[]) order by username',
+      [[disabledAdminId, enabledAdminId]],
+    );
+    assert.deepEqual(
+      afterUpgrade.rows.map((row) => [row.username, row.role, row.enabled]),
+      [
+        ['admin_disabled_upgrade', 'admin', false],
+        ['admin_enabled_upgrade', 'admin', true],
+      ],
+      '停用 admin 不应被提升为 boss',
+    );
+
+    // 再补一名 username = 'admin' 的停用账号，重放升级语句确认它也不被提升（真正的反例）
+    await client.query('delete from users where id = any($1::uuid[])', [
+      [disabledAdminId, enabledAdminId],
+    ]);
+    const legacyDisabled = await client.query(
+      `insert into users (username, password_hash, display_name, role, enabled, permissions)
+       values ('admin', 'x', '停用的老老板', 'admin', false, '[]'::jsonb)
+       returning id`,
+    );
+    await client.query(
+      `update users
+          set role = 'boss',
+              permissions = '[]'::jsonb
+        where username = 'admin'
+          and deleted_at is null
+          and enabled = true
+          and role = 'admin'
+          and not exists (select 1 from users where role = 'boss' and deleted_at is null)`,
+    );
+    const legacyDisabledAfter = await client.query(
+      'select role, enabled from users where id = $1',
+      [legacyDisabled.rows[0].id],
+    );
+    assert.equal(legacyDisabledAfter.rows[0].role, 'admin', '停用的 username=admin 账号不应升级为 boss');
+    assert.equal(legacyDisabledAfter.rows[0].enabled, false);
+
+    // 恢复环境：清掉临时账号，重建一位启用 boss 供后续脚本用例使用
+    await client.query('delete from users');
+    await runScript('create-accounts.mjs', [], {
+      ...dbEnv,
+      BOSS_USERNAME: 'boss_t',
+      BOSS_PASSWORD: 'boss-pass-1',
+      BOSS_DISPLAY_NAME: '张老板',
+      LOGGER_USERNAME: 'logger_t',
+      LOGGER_PASSWORD: 'logger-pass-1',
+      ADMIN_USERNAME: 'admin_t',
+      ADMIN_PASSWORD: 'admin-pass-1',
+    });
+    const restoredBoss = await client.query(
+      "select role, enabled, token_version from users where username = 'boss_t'",
+    );
+    assert.equal(restoredBoss.rows[0].role, 'boss');
+    assert.equal(restoredBoss.rows[0].enabled, true);
+    assert.equal(restoredBoss.rows[0].token_version, '1');
   });
 });

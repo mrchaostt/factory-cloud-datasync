@@ -90,56 +90,56 @@ button {
 }
 
 .btn:active {
-  background: #eef1f4;
+  background: var(--surface-3);
 }
 
 .btn:focus-visible {
-  outline: 2px solid rgba(28, 74, 110, 0.35);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 
 .btn--primary {
   background: var(--brand);
   border-color: var(--brand);
-  color: #fff;
+  color: #faf9f5;
 }
 
 .btn--primary:hover {
-  background: #173f5e;
-  border-color: #173f5e;
+  background: var(--brand-2);
+  border-color: var(--brand-2);
 }
 
 .btn--in {
   background: var(--in);
   border-color: var(--in);
-  color: #fff;
+  color: #faf9f5;
 }
 
 .btn--in:hover {
-  background: #0a5740;
-  border-color: #0a5740;
+  background: #246448;
+  border-color: #246448;
 }
 
 .btn--out {
   background: var(--out);
   border-color: var(--out);
-  color: #fff;
+  color: #faf9f5;
 }
 
 .btn--out:hover {
-  background: #89450a;
-  border-color: #89450a;
+  background: #8c4518;
+  border-color: #8c4518;
 }
 
 .btn--danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: #faf9f5;
 }
 
 .btn--danger:hover {
-  background: #97231a;
-  border-color: #97231a;
+  background: #a93636;
+  border-color: #a93636;
 }
 
 .btn--ghost {
@@ -149,7 +149,7 @@ button {
 }
 
 .btn--ghost:hover {
-  background: rgba(21, 27, 33, 0.05);
+  background: rgba(20, 20, 19, 0.05);
   border-color: transparent;
 }
 
@@ -217,8 +217,8 @@ button {
 .input:focus,
 .select:focus {
   outline: none;
-  border-color: var(--brand-2);
-  box-shadow: 0 0 0 3px rgba(43, 102, 144, 0.14);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--focus-soft);
 }
 
 .input.num {
@@ -227,12 +227,12 @@ button {
 
 .input.is-invalid {
   border-color: var(--danger-line);
-  background: #fffafa;
+  background: #fef6f4;
 }
 
 .input.is-invalid:focus {
   border-color: var(--danger);
-  box-shadow: 0 0 0 3px rgba(176, 42, 32, 0.12);
+  box-shadow: 0 0 0 3px rgba(198, 69, 69, 0.14);
 }
 
 .unit-field {
@@ -257,7 +257,7 @@ button {
 .seg {
   display: inline-flex;
   padding: 3px;
-  background: #eef1f4;
+  background: var(--surface-3);
   border-radius: 8px;
   gap: 3px;
 }
@@ -286,7 +286,7 @@ button {
 .seg__btn.is-active {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(21, 27, 33, 0.12);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.1);
 }
 
 .seg__btn.is-active[data-dir="in"] {
@@ -330,7 +330,7 @@ button {
 
 .tag--muted {
   color: var(--ink-3);
-  background: #f1f4f6;
+  background: var(--surface-2);
   border-color: var(--line);
 }
 
@@ -343,7 +343,7 @@ button {
 .tag--brand {
   color: var(--brand);
   background: var(--brand-tint);
-  border-color: #c9dbe8;
+  border-color: #eccfc2;
 }
 
 .chip {

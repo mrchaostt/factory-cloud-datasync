@@ -3,12 +3,20 @@
  * 只放类型与通道常量，不依赖 electron，避免渲染进程打包时引入主进程代码。
  */
 
-export type SessionRole = 'admin' | 'logger';
+/** 登录态角色：与 shared 的 Role 保持一致（boss 为唯一老板账号） */
+export type SessionRole = 'boss' | 'admin' | 'logger';
+
+/** 登录态里的细粒度权限码：与 shared 的 Permission 保持一致 */
+export type SessionPermission = 'movements:write' | 'workers:manage';
 
 export interface SessionUser {
   id: string;
+  /** 登录账号名；`GET /auth/me` 返回后回写，历史会话可能缺省 */
+  username?: string;
   displayName: string;
   role: SessionRole;
+  /** 细粒度权限；boss / admin 恒为全部权限，旧版会话缺省时按角色归一化 */
+  permissions: SessionPermission[];
 }
 
 /** 加密落盘的登录态：token 与用户信息一起存，重启后无需再次请求用户资料。 */
@@ -42,6 +50,11 @@ export interface ConfigSetResult {
 export interface ExportSaveInput {
   fileName: string;
   base64: string;
+  /**
+   * 仅管理角色（boss / admin）可保存的导出：主进程在弹出另存对话框前，
+   * 以及真正落盘前（对话框可能长时间打开）各校验一次当前会话角色。
+   */
+  requireManager?: boolean;
 }
 
 export interface ExportSaveResult {
@@ -52,6 +65,13 @@ export interface ExportSaveResult {
   filePath?: string;
   /** 目标已有同名文件，实际保存到了自动编号的新文件（旧文件未改动） */
   renamed?: boolean;
+  message?: string;
+}
+
+/** 打开本地离线数据目录的结果；path 为实际尝试打开的目录 */
+export interface OpenOfflineDataDirResult {
+  ok: boolean;
+  path?: string;
   message?: string;
 }
 
@@ -115,6 +135,12 @@ export interface DesktopBridge {
   saveSyncJournal?(entries: SyncJournalEntry[]): Promise<void>;
   loadMasterCache?(): Promise<MasterCacheSnapshot | null>;
   saveMasterCache?(cache: MasterCacheSnapshot): Promise<void>;
+  /**
+   * 本地离线数据目录（sync-journal.json / master-cache.json 所在目录）。
+   * 同样设为可选：浏览器预览与既有单测 mock 未实现时由 src/lib/bridge 降级。
+   */
+  getOfflineDataDir?(): Promise<string | null>;
+  openOfflineDataDir?(): Promise<OpenOfflineDataDirResult>;
 }
 
 export const IPC_CHANNELS = {
@@ -127,5 +153,7 @@ export const IPC_CHANNELS = {
   syncJournalLoad: 'desktop:sync-journal:load',
   syncJournalSave: 'desktop:sync-journal:save',
   masterCacheLoad: 'desktop:master-cache:load',
-  masterCacheSave: 'desktop:master-cache:save'
+  masterCacheSave: 'desktop:master-cache:save',
+  offlineDataDirGet: 'desktop:offline-data-dir:get',
+  offlineDataDirOpen: 'desktop:offline-data-dir:open'
 } as const;

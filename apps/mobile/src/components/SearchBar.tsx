@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     gap: 3,
     padding: 3,
     borderRadius: 8,
-    backgroundColor: '#eaedf1',
+    backgroundColor: colors.surface3,
   },
   segmentButton: {
     flex: 1,

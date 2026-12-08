@@ -38,7 +38,7 @@ window.Proto = window.Proto || {};
         h('div', { class: 'm-card__party' }, [
           icon(isIn ? 'users' : 'info', 12),
           isIn
-            ? ('工人：' + (item.workerName || '—'))
+            ? ('职工：' + (item.workerName || '—'))
             : ('去向：' + (item.destination || '—'))
         ]),
         h('div', { class: 'm-card__nums' }, [

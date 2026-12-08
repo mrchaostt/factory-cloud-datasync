@@ -25,6 +25,8 @@ export interface MaterialSelectorProps {
   onChangeText(text: string): void;
   onPick(material: Material): void;
   onCreate(keyword: string): void;
+  /** 输入框获得焦点或被点击时回调（用于跟踪当前操作的规格行） */
+  onFocus?(): void;
 }
 
 type Entry = { type: 'name'; material: Material } | { type: 'create'; keyword: string };
@@ -42,7 +44,8 @@ export function MaterialSelector({
   search,
   onChangeText,
   onPick,
-  onCreate
+  onCreate,
+  onFocus
 }: MaterialSelectorProps) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -216,7 +219,11 @@ export function MaterialSelector({
           onChangeText(event.target.value);
           openMenu();
         }}
-        onClick={openMenu}
+        onFocus={onFocus}
+        onClick={() => {
+          onFocus?.();
+          openMenu();
+        }}
         onKeyDown={onKeyDown}
       />
       {open ? (

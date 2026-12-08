@@ -1,7 +1,10 @@
 # 桌面端 apps/desktop（Electron + React + TypeScript）
 
-Windows 录入端：登录 / 首页 / 流水 / 结存四页，录入员可新增、查询、修改、删除流水。
-契约、校验与请求全部来自 `packages/shared`（`ApiClient`、DTO、`validateMovementInput`），本包不复制契约。
+Windows 录入端：登录 / 首页 / 流水 / 结存 / 职工 / 同步 / 设置 / 角色与账号。
+角色分 `boss`（老板）、`admin`（管理员）、`logger`（录入员），写能力按细粒度权限判定：
+`movements:write` 决定能否新增 / 编辑 / 删除流水，`workers:manage` 决定能否进入职工页，
+「角色与账号」仅老板与管理员可见（老板可管理管理员，管理员只能管理录入员）。
+契约、校验与请求全部来自 `packages/shared`（`ApiClient`、DTO、`hasPermission` / `canManageAccount` 等），本包不复制契约。
 
 工具链自决：桌面端固定 TypeScript **5.9.3**（仓库根仍为 7.0.2，两者并存，桌面端 `tsc` 取本地版本）；
 `@types/node` 固定 **24.x**，对齐 Electron 45.5.0 实际运行时 Node 24.22.3。

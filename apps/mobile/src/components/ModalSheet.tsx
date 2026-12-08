@@ -40,7 +40,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     paddingHorizontal: 24,
-    backgroundColor: 'rgba(21, 27, 33, 0.45)',
+    backgroundColor: 'rgba(20, 20, 19, 0.45)',
   },
   card: {
     gap: 12,

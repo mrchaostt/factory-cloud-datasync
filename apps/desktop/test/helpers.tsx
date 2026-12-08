@@ -27,9 +27,34 @@ export const pageProps: PageDataProps = {
   onRequireLogin: noop
 };
 
-export const LOGGER_USER: User = { id: 'u-logger', displayName: '王建国', role: 'logger' };
+export const LOGGER_USER: User = {
+  id: 'u-logger',
+  displayName: '王建国',
+  role: 'logger',
+  permissions: ['movements:write']
+};
 
-export const ADMIN_USER: User = { id: 'u-admin', displayName: '老板', role: 'admin' };
+/** 只读录入员：没有任何业务写权限 */
+export const READONLY_LOGGER_USER: User = {
+  id: 'u-logger-readonly',
+  displayName: '只读员',
+  role: 'logger',
+  permissions: []
+};
+
+export const ADMIN_USER: User = {
+  id: 'u-admin',
+  displayName: '管理员',
+  role: 'admin',
+  permissions: []
+};
+
+export const BOSS_USER: User = {
+  id: 'u-boss',
+  displayName: '陈老板',
+  role: 'boss',
+  permissions: []
+};
 
 export function mkMaterial(id: string, name: string): Material {
   return { id, name };
@@ -81,6 +106,7 @@ export function mkUserAccount(
     role: 'logger',
     enabled: true,
     createdAt: '2026-11-20T02:00:00.000Z',
+    permissions: ['movements:write'],
     ...overrides
   };
 }
@@ -141,12 +167,20 @@ export function mkMovementExport(overrides: Partial<MovementExcelExport> = {}): 
 }
 
 export function createFakeApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
+  // 默认返回录入员资料；需要其它角色时由用例通过 overrides.me 指定
   const base: DesktopApi = {
     setToken: vi.fn(),
     login: vi.fn(async () => mkLoginResult()),
+    me: vi.fn(async () => mkLoginResult().user),
     statsToday: vi.fn(async () => mkStats()),
     listMovements: vi.fn(async () => mkPage<Movement>([])),
     exportMovementsExcel: vi.fn(async () => mkMovementExport()),
+    exportMovementDetailsExcel: vi.fn(async () =>
+      mkMovementExport({ fileName: '简易出入库表_2026-11-30.xlsx', rowCount: 2 })
+    ),
+    exportWorkerProductionExcel: vi.fn(async () =>
+      mkMovementExport({ fileName: '职工产量统计_2026-11-30.xlsx', rowCount: 3, workerCount: 1 })
+    ),
     createMovement: vi.fn(async () => mkMovement()),
     createMovementsBatch: vi.fn(async () => [mkMovement()]),
     updateMovement: vi.fn(async () => mkMovement()),
@@ -176,14 +210,16 @@ export function createFakeApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
     createUser: vi.fn(async (input) =>
       mkUserAccount('u-new', input.username, {
         displayName: input.displayName,
-        role: input.role ?? 'logger'
+        role: input.role ?? 'logger',
+        permissions: input.permissions ?? ['movements:write']
       })
     ),
     updateUser: vi.fn(async (id, input) =>
       mkUserAccount(id, 'account', {
-        role: 'logger',
+        role: input.role ?? 'logger',
         enabled: input.enabled ?? true,
-        displayName: input.displayName ?? '账号'
+        displayName: input.displayName ?? '账号',
+        permissions: input.permissions ?? ['movements:write']
       })
     ),
     deleteUser: vi.fn(async () => undefined),

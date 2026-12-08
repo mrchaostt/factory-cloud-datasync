@@ -5,6 +5,10 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#faf9f5",
+    "splash": {
+      "backgroundColor": "#faf9f5"
+    },
     "newArchEnabled": true,
     "scheme": "factorycloud",
     "plugins": ["expo-secure-store"],

@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
+import { Pagination } from '../components/Pagination';
 import { dateISO, formatQuantity } from '../lib/format';
+
+export const SYNC_PAGE_SIZE = 20;
 
 /** 本地账本单条记录：结构与 sync-journal.json 保持一致，页面只做展示 */
 export interface SyncPageEntry {
@@ -30,6 +33,10 @@ export interface SyncPageProps {
   onDeleteItem: (clientRequestId: string) => void | Promise<void>;
   onCreateIn?: () => void;
   onCreateOut?: () => void;
+  /** 本地离线数据目录绝对路径；浏览器/内存模式下为 null */
+  dataDir?: string | null;
+  /** 请求桌面端打开本地数据目录；缺失时按钮不可用 */
+  onOpenDataDir?: () => void | Promise<void>;
 }
 
 type SyncFilter = 'all' | 'pending' | 'failed' | 'synced';
@@ -81,6 +88,40 @@ function formatAt(value: string | null): string {
   return `${dateISO(date)} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+function formatItemLine(item: SyncPageEntry['items'][number]): string {
+  return `${item.materialName} × ${formatQuantity(item.quantity)} 件 / ${item.weightKg} 吨`;
+}
+
+function formatItemsCell(items: SyncPageEntry['items']): { summary: string; title?: string } {
+  const firstItem = items[0];
+  if (!firstItem) {
+    return { summary: '—' };
+  }
+  const first = formatItemLine(firstItem);
+  if (items.length === 1) {
+    return { summary: first, title: first };
+  }
+  return {
+    summary: `${first} 等 ${items.length} 项`,
+    title: items.map(formatItemLine).join('\n')
+  };
+}
+
+function formatFailureSummary(entry: SyncPageEntry): string {
+  const code = entry.errorCode?.trim();
+  const message = entry.errorMessage?.trim();
+  if (code && message) {
+    return `${code}：${message}`;
+  }
+  if (message) {
+    return message;
+  }
+  if (code) {
+    return code;
+  }
+  return '同步失败，请稍后重试。';
+}
+
 function countCard(label: string, value: number, tone: SyncPageEntry['status']) {
   return (
     <div className={`sync-stat sync-stat--${tone}`} key={tone}>
@@ -99,9 +140,12 @@ export function SyncPage({
   onRetryItem,
   onDeleteItem,
   onCreateIn,
-  onCreateOut
+  onCreateOut,
+  dataDir,
+  onOpenDataDir
 }: SyncPageProps) {
   const [filter, setFilter] = useState<SyncFilter>('all');
+  const [page, setPage] = useState(1);
 
   const counts = useMemo(() => {
     const result = { pending: 0, failed: 0, synced: 0 };
@@ -111,7 +155,24 @@ export function SyncPage({
     return result;
   }, [entries]);
 
-  const filtered = filter === 'all' ? entries : entries.filter((entry) => entry.status === filter);
+  const filtered = useMemo(
+    () => (filter === 'all' ? entries : entries.filter((entry) => entry.status === filter)),
+    [entries, filter]
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / SYNC_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (page !== safePage) {
+      setPage(safePage);
+    }
+  }, [page, safePage]);
+
+  const pageEntries = useMemo(() => {
+    const start = (safePage - 1) * SYNC_PAGE_SIZE;
+    return filtered.slice(start, start + SYNC_PAGE_SIZE);
+  }, [filtered, safePage]);
+
   const empty = EMPTY_TEXT[filter];
 
   return (
@@ -175,6 +236,28 @@ export function SyncPage({
             {syncing ? '同步中…' : '立即同步'}
           </button>
         </div>
+
+        <div className="sync-datadir">
+          <span className="sync-datadir__label">本地数据目录</span>
+          <code
+            className="sync-datadir__path"
+            title={dataDir ?? '仅桌面客户端可显示本地数据目录'}
+          >
+            {dataDir ?? '仅桌面客户端可用（浏览器预览无本地文件）'}
+          </code>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost sync-datadir__open"
+            disabled={!dataDir || !onOpenDataDir}
+            title={dataDir ?? '仅桌面客户端支持直接打开本地文件夹'}
+            onClick={() => {
+              void onOpenDataDir?.();
+            }}
+          >
+            <Icon name="doc" size={14} />
+            打开文件夹
+          </button>
+        </div>
       </section>
 
       <p className="sync-note">
@@ -190,7 +273,10 @@ export function SyncPage({
               type="button"
               className={`sync-tab${filter === item.key ? ' is-active' : ''}`}
               aria-pressed={filter === item.key}
-              onClick={() => setFilter(item.key)}
+              onClick={() => {
+                setFilter(item.key);
+                setPage(1);
+              }}
             >
               {item.label}
               <span className="sync-tab__count">{count}</span>
@@ -199,96 +285,126 @@ export function SyncPage({
         })}
       </div>
 
-      <div className="sync-list">
+      <div className="card">
         {filtered.length === 0 ? (
           <EmptyState title={empty.title} description={empty.description} icon="doc" />
         ) : (
-          filtered.map((entry) => {
-            const isIn = entry.direction === 'in';
-            const status = STATUS_META[entry.status];
-            const party = isIn ? entry.workerName ?? '—' : entry.destination ?? '—';
-            const partyLabel = `${isIn ? '工人' : '去向'}：${party}`;
-            const items = Array.isArray(entry.items) ? entry.items : [];
-            const syncedIds = Array.isArray(entry.syncedIds) ? entry.syncedIds : [];
-            return (
-              <article className="sync-item" key={entry.clientRequestId}>
-                <header className="sync-item__head">
-                  <span className={`tag tag--${isIn ? 'in' : 'out'}`}>{isIn ? '入库' : '出库'}</span>
-                  <span className={`tag ${status.cls}`}>{status.label}</span>
-                  <span className="sync-item__meta">{entry.occurredOn || '—'}</span>
-                  <span className="sync-item__meta-label" title={partyLabel}>
-                    {partyLabel}
-                  </span>
-                  <span className="sync-item__time">记录 {formatAt(entry.createdAt)}</span>
-                </header>
+          <>
+            <div className="table-wrap">
+              <table className="table sync-table">
+                <thead>
+                  <tr>
+                    <th>方向</th>
+                    <th>状态</th>
+                    <th className="sync-table__date">业务日期</th>
+                    <th>职工 / 去向</th>
+                    <th>物料明细</th>
+                    <th className="sync-table__time">记录时间</th>
+                    <th className="num">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageEntries.map((entry) => {
+                    const isIn = entry.direction === 'in';
+                    const status = STATUS_META[entry.status];
+                    const party = isIn
+                      ? entry.workerName?.trim() || '—'
+                      : entry.destination?.trim() || '—';
+                    const items = Array.isArray(entry.items) ? entry.items : [];
+                    const syncedIds = Array.isArray(entry.syncedIds) ? entry.syncedIds : [];
+                    const itemsCell = formatItemsCell(items);
+                    const fullErr = entry.status === 'failed' ? formatFailureSummary(entry) : '';
 
-                <div className="sync-item__body">
-                  <ul className="sync-item__lines">
-                    {items.map((item, index) => (
-                      <li className="sync-item__line" key={`${item.materialId}-${index}`}>
-                        <span>{item.materialName}</span>
-                        <span className="num">
-                          × {formatQuantity(item.quantity)} 件 / {item.weightKg} 吨
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {entry.status === 'synced' && syncedIds.length > 0 ? (
-                    <div className="sync-item__time">
-                      已入账 {syncedIds.length} 条流水 · clientRequestId {entry.clientRequestId}
-                    </div>
-                  ) : null}
-
-                  {entry.status === 'failed' ? (
-                    <div className="sync-item__error" role="alert">
-                      <Icon name="alert" size={14} />
-                      <span className="sync-item__error-code">{entry.errorCode || '同步失败'}</span>
-                      <span>{entry.errorMessage || '同步失败，请稍后重试。'}</span>
-                    </div>
-                  ) : null}
-                </div>
-
-                {entry.status === 'failed' ? (
-                  <div className="sync-item__actions">
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--primary"
-                      disabled={syncing || !online}
-                      onClick={() => {
-                        void onRetryItem(entry.clientRequestId);
-                      }}
-                    >
-                      {syncing ? '同步中…' : '重试'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--danger"
-                      disabled={syncing}
-                      onClick={() => {
-                        void onDeleteItem(entry.clientRequestId);
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                ) : entry.status === 'pending' ? (
-                  <div className="sync-item__actions">
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--ghost"
-                      disabled={syncing}
-                      onClick={() => {
-                        void onDeleteItem(entry.clientRequestId);
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                ) : null}
-              </article>
-            );
-          })
+                    return (
+                      <tr key={entry.clientRequestId}>
+                        <td>
+                          <span className={`tag tag--${isIn ? 'in' : 'out'}`}>
+                            {isIn ? '入库' : '出库'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="sync-table__status">
+                            <span className={`tag ${status.cls}`}>{status.label}</span>
+                            {entry.status === 'failed' ? (
+                              <span
+                                className="sync-table__err"
+                                role="alert"
+                                title={fullErr}
+                              >
+                                {fullErr}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="num sync-table__date">{entry.occurredOn || '—'}</td>
+                        <td className="sync-table__party" title={party}>
+                          {party}
+                        </td>
+                        <td className="sync-table__items" title={itemsCell.title}>
+                          {itemsCell.summary}
+                        </td>
+                        <td className="num sync-table__time">{formatAt(entry.createdAt)}</td>
+                        <td className="sync-table__actions-cell">
+                          {entry.status === 'failed' ? (
+                            <div className="sync-table__actions">
+                              <button
+                                type="button"
+                                className="btn btn--sm btn--primary"
+                                disabled={syncing || !online}
+                                onClick={() => {
+                                  void onRetryItem(entry.clientRequestId);
+                                }}
+                              >
+                                {syncing ? '同步中…' : '重试'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--sm btn--danger"
+                                disabled={syncing}
+                                onClick={() => {
+                                  void onDeleteItem(entry.clientRequestId);
+                                }}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          ) : entry.status === 'pending' ? (
+                            <div className="sync-table__actions">
+                              <button
+                                type="button"
+                                className="btn btn--sm btn--ghost"
+                                disabled={syncing}
+                                onClick={() => {
+                                  void onDeleteItem(entry.clientRequestId);
+                                }}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="sync-table__actions">
+                              <span
+                                className="sync-table__synced"
+                                title={`clientRequestId: ${entry.clientRequestId}`}
+                              >
+                                已入账 {syncedIds.length} 条
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              page={safePage}
+              pageSize={SYNC_PAGE_SIZE}
+              total={filtered.length}
+              onChange={setPage}
+            />
+          </>
         )}
       </div>
     </div>

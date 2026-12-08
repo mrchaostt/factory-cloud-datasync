@@ -19,6 +19,7 @@ import {
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction } from '../components/Banner';
 import { EmptyState } from '../components/EmptyState';
+import { ExcelExportCard } from '../components/ExcelExportCard';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { ModalSheet } from '../components/ModalSheet';
 import { MovementCard } from '../components/MovementCard';
@@ -335,7 +336,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
         <View style={styles.detailHeader}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="返回工人列表"
+            accessibilityLabel="返回职工列表"
             testID="worker-detail-back"
             onPress={() => setSelectedWorker(null)}
             style={styles.backButton}
@@ -452,8 +453,8 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
   return (
     <View style={styles.screen}>
       <ScreenHeader
-        title="工人"
-        subtitle="浏览在厂/离厂工人 · 维护工人与产量"
+        title="职工"
+        subtitle="浏览在厂/离厂职工 · 维护职工与产量"
         badge="管理"
         lastUpdatedAt={lastUpdatedAt}
         refreshing={listLoading || listRefreshing}
@@ -551,12 +552,12 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                   value={keywordDraft}
                   onChangeText={setKeywordDraft}
                   onSubmitEditing={submitSearch}
-                  placeholder="搜索工人姓名或电话"
+                  placeholder="搜索职工姓名或电话"
                   placeholderTextColor={colors.ink4}
                   returnKeyType="search"
                   autoCapitalize="none"
                   autoCorrect={false}
-                  accessibilityLabel="搜索工人姓名或电话"
+                  accessibilityLabel="搜索职工姓名或电话"
                   testID="worker-search-input"
                   style={styles.searchInput}
                 />
@@ -587,9 +588,10 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
                 style={styles.addButton}
               >
                 <Feather name="plus" size={14} color={colors.surface} />
-                <Text style={styles.addText}>新增工人</Text>
+                <Text style={styles.addText}>新增职工</Text>
               </Pressable>
             </View>
+            <ExcelExportCard mode="workers" onSessionExpired={onSessionExpired} />
           </View>
         }
         ListEmptyComponent={
@@ -597,13 +599,13 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
             <LoadingBlock />
           ) : (
             <EmptyState
-              title={listError ? '加载失败' : keyword.length > 0 ? '没有匹配的工人' : '暂无工人'}
+              title={listError ? '加载失败' : keyword.length > 0 ? '没有匹配的职工' : '暂无职工'}
               description={
                 listError
                   ? '请点击上方「重试」或下拉刷新。'
                   : keyword.length > 0
                     ? '试试更换姓名关键字，或打开「包含已离厂」。'
-                    : '点击右上角「新增工人」录入第一位工人。'
+                    : '点击右上角「新增职工」录入第一位职工。'
               }
             />
           )
@@ -621,7 +623,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
       <ModalSheet
         visible={createOpen}
-        title="新增工人"
+        title="新增职工"
         testID="worker-create-modal"
         onClose={() => {
           if (!creating) {
@@ -629,17 +631,17 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
           }
         }}
       >
-        <Text style={styles.modalHint}>工人允许重名；姓名会显示在流水卡片上。</Text>
+        <Text style={styles.modalHint}>职工允许重名；姓名会显示在流水卡片上。</Text>
         <View style={styles.field}>
-          <Text style={styles.fieldLabel}>工人姓名</Text>
+          <Text style={styles.fieldLabel}>职工姓名</Text>
           <TextInput
             value={createName}
             onChangeText={setCreateName}
-            placeholder="请输入工人姓名"
+            placeholder="请输入职工姓名"
             placeholderTextColor={colors.ink4}
             autoCapitalize="none"
             autoCorrect={false}
-            accessibilityLabel="工人姓名"
+            accessibilityLabel="职工姓名"
             style={styles.input}
             editable={!creating}
           />
@@ -683,7 +685,7 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
 
       <ModalSheet
         visible={renameTarget !== null}
-        title="编辑工人"
+        title="编辑职工"
         testID="worker-rename-modal"
         onClose={() => {
           if (!renaming) {
@@ -692,11 +694,11 @@ export function WorkersScreen({ onSessionExpired }: WorkersScreenProps) {
         }}
       >
         <View style={styles.field}>
-          <Text style={styles.fieldLabel}>工人姓名</Text>
+          <Text style={styles.fieldLabel}>职工姓名</Text>
           <TextInput
             value={renameName}
             onChangeText={setRenameName}
-            placeholder="请输入工人姓名"
+            placeholder="请输入职工姓名"
             placeholderTextColor={colors.ink4}
             autoCapitalize="none"
             autoCorrect={false}
@@ -1024,7 +1026,7 @@ const styles = StyleSheet.create({
     gap: 3,
     padding: 3,
     borderRadius: 8,
-    backgroundColor: '#eaedf1',
+    backgroundColor: colors.surface3,
   },
   segmentButton: {
     flex: 1,

@@ -41,13 +41,13 @@ function matchesKeyword(worker: Worker, keyword: string): boolean {
   );
 }
 
-/** 工人姓名选择器：点击即展开全部在厂工人；实时搜索；允许重名，也允许快捷新建 */
+/** 职工姓名选择器：点击即展开全部在厂职工；实时搜索；允许重名 */
 export function WorkerSelector({
   value,
   selected,
   disabled,
   invalid,
-  placeholder = '点击展开在厂工人，或输入姓名搜索',
+  placeholder = '点击展开在厂职工，或输入姓名搜索',
   inputRef,
   search,
   onChangeText,
@@ -281,7 +281,7 @@ export function WorkerSelector({
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
-        aria-label="工人姓名"
+        aria-label="职工姓名"
         disabled={disabled}
         style={{ paddingRight: 30 }}
         onChange={(event) => {
@@ -340,7 +340,7 @@ export function WorkerSelector({
                 onClick={() => pick(entry)}
               >
                 <Icon name="plus" size={13} />
-                <span>新建工人「{entry.keyword}」</span>
+                <span>新建职工「{entry.keyword}」</span>
               </button>
             ) : (
               <button
@@ -376,23 +376,27 @@ export function WorkerSelector({
               {keyword
                 ? searchFailed
                   ? '候选加载失败，请重试或稍后再选。'
-                  : allowCreate
-                    ? '没有匹配的在厂工人，可直接新建'
-                    : '没有匹配的本地缓存工人'
+                  : offline
+                    ? '没有匹配的本地缓存职工'
+                    : allowCreate
+                      ? '没有匹配的在厂职工，可直接新建'
+                      : '没有匹配的在厂职工，请由具备职工管理权限的账号先添加'
                 : searchFailed
                   ? '候选加载失败，请重试或稍后再选。'
-                  : allowCreate
-                    ? '暂无在厂工人，输入姓名可直接新建'
-                    : '离线模式：暂无本地缓存的在厂工人'}
+                  : offline
+                    ? '离线模式：暂无本地缓存的在厂职工'
+                    : allowCreate
+                      ? '暂无在厂职工，输入姓名可直接新建'
+                      : '暂无在厂职工，请由具备职工管理权限的账号先添加'}
             </div>
           ) : null}
           <div className="ms__hint">
             {keyword && searching
               ? '搜索中…'
-              : !allowCreate
-                ? '离线只能选择已缓存的在厂工人'
+              : offline
+                ? '离线只能选择已缓存的在厂职工'
                 : usingCache
-                  ? '网络不可用，仅显示本地缓存的在厂工人'
+                  ? '网络不可用，仅显示本地缓存的在厂职工'
                   : '↑↓ 选择 · 回车确认 · Esc 关闭'}
           </div>
         </div>

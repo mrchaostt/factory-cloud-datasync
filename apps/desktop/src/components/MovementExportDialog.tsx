@@ -1,5 +1,9 @@
-import { useEffect, useId, useState } from 'react';
-import type { MovementExcelExport } from '@factory-cloud-datasnyc/shared';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  isOccurredOn,
+  type MovementExcelExport,
+  type MovementExportRange
+} from '@factory-cloud-datasnyc/shared';
 import type { ExportSaveInput, ExportSaveResult } from '../../electron/bridge';
 import type { DesktopApi } from '../lib/api-context';
 import { asApiError } from '../lib/errors';
@@ -8,10 +12,17 @@ import { Banner, type BannerAction } from './Banner';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 
+/** movements：流水表（全部入出库明细）；workers：职工产量统计（仅入库） */
+export type MovementExportMode = 'movements' | 'workers';
+
 export interface MovementExportDialogProps {
   open: boolean;
   api: DesktopApi;
   saveExport(input: ExportSaveInput): Promise<ExportSaveResult>;
+  /** 默认按流水表导出 */
+  mode?: MovementExportMode;
+  /** 当前账号是否仍具备导出权限；为 false 时拒绝执行（防残留回调绕过 UI 隐藏） */
+  canExport?: boolean;
   onClose(): void;
   onRequireLogin(): void;
 }
@@ -25,8 +36,9 @@ interface ExportError {
 type ExportOutcome =
   | {
       status: 'saved';
-      occurredOn: string;
+      range: MovementExportRange;
       rowCount: number;
+      workerCount: number;
       fileName: string;
       filePath?: string;
       renamed?: boolean;
@@ -34,36 +46,40 @@ type ExportOutcome =
     }
   | {
       status: 'canceled';
-      occurredOn: string;
+      range: MovementExportRange;
       rowCount: number;
+      workerCount: number;
       exported: MovementExcelExport;
       /** 此前已有一次成功保存，取消另存时不能显示成“未保存” */
       previousFileName?: string;
     };
 
-const EXPORT_FIELDS: Array<{
-  col: string;
-  header: string;
-  content: string;
-  note: string;
-  status: 'write' | 'off';
-}> = [
-  { col: 'A', header: '日期', content: '所选业务日期', note: '按明细表现有日期列写入', status: 'write' },
-  { col: 'C', header: '商品名称', content: '物料名称', note: '原样写入，不改已有名称', status: 'write' },
-  { col: 'E', header: '入库数量', content: '入库数量', note: '仅入库行；出库行留空', status: 'write' },
-  { col: 'F', header: '出库数量', content: '出库数量', note: '仅出库行；入库行留空', status: 'write' },
-  { col: 'H', header: '入库重量', content: '入库重量', note: '仅入库行；出库行留空', status: 'write' },
-  { col: 'I', header: '出库重量', content: '出库重量', note: '仅出库行；入库行留空', status: 'write' },
-  { col: 'B / D / G', header: '编号 / 单价 / 备注', content: '不写入', note: '保持原结构，本轮不生成这些值', status: 'off' },
-  {
-    col: '—',
-    header: '工人姓名 / 创建人',
-    content: '不导出',
-    note: '工人信息只用于筛选与云端产量统计',
-    status: 'off'
-  },
-  { col: '—', header: '出库去向', content: '不写入', note: '现有明细表没有对应列', status: 'off' }
-];
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function shiftDateISO(iso: string, days: number): string {
+  const [y = 2026, m = 1, d = 1] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function monthRange(today: string, monthOffset = 0): MovementExportRange {
+  const [y = 2026, m = 1] = today.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1 + monthOffset, 1));
+  const from = `${start.getUTCFullYear()}-${pad2(start.getUTCMonth() + 1)}-01`;
+  if (monthOffset === 0) {
+    return { from, to: today };
+  }
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
+  const to = `${end.getUTCFullYear()}-${pad2(end.getUTCMonth() + 1)}-${pad2(end.getUTCDate())}`;
+  return { from, to };
+}
+
+function formatRangeLabel(range: MovementExportRange): string {
+  return range.from === range.to ? range.from : `${range.from} 至 ${range.to}`;
+}
 
 function errorTitle(code: string): string {
   if (code === 'UNAUTHORIZED') {
@@ -76,57 +92,203 @@ function errorTitle(code: string): string {
     return '请求超时，导出未生成';
   }
   if (code === 'VALIDATION_ERROR') {
-    return '业务日期无效';
+    return '时间段无效';
   }
   return '导出失败';
 }
 
-function savedMessage(outcome: Extract<ExportOutcome, { status: 'saved' }>): string {
+function savedMessage(
+  mode: MovementExportMode,
+  outcome: Extract<ExportOutcome, { status: 'saved' }>
+): string {
   const summary =
-    outcome.rowCount === 0
-      ? `已保存仅含表头的空表：${outcome.fileName}`
-      : `文件：${outcome.fileName}${outcome.filePath ? ` · 位置：${outcome.filePath}` : ''}`;
+    mode === 'movements'
+      ? outcome.rowCount === 0
+        ? `已保存空流水表：${outcome.fileName}`
+        : `共 ${outcome.rowCount} 条流水记录 · 文件：${outcome.fileName}${outcome.filePath ? ` · 位置：${outcome.filePath}` : ''}`
+      : outcome.rowCount === 0
+        ? `已保存空汇总表：${outcome.fileName}`
+        : `共 ${outcome.workerCount} 名职工、${outcome.rowCount} 条入库记录 · 文件：${outcome.fileName}${outcome.filePath ? ` · 位置：${outcome.filePath}` : ''}`;
   return outcome.renamed
     ? `目标位置已有同名文件，已自动另存为新文件；旧文件未改动。${summary}`
     : summary;
+}
+
+interface ExportCopy {
+  title: string;
+  callout: ReactNode;
+  sheets: { title: string; description: string }[];
+  rangeNote: string;
+  busyNote(range: MovementExportRange): string;
+  emptyTitle: string;
+  savedTitle(range: MovementExportRange): string;
+  canceledMessage(outcome: Extract<ExportOutcome, { status: 'canceled' }>): string;
+}
+
+function exportCopy(mode: MovementExportMode): ExportCopy {
+  if (mode === 'movements') {
+    return {
+      title: '导出流水表到 Excel',
+      callout: (
+        <>
+          按选定<strong>时间段</strong>读取全部入库与出库明细，在本机生成原表格式 <code>.xlsx</code>{' '}
+          工作簿：明细表 9 列表头（日期、编号、商品名称、单价、入库、出库、备注、入库重量、出库重量），
+          附出入库汇总与查询表，<strong>不含职工信息</strong>；不受流水列表筛选或分页限制。
+        </>
+      ),
+      sheets: [
+        {
+          title: '明细表（第 5 个工作表）',
+          description:
+            '9 列表头：日期、编号、商品名称、单价、入库、出库、备注、入库重量、出库重量；仅含物料进出明细，不含职工与出库去向'
+        },
+        {
+          title: '配套工作表',
+          description:
+            '「出入库汇总」按商品汇总入库/出库数量与重量，「查询」按日期或商品名称查入库/出库/库存汇总，另附主页、说明与商品名称等表'
+        }
+      ],
+      rangeNote: '所选时间段内全部入库与出库明细；无记录时生成空明细表',
+      busyNote: (range) => `正在读取 ${formatRangeLabel(range)} 的入出库流水并生成工作簿…`,
+      emptyTitle: '所选时间段没有流水记录',
+      savedTitle: (range) => `已保存 ${formatRangeLabel(range)} 的流水表`,
+      canceledMessage: (outcome) =>
+        outcome.rowCount === 0
+          ? '已生成空流水表；你取消了保存位置选择。'
+          : `已生成 ${outcome.rowCount} 条流水记录；你取消了保存位置选择。`
+    };
+  }
+  return {
+    title: '导出职工产量到 Excel',
+    callout: (
+      <>
+        按选定<strong>时间段</strong>读取全部入库生产记录，在本机生成 <code>.xlsx</code> 工作簿，
+        按<strong>职工、规格、数量、重量</strong>汇总并拆分明细；不受流水列表筛选或分页限制。
+      </>
+    ),
+    sheets: [
+      {
+        title: '第 1 个工作表',
+        description: '「产量汇总」：按职工、规格汇总这段时间的数量与重量，附每位职工小计与全厂总计'
+      },
+      {
+        title: '后续工作表',
+        description:
+          '按每位职工独立建表，展示该职工在该时间段内的逐笔生产明细（日期、职工、规格、数量、重量）及个人合计'
+      }
+    ],
+    rangeNote: '所选时间段内全部入库生产记录；无记录时生成含提示的空汇总表',
+    busyNote: (range) => `正在读取 ${formatRangeLabel(range)} 的职工生产记录并生成工作簿…`,
+    emptyTitle: '所选时间段没有生产记录',
+    savedTitle: (range) => `已保存 ${formatRangeLabel(range)} 的产量统计`,
+    canceledMessage: (outcome) =>
+      outcome.rowCount === 0
+        ? '已生成空汇总表；你取消了保存位置选择。'
+        : `已生成 ${outcome.workerCount} 名职工、${outcome.rowCount} 条记录；你取消了保存位置选择。`
+  };
 }
 
 export function MovementExportDialog({
   open,
   api,
   saveExport,
+  mode = 'movements',
+  canExport = true,
   onClose,
   onRequireLogin
 }: MovementExportDialogProps) {
-  const dateId = useId();
-  const dateHintId = useId();
-  const [date, setDate] = useState(() => shanghaiDateISO());
+  const fromId = useId();
+  const toId = useId();
+  const hintId = useId();
+  const copy = exportCopy(mode);
+  const [from, setFrom] = useState(() => monthRange(shanghaiDateISO()).from);
+  const [to, setTo] = useState(() => shanghaiDateISO());
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<ExportError | null>(null);
   const [outcome, setOutcome] = useState<ExportOutcome | null>(null);
+  /** 供异步回调读取最新导出权限，避免拿到过期闭包后仍继续保存 */
+  const canExportRef = useRef(canExport);
+  canExportRef.current = canExport;
+  /** 导出代次：关闭弹窗 / 收回权限 / 卸载时自增，用于丢弃仍在途的导出与保存 */
+  const exportGenRef = useRef(0);
+
+  useEffect(() => {
+    // 权限被收回或弹窗关闭后，之前发起的导出 / 保存一律作废，不得再落盘或更新状态
+    if (!canExport || !open) {
+      exportGenRef.current += 1;
+    }
+  }, [canExport, open]);
+
+  useEffect(() => {
+    return () => {
+      // 组件卸载同样作废在途请求，避免卸载后调用 saveExport 或 setState
+      exportGenRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) {
       return;
     }
-    setDate(shanghaiDateISO());
+    const today = shanghaiDateISO();
+    const initial = monthRange(today);
+    setFrom(initial.from);
+    setTo(initial.to);
+    busyRef.current = false;
     setBusy(false);
     setError(null);
     setOutcome(null);
   }, [open]);
 
+  const datesValid = isOccurredOn(from) && isOccurredOn(to);
+  const rangeInvalid = !datesValid || from > to;
+
+  const applyPreset = (preset: 'today' | 'last7' | 'thisMonth' | 'lastMonth') => {
+    const today = shanghaiDateISO();
+    let next: MovementExportRange;
+    if (preset === 'today') {
+      next = { from: today, to: today };
+    } else if (preset === 'last7') {
+      next = { from: shiftDateISO(today, -6), to: today };
+    } else if (preset === 'thisMonth') {
+      next = monthRange(today, 0);
+    } else {
+      next = monthRange(today, -1);
+    }
+    setFrom(next.from);
+    setTo(next.to);
+    setError(null);
+    setOutcome(null);
+  };
+
   const attemptSave = async (
     exported: MovementExcelExport,
-    occurredOn: string,
+    range: MovementExportRange,
+    gen: number,
     previousFileName?: string
   ): Promise<void> => {
+    if (!canExportRef.current || exportGenRef.current !== gen) {
+      return;
+    }
+    const workerCount = exported.workerCount ?? 0;
     try {
-      const saved = await saveExport({ fileName: exported.fileName, base64: exported.base64 });
+      const saved = await saveExport({
+        fileName: exported.fileName,
+        base64: exported.base64,
+        // 职工产量表仅管理角色可保存：主进程会在弹出另存对话框前后各校验一次
+        ...(mode === 'workers' ? { requireManager: true } : {})
+      });
+      // 保存期间权限被收回 / 弹窗已关闭：不得写回任何状态，也不得继续重试
+      if (!canExportRef.current || exportGenRef.current !== gen) {
+        return;
+      }
       if (saved.saved) {
         setOutcome({
           status: 'saved',
-          occurredOn,
+          range,
           rowCount: exported.rowCount,
+          workerCount,
           fileName: saved.fileName ?? exported.fileName,
           ...(saved.filePath ? { filePath: saved.filePath } : {}),
           ...(saved.renamed ? { renamed: true } : {}),
@@ -137,8 +299,9 @@ export function MovementExportDialog({
       if (saved.canceled) {
         setOutcome({
           status: 'canceled',
-          occurredOn,
+          range,
           rowCount: exported.rowCount,
+          workerCount,
           exported,
           ...(previousFileName ? { previousFileName } : {})
         });
@@ -151,11 +314,14 @@ export function MovementExportDialog({
           {
             label: '重试保存',
             tone: 'primary',
-            onClick: () => void retrySave(exported, occurredOn, previousFileName)
+            onClick: () => void retrySave(exported, range, previousFileName)
           }
         ]
       });
     } catch {
+      if (!canExportRef.current || exportGenRef.current !== gen) {
+        return;
+      }
       setError({
         title: '保存失败',
         message: '无法打开保存位置或写入文件，请重试。',
@@ -163,7 +329,7 @@ export function MovementExportDialog({
           {
             label: '重试保存',
             tone: 'primary',
-            onClick: () => void retrySave(exported, occurredOn, previousFileName)
+            onClick: () => void retrySave(exported, range, previousFileName)
           }
         ]
       });
@@ -172,30 +338,53 @@ export function MovementExportDialog({
 
   const retrySave = async (
     exported: MovementExcelExport,
-    occurredOn: string,
+    range: MovementExportRange,
     previousFileName?: string
   ): Promise<void> => {
-    if (busy) {
+    if (!canExportRef.current || busyRef.current || busy) {
       return;
     }
-    setBusy(true);
-    setError(null);
-    setOutcome(null);
-    await attemptSave(exported, occurredOn, previousFileName);
-    setBusy(false);
-  };
-
-  const runExport = async (): Promise<void> => {
-    if (busy || date === '') {
-      return;
-    }
+    const gen = exportGenRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setOutcome(null);
     try {
-      const exported = await api.exportMovementsExcel(date);
-      await attemptSave(exported, date);
+      await attemptSave(exported, range, gen, previousFileName);
+    } finally {
+      // 已被更新的导出 / 关闭动作取代时不要清掉新一轮的 busy 状态
+      if (exportGenRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+  };
+
+  const runExport = async (): Promise<void> => {
+    // 权限可能在弹窗打开后被收回：即便拿到的是过期回调，也必须在发起导出的第一时间拦住
+    if (!canExportRef.current || busyRef.current || busy || rangeInvalid) {
+      return;
+    }
+    const gen = exportGenRef.current;
+    const range: MovementExportRange = { from, to };
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setOutcome(null);
+    try {
+      const exported =
+        mode === 'workers'
+          ? await api.exportWorkerProductionExcel(range)
+          : await api.exportMovementDetailsExcel(range);
+      // 生成期间弹窗已关闭或权限被收回：不得再弹出保存对话框 / 写盘
+      if (!canExportRef.current || exportGenRef.current !== gen) {
+        return;
+      }
+      await attemptSave(exported, range, gen);
     } catch (rawError) {
+      if (!canExportRef.current || exportGenRef.current !== gen) {
+        return;
+      }
       const err = asApiError(rawError);
       setError({
         title: errorTitle(err.code),
@@ -206,16 +395,20 @@ export function MovementExportDialog({
             : [{ label: '重试', onClick: () => void runExport() }]
       });
     } finally {
-      setBusy(false);
+      // 已被更新的导出 / 关闭动作取代时不要清掉新一轮的 busy 状态
+      if (exportGenRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
   return (
     <Modal
       open={open}
-      title="导出到 Excel"
+      title={copy.title}
       headIcon="doc"
-      width="820px"
+      width="760px"
       dismissible={!busy}
       onClose={onClose}
       footer={
@@ -226,7 +419,7 @@ export function MovementExportDialog({
           <button
             type="button"
             className="btn btn--primary"
-            disabled={busy || date === ''}
+            disabled={busy || rangeInvalid}
             onClick={() => void runExport()}
           >
             {busy ? '生成中…' : '生成并保存…'}
@@ -237,97 +430,90 @@ export function MovementExportDialog({
       <div className="export-preview">
         <div className="export-callout">
           <Icon name="info" size={16} />
-          <div>
-            按<strong>业务日期</strong>读取当天全部入库 / 出库，在本机生成新的 <code>.xlsx</code> 工作簿；
-            不受流水列表的查询条件、方向筛选或分页限制。
-          </div>
+          <div>{copy.callout}</div>
         </div>
 
         <div className="field">
-          <label className="field__label" htmlFor={dateId}>
-            业务日期 <span className="req">*</span>
-          </label>
-          <input
-            id={dateId}
-            className="input"
-            type="date"
-            value={date}
-            aria-describedby={dateHintId}
-            disabled={busy}
-            onChange={(event) => {
-              setDate(event.target.value);
-              setError(null);
-              setOutcome(null);
-            }}
-          />
-          <span className="field__hint" id={dateHintId}>
-            默认上海业务当天，可改为其他日期；列表筛选器不会影响这里。
+          <span className="field__label">
+            统计时间段 <span className="req">*</span>
           </span>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              id={fromId}
+              className="input"
+              type="date"
+              aria-label="开始日期"
+              aria-describedby={hintId}
+              value={from}
+              disabled={busy}
+              onChange={(event) => {
+                setFrom(event.target.value);
+                setError(null);
+                setOutcome(null);
+              }}
+              style={{ flex: '1 1 160px' }}
+            />
+            <span style={{ color: 'var(--ink-3)' }}>至</span>
+            <input
+              id={toId}
+              className="input"
+              type="date"
+              aria-label="结束日期"
+              aria-describedby={hintId}
+              value={to}
+              disabled={busy}
+              onChange={(event) => {
+                setTo(event.target.value);
+                setError(null);
+                setOutcome(null);
+              }}
+              style={{ flex: '1 1 160px' }}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn--sm" disabled={busy} onClick={() => applyPreset('today')}>
+              今天
+            </button>
+            <button type="button" className="btn btn--sm" disabled={busy} onClick={() => applyPreset('last7')}>
+              近 7 天
+            </button>
+            <button type="button" className="btn btn--sm" disabled={busy} onClick={() => applyPreset('thisMonth')}>
+              本月
+            </button>
+            <button type="button" className="btn btn--sm" disabled={busy} onClick={() => applyPreset('lastMonth')}>
+              上月
+            </button>
+          </div>
+          {from !== '' && to !== '' && from > to ? (
+            <span className="field__err" id={hintId}>
+              开始日期不能晚于结束日期。
+            </span>
+          ) : (
+            <span className="field__hint" id={hintId}>
+              默认统计本月 1 日至今天，可自由调整起止日期或点击快捷时间段。
+            </span>
+          )}
         </div>
 
         <section className="export-section">
-          <h3 className="export-section__title">目标明细表</h3>
+          <h3 className="export-section__title">工作簿结构</h3>
           <dl className="modal__details export-kv">
-            <dt>工作表</dt>
-            <dd>明细表（第 5 个工作表，表头第 2 行）</dd>
-            <dt>生成方式</dt>
-            <dd>读取所选日期的流水后在本机生成新 .xlsx，保存时由你选择位置；不覆盖原模板或已有文件</dd>
+            {copy.sheets.map((sheet) => (
+              <Fragment key={sheet.title}>
+                <dt>{sheet.title}</dt>
+                <dd>{sheet.description}</dd>
+              </Fragment>
+            ))}
             <dt>数据范围</dt>
-            <dd>所选日期全部入库 / 出库；当天无流水时生成仅含表头的空表</dd>
-            <dt>工人姓名</dt>
-            <dd>不导出；创建人姓名也不写入表格</dd>
+            <dd>{copy.rangeNote}</dd>
+            <dt>保存方式</dt>
+            <dd>本机生成新的 .xlsx 文件，不覆盖已有文件</dd>
           </dl>
-          <p className="export-subnote">
-            默认文件名会避开已有文件；即使你在保存对话框中选中已有文件，也不会覆盖它，系统会自动改用带序号的新文件名。
-          </p>
-        </section>
-
-        <section className="export-section">
-          <h3 className="export-section__title">写入列</h3>
-          <div className="table-wrap">
-            <table className="table export-table export-table--fields">
-              <thead>
-                <tr>
-                  <th>Excel 列</th>
-                  <th>表头</th>
-                  <th>写入内容</th>
-                  <th>说明</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {EXPORT_FIELDS.map((field) => (
-                  <tr key={`${field.col}-${field.header}`}>
-                    <td>
-                      <code>{field.col}</code>
-                    </td>
-                    <td className="export-table__head">{field.header}</td>
-                    <td>{field.content}</td>
-                    <td className="export-table__note">{field.note}</td>
-                    <td>
-                      <span className={`export-tag export-tag--${field.status}`}>
-                        {field.status === 'write' ? '写入' : '不写入'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="export-section">
-          <h3 className="export-section__title">不会改动</h3>
-          <ul className="export-list">
-            <li>不导出工人姓名、创建人姓名；工人信息只用于筛选和云端产量统计。</li>
-            <li>不修改、不覆盖「简易出入库表(1).xlsx」原模板或已有工作簿。</li>
-            <li>只读取所选业务日期的流水，不改变流水列表、结存或任何原始记录。</li>
-          </ul>
         </section>
 
         {busy ? (
           <p className="export-subnote" role="status">
-            正在读取 {date} 的流水并在本机生成工作簿…
+            {copy.busyNote({ from, to })}
           </p>
         ) : null}
 
@@ -346,15 +532,13 @@ export function MovementExportDialog({
           <Banner
             tone="success"
             title={
-              outcome.rowCount === 0
-                ? '所选日期没有流水'
-                : `已保存 ${outcome.occurredOn} 的 ${outcome.rowCount} 条流水`
+              outcome.rowCount === 0 ? copy.emptyTitle : copy.savedTitle(outcome.range)
             }
-            message={savedMessage(outcome)}
+            message={savedMessage(mode, outcome)}
             actions={[
               {
                 label: '另存为新文件',
-                onClick: () => void retrySave(outcome.exported, outcome.occurredOn, outcome.fileName)
+                onClick: () => void retrySave(outcome.exported, outcome.range, outcome.fileName)
               }
             ]}
           />
@@ -367,15 +551,13 @@ export function MovementExportDialog({
             message={
               outcome.previousFileName
                 ? `上一份文件仍在：${outcome.previousFileName}；本次没有选择新的保存位置。`
-                : outcome.rowCount === 0
-                  ? '已生成仅含表头的空表；你取消了保存位置选择。'
-                  : `已生成 ${outcome.rowCount} 条流水；你取消了保存位置选择。`
+                : copy.canceledMessage(outcome)
             }
             actions={[
               {
                 label: '重新选择保存位置',
                 tone: 'primary',
-                onClick: () => void retrySave(outcome.exported, outcome.occurredOn, outcome.previousFileName)
+                onClick: () => void retrySave(outcome.exported, outcome.range, outcome.previousFileName)
               }
             ]}
           />

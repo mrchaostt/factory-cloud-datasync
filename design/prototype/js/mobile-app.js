@@ -43,6 +43,7 @@ window.Proto = window.Proto || {};
   let refs = {};
   let demoBootApplied = false;
   let pendingExport = bootOpen === 'export';
+  let pendingWorkerExport = bootOpen === 'export-workers';
 
   /* 手机端无写入口：连浏览器长按菜单也屏蔽 */
   screen.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
@@ -103,7 +104,7 @@ window.Proto = window.Proto || {};
         ])
       ]),
       h('h1', { class: 'm-login__title' }, '老板登录'),
-      h('p', { class: 'm-login__desc' }, '仅限老板账号登录。登录后可查看今日统计、流水和物料结存，并管理工人与后台账号。'),
+      h('p', { class: 'm-login__desc' }, '仅限老板账号登录。登录后可查看今日统计、流水和物料结存，并管理职工与后台账号。'),
       h('form', { class: 'm-login__form', onSubmit: doLogin }, [
         h('div', { class: 'field' }, [
           h('label', { class: 'field__label' }, '用户名'),
@@ -132,6 +133,7 @@ window.Proto = window.Proto || {};
     renderApp();
     let target = app.returnPage || (bootPage !== 'login' ? bootPage : 'home');
     if (pendingExport) target = 'movements';
+    if (pendingWorkerExport) target = 'workers';
     goto(target === 'login' ? 'home' : target);
   }
 
@@ -178,7 +180,7 @@ window.Proto = window.Proto || {};
       { key: 'home', label: '首页', icon: 'home' },
       { key: 'movements', label: '流水', icon: 'list' },
       { key: 'stock', label: '结存', icon: 'box' },
-      { key: 'workers', label: '工人', icon: 'users' },
+      { key: 'workers', label: '职工', icon: 'users' },
       { key: 'manage', label: '管理', icon: 'settings' }
     ].map(function (def) {
       return h('button', {
@@ -415,7 +417,7 @@ window.Proto = window.Proto || {};
       direction: movements.direction,
       from: movements.from,
       to: movements.to,
-      placeholder: '搜索物料、工人或去向',
+      placeholder: '搜索物料、职工或去向',
       onSubmit: function (values) {
         movements.keyword = values.keyword;
         movements.direction = values.direction;
@@ -432,7 +434,7 @@ window.Proto = window.Proto || {};
       }
     }));
 
-    refs.pageEl.appendChild(exportEntry());
+    refs.pageEl.appendChild(exportEntry('movements'));
 
     if (app.loading && !movements.items.length) {
       refs.pageEl.appendChild(loadingBlock());
@@ -462,36 +464,71 @@ window.Proto = window.Proto || {};
     maybeOpenBootExport();
   }
 
-  /* ================= 流水导出 Excel（按业务日期 / 仅演示预览） ================= */
+  /* ================= 导出 Excel（时间段 / 仅演示预览）：流水表 与 职工产量 ================= */
 
-  function exportEntry() {
+  const EXPORT_MODES = {
+    movements: {
+      entryTitle: '导出流水表 Excel',
+      entryText: '默认本月 1 日至今天，可改时间段；导出全部入库与出库明细，不受筛选/分页影响',
+      entryNote: '生成新 .xlsx，不覆盖原表 · 不写职工姓名',
+      title: '导出流水表到 Excel',
+      fileName: function (range) {
+        return '简易出入库表-' + (range.from === range.to ? range.from : range.from + '_至_' + range.to) + '.xlsx';
+      },
+      confirmTitle: '确认导出流水表',
+      rangeText: '所选时间段内全部入库与出库流水，不受当前列表筛选影响',
+      structureText: '原表 10 张工作表，明细表 9 列：日期 / 编号 / 商品名称 / 单价 / 入库 / 出库 / 备注 / 入库重量 / 出库重量'
+    },
+    workers: {
+      entryTitle: '导出职工产量 Excel',
+      entryText: '默认本月 1 日至今天，可改时间段；按职工、规格、数量、重量生成产量统计',
+      entryNote: '首表产量汇总 + 每位职工一张明细表 · 仅统计入库',
+      title: '导出职工产量到 Excel',
+      fileName: function (range) {
+        return '职工产量统计-' + (range.from === range.to ? range.from : range.from + '_至_' + range.to) + '.xlsx';
+      },
+      confirmTitle: '确认导出职工产量',
+      rangeText: '所选时间段内全部入库生产记录，不受当前列表筛选影响',
+      structureText: 'Sheet 1「产量汇总」：职工 | 规格 | 数量(件) | 重量(吨)（含个人小计与全厂总计）；Sheet 2..N 按每位职工独立建表'
+    }
+  };
+
+  const EXPORT_PRESETS = [
+    { key: 'today', label: '今天' },
+    { key: 'last7', label: '近 7 天' },
+    { key: 'month', label: '本月' },
+    { key: 'lastMonth', label: '上月' }
+  ];
+
+  function exportEntry(mode) {
+    const copy = EXPORT_MODES[mode];
     return h('div', { class: 'm-export-entry' }, [
       h('button', {
         class: 'm-export-entry__btn',
         type: 'button',
-        'aria-label': '导出到 Excel',
-        onClick: function () { openExportPreview(); }
+        'aria-label': mode === 'workers' ? '导出职工产量 Excel' : '导出流水表到 Excel',
+        onClick: function () { openExportPreview(mode); }
       }, [
         h('span', { class: 'm-export-entry__ic' }, icon('doc', 17)),
         h('span', { class: 'm-export-entry__text' }, [
-          h('strong', null, [icon('doc', 13), '导出到 Excel']),
-          h('span', null, '默认北京时间今天，可改日期；导出当天全部记录，不受筛选/分页影响')
+          h('strong', null, [icon('doc', 13), copy.entryTitle]),
+          h('span', null, copy.entryText)
         ]),
         icon('chevronRight', 15)
       ]),
-      h('div', { class: 'm-export-entry__note' },
-        '生成新 .xlsx，不覆盖原表 · 不写工人姓名')
+      h('div', { class: 'm-export-entry__note' }, copy.entryNote)
     ]);
   }
 
   function maybeOpenBootExport() {
     if (!pendingExport || app.page !== 'movements' || app.loading || app.error) return;
     pendingExport = false;
-    openExportPreview();
+    openExportPreview('movements');
   }
 
-  function exportFileName(date) {
-    return '出入库明细-' + date + '.xlsx';
+  function exportRangeLabel(range) {
+    if (!range.to || range.from === range.to) return range.from;
+    return range.from + ' 至 ' + range.to;
   }
 
   function exportSection(title, children) {
@@ -518,7 +555,16 @@ window.Proto = window.Proto || {};
     ]);
   }
 
-  function exportMappingRows() {
+  function exportMappingRows(mode) {
+    if (mode === 'workers') {
+      return [
+        exportMapRow('产量汇总', '职工 | 规格 | 数量 | 重量', '写入', 'ok', '每人一段，末行为个人小计'),
+        exportMapRow('全厂总计', '汇总表最后一行', '写入', 'ok'),
+        exportMapRow('职工明细表', '日期 | 职工 | 规格 | 数量 | 重量', '写入', 'ok', '每位职工一张表，末尾个人合计'),
+        exportMapRow('出库记录', '不计入', '不写入', 'muted', '产量只统计入库'),
+        exportMapRow('已删除流水', '不计入', '不写入', 'muted')
+      ];
+    }
     return [
       exportMapRow('日期', '日期', '写入', 'ok'),
       exportMapRow('商品名称', '商品名称', '写入', 'ok'),
@@ -526,54 +572,66 @@ window.Proto = window.Proto || {};
       exportMapRow('出库数量', '出库', '写入', 'ok'),
       exportMapRow('入库重量', '入库重量', '写入', 'ok'),
       exportMapRow('出库重量', '出库重量', '写入', 'ok'),
-      exportMapRow('工人姓名 / 创建人', '无对应列', '不写入', 'muted', '工人信息只用于筛选与云端产量统计'),
+      exportMapRow('职工姓名 / 创建人', '无对应列', '不写入', 'muted', '职工信息只用于筛选与云端产量统计'),
       exportMapRow('出库去向', '无对应列', '不写入', 'muted', '现有明细表没有对应列'),
       exportMapRow('编号 / 单价 / 备注', 'B / D / G', '不写入', 'muted', '保持原结构，本轮不生成这些值')
     ];
   }
 
-  function exportDateRow(state, onChange) {
-    const input = h('input', {
-      class: 'm-export-date',
-      type: 'date',
-      value: state.date,
-      'aria-label': '导出业务日期',
-      onChange: function (ev) {
-        const next = ev.target.value;
-        if (!dom.isValidDateISO(next)) {
-          ev.target.value = state.date;
-          return;
+  function exportDateRow(state, onChangeField, disabled) {
+    function dateInput(field, label) {
+      return h('input', {
+        class: 'm-export-date' + (state.invalid && (field === 'from' || field === 'to') ? ' is-invalid' : ''),
+        type: 'date',
+        value: state.range[field],
+        'aria-label': label,
+        disabled: disabled,
+        onChange: function (ev) {
+          const next = ev.target.value;
+          if (!dom.isValidDateISO(next)) {
+            ev.target.value = state.range[field];
+            return;
+          }
+          onChangeField(field, next);
         }
-        onChange(next);
-      }
-    });
-    return h('div', { class: 'm-export-daterow' }, [
-      h('button', {
-        class: 'm-export-step', type: 'button', 'aria-label': '前一天',
-        onClick: function () { onChange(dom.shiftDateISO(state.date, -1)); }
-      }, icon('chevronLeft', 14)),
-      input,
-      h('button', {
-        class: 'm-export-step', type: 'button', 'aria-label': '后一天',
-        onClick: function () { onChange(dom.shiftDateISO(state.date, 1)); }
-      }, icon('chevronRight', 14)),
-      h('button', {
-        class: 'm-export-today', type: 'button',
-        onClick: function () { onChange(dom.dateISOShanghai()); }
-      }, '今天')
+      });
+    }
+    return h('div', { class: 'm-export-range' }, [
+      h('div', { class: 'm-export-daterow' }, [
+        h('span', { class: 'm-export-range__label' }, '开始'),
+        dateInput('from', '导出开始日期')
+      ]),
+      h('div', { class: 'm-export-daterow' }, [
+        h('span', { class: 'm-export-range__label' }, '结束'),
+        dateInput('to', '导出结束日期')
+      ])
     ]);
   }
 
-  function exportPreviewBody(state, onChange) {
+  function exportPresetRow(state, onPreset, disabled) {
+    return h('div', { class: 'm-export-presets' }, EXPORT_PRESETS.map(function (preset) {
+      return h('button', {
+        class: 'm-export-preset' + (state.preset === preset.key ? ' is-active' : ''),
+        type: 'button',
+        disabled: disabled,
+        'aria-pressed': String(state.preset === preset.key),
+        onClick: function () { onPreset(preset.key); }
+      }, preset.label);
+    }));
+  }
+
+  function exportPreviewBody(mode, state, handlers) {
+    const copy = EXPORT_MODES[mode];
+    const isWorkers = mode === 'workers';
     let countText;
     let countBadge;
     let countTone = 'ok';
     let rangeNote;
     if (state.loading) {
-      countText = '正在统计当天流水…';
+      countText = isWorkers ? '正在汇总职工产量…' : '正在统计时间段流水…';
       countBadge = '读取中';
       countTone = 'muted';
-      rangeNote = '正在读取 ' + state.date + ' 的全部有效入库 / 出库，与列表筛选无关。';
+      rangeNote = '正在读取 ' + exportRangeLabel(state.range) + ' 的记录，与列表筛选无关。';
     } else if (state.error) {
       countText = '统计失败';
       countBadge = '未取到';
@@ -583,11 +641,15 @@ window.Proto = window.Proto || {};
       countText = '0 条';
       countBadge = '空表';
       countTone = 'pending';
-      rangeNote = '当天没有流水，正式导出会生成仅含表头的有效 .xlsx。';
+      rangeNote = isWorkers
+        ? '该时间段没有入库生产记录，正式导出会生成含提示的空汇总表。'
+        : '该时间段没有流水，正式导出会生成仅含表头的有效 .xlsx。';
     } else {
       countText = '共 ' + state.total + ' 条';
-      countBadge = '当天全部';
-      rangeNote = '导出不受关键字、方向、工人、日期筛选或「加载更多」影响。';
+      countBadge = '时间段全部';
+      rangeNote = isWorkers
+        ? '产量只统计入库记录，不含出库；不受列表筛选或「加载更多」影响。'
+        : '导出不受关键字、方向、职工、日期筛选或「加载更多」影响。';
     }
 
     return h('div', { class: 'm-export' }, [
@@ -595,104 +657,156 @@ window.Proto = window.Proto || {};
         icon('info', 14),
         h('div', null, [
           h('strong', null, '演示预览，不执行真实导出'),
-          h('div', null, '不联网、不读写真实 Excel、不创建或下载文件；正式导出按所选业务日期生成新工作簿。')
+          h('div', null, '不联网、不读写真实 Excel、不创建或下载文件；正式导出按所选时间段生成新工作簿。')
         ])
       ]),
-      exportSection('业务日期', [
-        exportDateRow(state, onChange),
-        h('p', { class: 'm-export-note' },
-          '默认北京时间（Asia/Shanghai）当天；与上方列表筛选、方向和「加载更多」无关。')
+      exportSection('统计时间段', [
+        exportDateRow(state, handlers.onField, state.loading),
+        exportPresetRow(state, handlers.onPreset, state.loading),
+        state.invalid
+          ? h('p', { class: 'm-export-note m-export-note--err' }, '开始日期不能晚于结束日期')
+          : h('p', { class: 'm-export-note' },
+            '默认本月 1 日至今天（Asia/Shanghai）；快捷按钮可一键切换今天 / 近 7 天 / 本月 / 上月。')
       ]),
-      exportSection('导出范围', [
-        exportRow('记录数', countText, countBadge, countTone),
-        exportRow('数据范围', '当天全部有效入库 / 出库'),
-        exportRow('列表筛选', '不参与'),
-        exportRow('分页', '不参与，导出当天全量'),
-        h('p', { class: 'm-export-note' }, rangeNote)
-      ]),
+      exportSection('导出范围', isWorkers
+        ? [
+          exportRow('涉及职工', state.workerCount === null ? '—' : state.workerCount + ' 名'),
+          exportRow('入库条数', countText, countBadge, countTone),
+          exportRow('统计口径', '仅入库，出库不计入'),
+          exportRow('列表筛选', '不参与'),
+          h('p', { class: 'm-export-note' }, rangeNote)
+        ]
+        : [
+          exportRow('记录数', countText, countBadge, countTone),
+          exportRow('数据范围', '时间段内全部有效入库 / 出库'),
+          exportRow('列表筛选', '不参与'),
+          exportRow('分页', '不参与，导出时间段全量'),
+          h('p', { class: 'm-export-note' }, rangeNote)
+        ]),
       exportSection('目标工作簿（生成新文件）', [
-        exportRow('新文件名', exportFileName(state.date), '新建', 'ok'),
-        exportRow('工作表', '明细表（第 5 个）', '表头第 2 行', 'muted'),
-        exportRow('数据位置', '自第 3 行起，每天独立生成'),
-        exportRow('原文件', '简易出入库表(1).xlsx', '不覆盖', 'ok'),
+        exportRow('新文件名', copy.fileName(state.range), '新建', 'ok'),
+        exportRow('工作簿结构', copy.structureText),
+        exportRow('原文件', isWorkers ? '不改动、不覆盖' : '简易出入库表(1).xlsx', '不覆盖', 'ok'),
         h('p', { class: 'm-export-note' },
-          '工作表结构与原表一致；保存位置由系统分享/保存面板选择，默认文件名重名时另取新名。')
+          '保存位置由系统分享/保存面板选择；同名文件会另取新名而不是覆盖。')
       ]),
-      exportSection('字段映射（6 项写入 / 3 项不写入）', exportMappingRows()),
-      h('div', { class: 'm-export-warn' }, [
-        icon('alert', 14),
-        h('div', null, [
-          h('strong', null, '不写工人姓名'),
-          h('div', null, '任何列都不写入工人姓名或创建人姓名；工人信息只用于筛选和云端产量统计。')
+      exportSection('字段映射', exportMappingRows(mode)),
+      isWorkers
+        ? h('div', { class: 'm-export-guard' }, [
+          icon('shield', 14),
+          h('div', null, [
+            h('strong', null, '按职工拆分工作表'),
+            h('div', null, '职工人数随所选时间段内实际有产量的职工数量变化；改名单不回写历史记录。')
+          ])
         ])
-      ]),
-      h('div', { class: 'm-export-guard' }, [
-        icon('shield', 14),
-        h('div', null, [
-          h('strong', null, '原表不覆盖'),
-          h('div', null, '生成同结构的新 .xlsx，原文件保持只读；演示只显示结果，不会生成文件。')
+        : h('div', { class: 'm-export-warn' }, [
+          icon('alert', 14),
+          h('div', null, [
+            h('strong', null, '不写职工姓名'),
+            h('div', null, '任何列都不写入职工姓名或创建人姓名；职工信息只用于筛选和云端产量统计。')
+          ])
         ])
-      ])
     ]);
   }
 
-  function openExportPreview(initialDate) {
-    if (app.page !== 'movements') return;
+  function openExportPreview(mode) {
+    const kind = mode === 'workers' ? 'workers' : 'movements';
+    if (kind === 'movements' && app.page !== 'movements') return;
+    if (kind === 'workers' && app.page !== 'workers') return;
+
+    const copy = EXPORT_MODES[kind];
+    const initial = dom.rangePresetISO('month', dom.dateISOShanghai());
     const state = {
-      date: initialDate || dom.dateISOShanghai(),
+      range: { from: initial.from, to: initial.to },
+      preset: 'month',
       total: null,
+      workerCount: null,
       loading: true,
-      error: ''
+      error: '',
+      invalid: false
     };
     let bodyEl = null;
     let loadTicket = 0;
 
     function paint() {
       if (!bodyEl) return;
-      dom.clear(bodyEl).appendChild(exportPreviewBody(state, changeDate));
+      dom.clear(bodyEl).appendChild(exportPreviewBody(kind, state, {
+        onField: changeField,
+        onPreset: applyPreset
+      }));
     }
 
-    function changeDate(next) {
-      if (!dom.isValidDateISO(next) || next === state.date) return;
-      state.date = next;
-      state.total = null;
-      state.loading = true;
-      state.error = '';
-      paint();
-      load(next);
-    }
-
-    function load(date) {
+    function load() {
       const myTicket = ++loadTicket;
-      store.listMovements({ from: date, to: date, page: 1, pageSize: 20 }).then(function (data) {
+      state.loading = true;
+      state.total = null;
+      state.workerCount = null;
+      state.error = '';
+      state.invalid = false;
+      paint();
+      const from = state.range.from;
+      const to = state.range.to;
+      const task = kind === 'workers'
+        ? store.workerProductionSummary({ from: from, to: to }).then(function (data) {
+          if (myTicket !== loadTicket) return;
+          state.total = data.recordCount;
+          state.workerCount = data.workerCount;
+          state.loading = false;
+          paint();
+        })
+        : store.listMovements({ from: from, to: to, page: 1, pageSize: 20 }).then(function (data) {
+          if (myTicket !== loadTicket) return;
+          state.total = data.total;
+          state.loading = false;
+          paint();
+        });
+      task.catch(function (err) {
         if (myTicket !== loadTicket) return;
-        state.date = date;
-        state.total = data.total;
-        state.loading = false;
-        state.error = '';
-        paint();
-      }).catch(function (err) {
-        if (myTicket !== loadTicket) return;
-        let message = err.message || '无法读取当天流水，请重试。';
-        if (err.code === 'NETWORK_ERROR') message = '网络不可用，无法统计当天流水。';
+        let message = err.message || '无法读取该时间段的记录，请重试。';
+        if (err.code === 'NETWORK_ERROR') message = '网络不可用，无法统计该时间段的记录。';
         if (err.code === 'UNAUTHORIZED') message = '登录已过期，请关闭预览后重新登录。';
-        state.date = date;
-        state.total = null;
         state.loading = false;
         state.error = message;
         paint();
       });
     }
 
+    function checkOrder() {
+      state.invalid = state.range.from > state.range.to;
+      return !state.invalid;
+    }
+
+    function changeField(field, value) {
+      if (!dom.isValidDateISO(value)) { paint(); return; }
+      state.range[field] = value;
+      state.preset = '';
+      if (!checkOrder()) {
+        state.loading = false;
+        state.total = null;
+        state.workerCount = null;
+        state.error = '';
+        paint();
+        return;
+      }
+      load();
+    }
+
+    function applyPreset(key) {
+      const next = dom.rangePresetISO(key, dom.dateISOShanghai());
+      state.range = { from: next.from, to: next.to };
+      state.preset = key;
+      load();
+    }
+
     C.modal.open(overlay, {
-      title: '导出到 Excel',
+      title: copy.title,
       headIcon: 'doc',
-      width: '332px',
+      width: '336px',
       body: function (host) {
         bodyEl = h('div', null);
         host.appendChild(bodyEl);
         paint();
-        load(state.date);
+        load();
       },
       actions: [
         { label: '取消', tone: 'ghost', onClick: function (close) { close(); } },
@@ -700,9 +814,9 @@ window.Proto = window.Proto || {};
           label: '下一步 · 确认',
           tone: 'primary',
           onClick: function (close) {
-            if (state.loading || state.error || state.total === null) return;
+            if (state.loading || state.error || state.total === null || state.invalid) return;
             close();
-            openExportConfirm({ date: state.date, total: state.total });
+            openExportConfirm(kind, { range: { from: state.range.from, to: state.range.to }, total: state.total, workerCount: state.workerCount });
           }
         }
       ],
@@ -710,30 +824,38 @@ window.Proto = window.Proto || {};
     });
   }
 
-  function openExportConfirm(snapshot) {
+  function openExportConfirm(mode, snapshot) {
+    const copy = EXPORT_MODES[mode];
+    const fileName = copy.fileName(snapshot.range);
+    const isWorkers = mode === 'workers';
+    const label = exportRangeLabel(snapshot.range);
     C.modal.open(overlay, {
-      title: '确认导出当天流水？',
+      title: copy.confirmTitle + '？',
       headIcon: 'doc',
       width: '320px',
       message: '仅演示确认流程：本步骤不会创建、覆盖或下载文件。',
       details: [
-        { label: '业务日期', value: snapshot.date },
-        { label: '导出范围', value: '当天全部入库/出库记录，不受列表筛选影响' },
+        { label: '统计时间段', value: label },
+        { label: '导出范围', value: copy.rangeText },
         {
           label: '记录数',
-          value: snapshot.total === 0 ? '0 条（生成仅含表头的空表）' : '共 ' + snapshot.total + ' 条'
+          value: snapshot.total === 0
+            ? '0 条（生成空表）'
+            : (isWorkers
+              ? snapshot.workerCount + ' 名职工 · ' + snapshot.total + ' 条入库记录'
+              : '共 ' + snapshot.total + ' 条')
         },
-        { label: '新文件', value: exportFileName(snapshot.date) },
+        { label: '新文件', value: fileName },
         { label: '保存方式', value: '系统分享/保存面板选择位置，不覆盖原表' }
       ],
-      note: '不写入工人姓名、创建人、出库去向、编号或单价；生成与原表同结构的新 .xlsx。',
+      note: copy.structureText,
       actions: [
         {
           label: '返回预览',
           tone: 'ghost',
           onClick: function (close) {
             close();
-            openExportPreview(snapshot.date);
+            openExportPreview(mode);
           }
         },
         {
@@ -742,9 +864,8 @@ window.Proto = window.Proto || {};
           onClick: function (close) {
             close();
             toast(snapshot.total === 0
-              ? '演示完成：已模拟生成仅含表头的 ' + exportFileName(snapshot.date) + '，未写入或下载文件'
-              : '演示完成：已模拟生成 ' + exportFileName(snapshot.date) +
-                '（' + snapshot.total + ' 条），未写入或下载文件');
+              ? '演示完成：已模拟生成空表 ' + fileName + '，未写入或下载文件'
+              : '演示完成：已模拟生成 ' + fileName + '（' + snapshot.total + ' 条），未写入或下载文件');
           }
         }
       ]
@@ -849,7 +970,7 @@ window.Proto = window.Proto || {};
     }));
   }
 
-  /* ================= 工人（列表 + 入库产量详情） ================= */
+  /* ================= 职工（列表 + 入库产量详情） ================= */
 
   function toast(message, tone) {
     C.toast(toastLayer, { message: message, tone: tone || 'success' });
@@ -863,7 +984,7 @@ window.Proto = window.Proto || {};
       width: '320px',
       message: '确认后将调起 Android 系统拨号界面，由系统确认后呼出。',
       details: [
-        { label: '工人', value: worker.name + ' (#' + worker.id + ')' },
+        { label: '职工', value: worker.name + ' (#' + worker.id + ')' },
         { label: '电话号码', value: worker.phone }
       ],
       note: 'Android 端通过 tel: / Intent.ACTION_DIAL 调起系统拨号盘，无需额外申请通话权限。',
@@ -919,7 +1040,7 @@ window.Proto = window.Proto || {};
   async function loadWorkers() {
     const myTicket = ++ticket;
     app.page = 'workers';
-    setHeader('工人', '浏览在厂/离厂工人 · 维护工人与产量');
+    setHeader('职工', '浏览在厂/离厂职工 · 维护职工与产量');
     app.refreshing = true;
     app.loading = true;
     app.error = null;
@@ -958,7 +1079,7 @@ window.Proto = window.Proto || {};
       class: 'input',
       type: 'search',
       value: mWorkers.keyword,
-      placeholder: '搜索工人姓名 / 编号 / 电话',
+      placeholder: '搜索职工姓名 / 编号 / 电话',
       onInput: function (ev) { mWorkers.keyword = ev.target.value; },
       onKeydown: function (ev) { if (ev.key === 'Enter') loadWorkers(); }
     });
@@ -983,12 +1104,16 @@ window.Proto = window.Proto || {};
       ])
     ]));
 
+    /* 职工列表页（非单人详情视图）的产量导出入口 */
+    refs.pageEl.appendChild(exportEntry('workers'));
+
     if (app.loading && !mWorkers.list.length) {
       refs.pageEl.appendChild(loadingBlock());
       return;
     }
     if (!mWorkers.list.length) {
-      refs.pageEl.appendChild(C.emptyState({ title: '暂无工人', description: '点击右上角「+ 新增」添加在厂工人。' }));
+      refs.pageEl.appendChild(C.emptyState({ title: '暂无职工', description: '点击右上角「+ 新增」添加在厂职工。' }));
+      maybeOpenBootWorkerExport();
       return;
     }
 
@@ -1037,13 +1162,21 @@ window.Proto = window.Proto || {};
         ])
       ]));
     });
+
+    maybeOpenBootWorkerExport();
+  }
+
+  function maybeOpenBootWorkerExport() {
+    if (!pendingWorkerExport || app.page !== 'workers' || app.loading || app.error || mWorkers.detailId) return;
+    pendingWorkerExport = false;
+    openExportPreview('workers');
   }
 
   async function loadWorkerDetail(workerId) {
     const myTicket = ++ticket;
     app.page = 'workers';
     mWorkers.detailId = workerId;
-    setHeader('工人产量', '入库产量统计（不含出库）');
+    setHeader('职工产量', '入库产量统计（不含出库）');
     app.refreshing = true;
     app.loading = true;
     app.error = null;
@@ -1077,7 +1210,7 @@ window.Proto = window.Proto || {};
       class: 'm-back-btn',
       type: 'button',
       onClick: function () { mWorkers.detailId = null; loadWorkers(); }
-    }, [icon('chevronLeft', 15), '返回工人列表']));
+    }, [icon('chevronLeft', 15), '返回职工列表']));
 
     const banner = errorBanner();
     if (banner) refs.pageEl.appendChild(banner);
@@ -1130,7 +1263,7 @@ window.Proto = window.Proto || {};
               '入库 ' + P.dec.formatInt(s.inQuantity) + ' 件 / ' + s.inWeightKg + ' 吨')
           ]);
         }))
-        : C.emptyState({ title: '暂无入库产量', description: '该时间区间内没有该工人的入库记录。' })
+        : C.emptyState({ title: '暂无入库产量', description: '该时间区间内没有该职工的入库记录。' })
     ]));
 
     refs.pageEl.appendChild(h('div', { class: 'm-section' }, [
@@ -1150,16 +1283,16 @@ window.Proto = window.Proto || {};
   }
 
   function openMobileCreateWorker() {
-    const nameInput = h('input', { class: 'input', type: 'text', placeholder: '输入工人姓名（允许重名）' });
+    const nameInput = h('input', { class: 'input', type: 'text', placeholder: '输入职工姓名（允许重名）' });
     const phoneInput = h('input', { class: 'input', type: 'tel', placeholder: '选填，例如：13800138001' });
     const joinedOnInput = h('input', { class: 'input', type: 'date', value: dom.dateISO(new Date()) });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
-      title: '新增工人',
+      title: '新增职工',
       width: '320px',
       body: h('div', { class: 'form' }, [
         errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '职工姓名'), nameInput]),
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput]),
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '进厂时间'), joinedOnInput])
       ]),
@@ -1177,7 +1310,7 @@ window.Proto = window.Proto || {};
                 joinedOn: joinedOnInput.value
               });
               close();
-              toast('已新增工人「' + created.name + '」');
+              toast('已新增职工「' + created.name + '」');
               loadWorkers();
             } catch (err) {
               errSlot.appendChild(C.banner({ tone: 'danger', title: '保存失败', message: err.message }));
@@ -1194,11 +1327,11 @@ window.Proto = window.Proto || {};
     const joinedOnInput = h('input', { class: 'input', type: 'date', value: worker.joinedOn || '' });
     const errSlot = h('div', null);
     C.modal.open(overlay, {
-      title: '编辑工人',
+      title: '编辑职工',
       width: '320px',
       body: h('div', { class: 'form' }, [
         errSlot,
-        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '工人姓名'), nameInput]),
+        h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '职工姓名'), nameInput]),
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '电话号码（选填）'), phoneInput]),
         h('div', { class: 'field' }, [h('label', { class: 'field__label' }, '进厂时间'), joinedOnInput])
       ]),
@@ -1216,7 +1349,7 @@ window.Proto = window.Proto || {};
                 joinedOn: joinedOnInput.value
               });
               close();
-              toast('工人信息已更新');
+              toast('职工信息已更新');
               loadWorkers();
             } catch (err) {
               errSlot.appendChild(C.banner({ tone: 'danger', title: '保存失败', message: err.message }));

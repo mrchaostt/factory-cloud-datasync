@@ -16,7 +16,7 @@ export interface SearchBarProps {
   fields?: SearchField[];
   placeholder?: string;
   disabled?: boolean;
-  /** 「工人」筛选下拉项；为空时仍渲染“全部工人” */
+  /** 「职工」筛选下拉项；为空时仍渲染“全部职工” */
   workerOptions?: Worker[];
   onSubmit(values: SearchValues): void;
   onReset?(): void;
@@ -102,19 +102,19 @@ export function SearchBar({
       {fields.includes('worker') ? (
         <div className="field searchbar__worker">
           <label className="field__label" htmlFor="search-worker">
-            工人
+            职工
           </label>
           <select
             id="search-worker"
             className="select"
-            aria-label="工人筛选"
+            aria-label="职工筛选"
             value={values.workerId}
             disabled={disabled}
             onChange={(event) =>
               setValues((current) => ({ ...current, workerId: event.target.value }))
             }
           >
-            <option value="">全部工人</option>
+            <option value="">全部职工</option>
             {workerOptions.map((worker) => (
               <option key={worker.id} value={worker.id}>
                 {worker.name}

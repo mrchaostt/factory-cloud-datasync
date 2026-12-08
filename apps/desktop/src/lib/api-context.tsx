@@ -9,6 +9,7 @@ import type {
   Movement,
   MovementBatchInput,
   MovementExcelExport,
+  MovementExportRange,
   MovementInput,
   MovementPatch,
   MovementQuery,
@@ -20,6 +21,7 @@ import type {
   StockRow,
   StatsToday,
   UpdateUserInput,
+  User,
   UserAccount,
   Worker,
   WorkerInput,
@@ -31,9 +33,16 @@ import type {
 export interface DesktopApi {
   setToken(token: string | null): void;
   login(username: string, password: string): Promise<LoginResult>;
+  /** 读取当前登录账号的最新资料（角色 / 权限 / 显示名），用于恢复会话与重连后校正 */
+  me(): Promise<User>;
   statsToday(): Promise<StatsToday>;
   listMovements(query?: MovementQuery): Promise<Paginated<Movement>>;
-  exportMovementsExcel(occurredOn: string): Promise<MovementExcelExport>;
+  /** 兼容别名，等价于 exportWorkerProductionExcel */
+  exportMovementsExcel(rangeOrDate: MovementExportRange | string): Promise<MovementExcelExport>;
+  /** 流水表：选定时间段内全部入库与出库明细（原「简易出入库表」结构，不含职工信息） */
+  exportMovementDetailsExcel(rangeOrDate: MovementExportRange | string): Promise<MovementExcelExport>;
+  /** 职工产量表：「产量汇总 + 按职工明细」工作簿，仅入库记录 */
+  exportWorkerProductionExcel(rangeOrDate: MovementExportRange | string): Promise<MovementExcelExport>;
   createMovement(input: MovementInput): Promise<Movement>;
   createMovementsBatch(input: MovementBatchInput): Promise<Movement[]>;
   updateMovement(id: string, patch: MovementPatch): Promise<Movement>;

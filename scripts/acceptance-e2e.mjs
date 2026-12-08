@@ -85,8 +85,8 @@ function assertTrue(condition, label) {
  * 被测实例的薄封装：统一 JSON、token 与错误体读取。
  */
 function createClient({ baseUrl, timeout }) {
-  async function request(method, path, { token, body } = {}) {
-    const headers = {};
+  async function request(method, path, { token, body, headers: extraHeaders } = {}) {
+    const headers = { ...(extraHeaders ?? {}) };
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
@@ -443,38 +443,59 @@ async function runAcceptance(config, log) {
   });
 
   // -------------------------------------------------------------------------
-  // §9-6 老板写 403、未登录 401
+  // §9-6 手机端流水只读 403、未登录 401；桌面端 boss/admin 可写
   // -------------------------------------------------------------------------
-  await check('§9-6', '老板写 403、未登录 401', async () => {
+  await check('§9-6', '手机端写 403、未登录 401', async () => {
     const name = `验收F-${runId}`;
     const material = await createMaterial(name);
     const created = await createMovement(loggerToken, {
       direction: 'in',
       occurredOn: today,
       materialId: material.id,
-      quantity: '1',
-      weightKg: '1',
+      quantity: '10',
+      weightKg: '10',
     });
     assertEqual(created.status, 201, '前置入库');
     const id = created.body.data.id;
 
+    const outBody = {
+      direction: 'out',
+      occurredOn: today,
+      materialId: material.id,
+      quantity: '1',
+      weightKg: '1',
+    };
+
+    // 桌面端：老板（admin）隐含 movements:write，可正常写入
     const adminCreate = await client.request('POST', '/movements', {
       token: adminToken,
-      body: { direction: 'in', occurredOn: today, materialId: material.id, quantity: '1', weightKg: '1' },
+      body: outBody,
     });
-    assertEqual(adminCreate.status, 403, '老板新增流水');
-    const adminPatch = await client.request('PATCH', `/movements/${id}`, {
+    assertEqual(adminCreate.status, 201, '桌面端老板新增流水');
+
+    const adminPatch = await client.request('PATCH', `/movements/${adminCreate.body.data.id}`, {
       token: adminToken,
       body: { quantity: '2' },
     });
-    assertEqual(adminPatch.status, 403, '老板修改流水');
-    const adminDelete = await client.request('DELETE', `/movements/${id}`, { token: adminToken });
-    assertEqual(adminDelete.status, 403, '老板删除流水');
-    const adminMaterial = await client.request('POST', '/materials', {
+    assertEqual(adminPatch.status, 200, '桌面端老板修改流水');
+    const adminDelete = await client.request('DELETE', `/movements/${adminCreate.body.data.id}`, {
       token: adminToken,
-      body: { name: `验收F2-${runId}` },
     });
-    assertEqual(adminMaterial.status, 403, '老板新建物料');
+    assertEqual(adminDelete.status, 200, '桌面端老板删除流水');
+
+    // 手机端：带 X-Client-Type: mobile 的写请求一律 403（流水严格只读）
+    for (const [method, path, body] of [
+      ['POST', '/movements', outBody],
+      ['PATCH', `/movements/${id}`, { quantity: '3' }],
+      ['DELETE', `/movements/${id}`, undefined],
+    ]) {
+      const mobileDenied = await client.request(method, path, {
+        token: adminToken,
+        headers: { 'X-Client-Type': 'mobile' },
+        body,
+      });
+      assertEqual(mobileDenied.status, 403, `手机端 ${method} ${path}`);
+    }
 
     const anonymousList = await client.request('GET', '/movements');
     assertEqual(anonymousList.status, 401, '未登录查流水');

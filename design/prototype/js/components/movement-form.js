@@ -1,5 +1,5 @@
 /**
- * movement-form —— 入库/出库表单（新增与编辑共用，支持入库选工人、出库填去向、新增多规格动态增行）
+ * movement-form —— 入库/出库表单（新增与编辑共用，支持入库选职工、出库填去向、新增多规格动态增行）
  * 入参：{
  *   mode: 'create'|'edit',
  *   direction: 'in'|'out',
@@ -11,10 +11,10 @@
  *   isKnownMaterial: (name: string) => boolean,
  *   ensureMaterial: (name: string) => Promise<string|null>,
  *   searchWorkers: (keyword: string) => Array<{ id, name, active }>,
- *   activeWorkers?: () => Array<{ id, name, phone?, active }>,  // 在厂工人快捷标签；默认回退 searchWorkers('')
+ *   activeWorkers?: () => Array<{ id, name, phone?, active }>,  // 在厂职工快捷标签；默认回退 searchWorkers('')
  *   onCreateWorker: (name: string) => Promise<{ id, name } | null>,
  *   resolveBalance: (name: string) => ({ exists, quantity, weightKg, name } | null),
- *   offline?: boolean,                          // 离线模式：仅可选缓存工人/物料，保存写入本地账本
+ *   offline?: boolean,                          // 离线模式：仅可选缓存职工/物料，保存写入本地账本
  *   onSubmit: (payload) => Promise<void>,      // 单条：{ ... }；多条：{ batch: true, direction, occurredOn, workerId, destination, items }
  *   onError?: (err, payload) => ({ title?, message?, actions?: Array<{label,tone,onClick}> } | null),
  *   onSaved: ({ intent: 'save'|'continue', payload, offlineQueued? }) => void,
@@ -134,7 +134,7 @@ window.Proto = window.Proto || {};
     const offlineBanner = opts.offline ? P.components.banner({
       tone: 'warn',
       title: '离线模式',
-      message: '当前处于离线模式：保存后将写入本地账本（sync-journal.json），联网后自动按「先入库、后出库」同步；离线仅可选缓存的工人与物料。'
+      message: '当前处于离线模式：保存后将写入本地账本（sync-journal.json），联网后自动按「先入库、后出库」同步；离线仅可选缓存的职工与物料。'
     }) : null;
 
     /* ---------- 日期 ---------- */
@@ -147,11 +147,13 @@ window.Proto = window.Proto || {};
       onChange: function (ev) { state.occurredOn = ev.target.value; dirty = true; }
     });
 
-    /* ---------- 工人（仅入库） ---------- */
+    /* ---------- 职工（仅入库） ---------- */
+    /* 职工只允许选择在厂人员：录入表单不再提供快捷新建（新增入口收口到老板的「职工」页） */
     const workerSelector = P.components.workerSelector({
       value: state.worker,
       getWorkers: function (kw) { return opts.searchWorkers(kw); },
-      allowCreate: !opts.offline,
+      allowCreate: false,
+      offline: !!opts.offline,
       onPick: function (w) {
         state.worker = w;
         dirty = true;
@@ -188,7 +190,7 @@ window.Proto = window.Proto || {};
       active.forEach(function (w) {
         nameCounts[w.name] = (nameCounts[w.name] || 0) + 1;
       });
-      workerPicks.appendChild(h('span', { class: 'quick-picks__label' }, '在厂工人'));
+      workerPicks.appendChild(h('span', { class: 'quick-picks__label' }, '在厂职工'));
       active.forEach(function (w) {
         const label = nameCounts[w.name] > 1 ? w.name + ' #' + w.id : w.name;
         workerPicks.appendChild(h('button', {
@@ -210,7 +212,7 @@ window.Proto = window.Proto || {};
     }
 
     const workerField = h('div', { class: 'field form__row--full' }, [
-      h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '工人']),
+      h('label', { class: 'field__label' }, [h('span', { class: 'req' }, '*'), '职工']),
       workerSelector.el,
       workerPicks
     ]);
@@ -513,7 +515,7 @@ window.Proto = window.Proto || {};
 
     const footNote = h('div', { class: 'form__foot-note' },
       opts.mode === 'edit'
-        ? '修改后立即影响结存与工人产量'
+        ? '修改后立即影响结存与职工产量'
         : '保存后不关闭弹窗，可连续录入下一单；点关闭返回主界面');
 
     const foot = h('div', { class: 'form__foot' }, [
@@ -615,7 +617,7 @@ window.Proto = window.Proto || {};
         return { el: dateInput, message: '请选择' + dateLabelText + '。' };
       }
       if (payload.direction === 'in' && !payload.workerId) {
-        return { el: workerSelector.inputEl, message: '入库必须选择工人。' };
+        return { el: workerSelector.inputEl, message: '入库必须选择职工。' };
       }
       if (payload.direction === 'out') {
         const d = String(payload.destination || '').trim();

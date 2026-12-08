@@ -9,6 +9,12 @@
  *   counts: { pending: number, failed: number, synced: number },
  *   syncing: boolean,
  *   filter?: 'all'|'pending'|'failed'|'synced',
+ *   page?: number,
+ *   pageSize?: number,                        // 默认每页 10 条
+ *   dataDir?: string|null,                    // 本地离线数据目录（演示路径）
+ *   onFilterChange?: (filter: string) => void,
+ *   onPageChange?: (page: number) => void,
+ *   onOpenDataDir?: () => void,                // 模拟「打开文件夹」
  *   onSyncNow?: () => void,
  *   onRetryItem?: (clientRequestId: string) => void,
  *   onDeleteItem?: (clientRequestId: string) => void,
@@ -62,13 +68,46 @@ window.Proto = window.Proto || {};
     return item.materialName + ' × ' + quantity + ' 件 / ' + item.weightKg + ' 吨';
   }
 
+  function formatItemsCell(items) {
+    const firstItem = items[0];
+    if (!firstItem) {
+      return { summary: '—', title: null };
+    }
+    const first = itemLine(firstItem);
+    if (items.length === 1) {
+      return { summary: first, title: first };
+    }
+    return {
+      summary: first + ' 等 ' + items.length + ' 项',
+      title: items.map(itemLine).join('\n')
+    };
+  }
+
+  function formatFailureSummary(entry) {
+    const code = entry && entry.errorCode ? String(entry.errorCode).trim() : '';
+    const message = entry && entry.errorMessage ? String(entry.errorMessage).trim() : '';
+    if (code && message) {
+      return code + '：' + message;
+    }
+    if (message) {
+      return message;
+    }
+    if (code) {
+      return code;
+    }
+    return '同步失败，请稍后重试。';
+  }
+
   P.components.syncPanel = function (options) {
     const opts = options || {};
     const entries = Array.isArray(opts.entries) ? opts.entries : [];
     const counts = opts.counts || computedCounts(entries);
     const online = !!opts.online;
     const syncing = !!opts.syncing;
+    const dataDir = opts.dataDir || 'C:\\Users\\Administrator\\AppData\\Roaming\\FactoryMaterial';
+    const pageSize = Number(opts.pageSize) > 0 ? Math.floor(Number(opts.pageSize)) : 10;
     let filter = normalizeFilter(opts.filter);
+    let page = Number(opts.page) > 0 ? Math.floor(Number(opts.page)) : 1;
 
     const root = h('div', {
       class: 'sync-panel',
@@ -143,16 +182,57 @@ window.Proto = window.Proto || {};
           class: 'sync-file',
           style: { lineHeight: '1.6', color: 'var(--ink-3)' }
         }, '联网后按「先入库、后出库」顺序自动同步，通过 clientRequestId 幂等防重')
+      ]),
+      h('div', {
+        class: 'sync-datadir',
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          flexWrap: 'wrap',
+          paddingTop: '10px',
+          borderTop: '1px dashed var(--line)'
+        }
+      }, [
+        h('span', { class: 'sync-datadir__label', style: { color: 'var(--ink-3)' } }, '本地数据目录'),
+        h('code', {
+          class: 'sync-datadir__path',
+          title: dataDir,
+          style: {
+            flex: '1',
+            minWidth: '220px',
+            padding: '4px 8px',
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--radius)',
+            background: 'var(--surface-2)',
+            color: 'var(--ink-2)',
+            fontFamily: 'var(--mono)',
+            fontSize: '11.5px',
+            overflowWrap: 'anywhere'
+          }
+        }, dataDir),
+        h('button', {
+          class: 'btn btn--sm btn--ghost',
+          type: 'button',
+          title: '模拟在资源管理器中打开本地数据目录（演示）',
+          onClick: function () {
+            if (typeof opts.onOpenDataDir === 'function') opts.onOpenDataDir();
+          }
+        }, [icon('doc', 14), '打开文件夹'])
       ])
     ]);
 
     /* ---------- 筛选分段 ---------- */
 
     const filterHost = h('div', { class: 'sync-filters' });
-    const listHost = h('div', {
-      class: 'sync-list',
-      style: { display: 'flex', flexDirection: 'column', gap: '8px' }
-    });
+    const listHost = h('div', { class: 'sync-list' });
+
+    function setPage(nextPage) {
+      const normalized = Math.max(1, Math.floor(Number(nextPage) || 1));
+      if (normalized === page) return;
+      page = normalized;
+      if (typeof opts.onPageChange === 'function') opts.onPageChange(page);
+    }
 
     function renderFilters() {
       P.dom.clear(filterHost);
@@ -163,6 +243,9 @@ window.Proto = window.Proto || {};
           dataset: { filter: item.key },
           onClick: function () {
             filter = item.key;
+            page = 1;
+            if (typeof opts.onFilterChange === 'function') opts.onFilterChange(filter);
+            if (typeof opts.onPageChange === 'function') opts.onPageChange(1);
             renderFilters();
             renderList();
           }
@@ -171,7 +254,7 @@ window.Proto = window.Proto || {};
       filterHost.appendChild(seg);
     }
 
-    /* ---------- 账本列表 ---------- */
+    /* ---------- 账本单行表格 + 分页 ---------- */
 
     function emptyForFilter() {
       const texts = {
@@ -198,7 +281,7 @@ window.Proto = window.Proto || {};
 
     function itemActions(entry) {
       if (entry.status === 'failed') {
-        return h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
+        return h('div', { class: 'table__actions sync-table__actions' }, [
           h('button', {
             class: 'btn btn--sm btn--primary',
             type: 'button',
@@ -218,105 +301,62 @@ window.Proto = window.Proto || {};
         ]);
       }
       if (entry.status === 'pending') {
-        return h('div', { style: { display: 'flex', gap: '6px' } }, h('button', {
-          class: 'btn btn--sm btn--ghost',
-          type: 'button',
-          disabled: syncing,
-          onClick: function () {
-            if (typeof opts.onDeleteItem === 'function') opts.onDeleteItem(entry.clientRequestId);
-          }
-        }, '删除'));
+        return h('div', { class: 'table__actions sync-table__actions' }, [
+          h('button', {
+            class: 'btn btn--sm btn--ghost',
+            type: 'button',
+            disabled: syncing,
+            onClick: function () {
+              if (typeof opts.onDeleteItem === 'function') opts.onDeleteItem(entry.clientRequestId);
+            }
+          }, '删除')
+        ]);
       }
-      return null;
+      const syncedCount = Array.isArray(entry.syncedIds) ? entry.syncedIds.length : 0;
+      const syncedTitle = entry.clientRequestId
+        ? ('clientRequestId: ' + entry.clientRequestId)
+        : null;
+      return h('div', { class: 'table__actions sync-table__actions' }, [
+        h('span', {
+          class: 'sync-table__synced',
+          title: syncedTitle
+        }, '已入账 ' + syncedCount + ' 条')
+      ]);
     }
 
-    function renderItem(entry) {
+    function renderRow(entry) {
       const isIn = entry.direction === 'in';
       const status = STATUS[entry.status] || STATUS.pending;
       const party = isIn ? (entry.workerName || '—') : (entry.destination || '—');
       const items = Array.isArray(entry.items) ? entry.items : [];
+      const itemsCell = formatItemsCell(items);
+      const fullErr = entry.status === 'failed' ? formatFailureSummary(entry) : '';
 
-      return h('div', {
-        class: 'sync-item',
-        dataset: { id: entry.clientRequestId || '' },
-        style: {
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '7px',
-          padding: '11px 13px',
-          border: '1px solid var(--line)',
-          borderRadius: 'var(--radius)',
-          background: 'var(--surface)'
-        }
+      const statusChildren = [
+        h('span', { class: 'tag ' + status.cls }, status.label)
+      ];
+      if (entry.status === 'failed') {
+        statusChildren.push(h('span', {
+          class: 'sync-table__err',
+          role: 'alert',
+          title: fullErr
+        }, fullErr));
+      }
+
+      return h('tr', {
+        class: entry.status === 'failed' ? 'sync-table__row--failed' : null,
+        dataset: { id: entry.clientRequestId || '' }
       }, [
-        h('div', {
-          style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }
-        }, [
-          h('span', { class: 'tag tag--' + (isIn ? 'in' : 'out') }, isIn ? '入库' : '出库'),
-          h('span', { class: 'tag ' + status.cls }, status.label),
-          h('span', { class: 'sync-item__meta', style: { color: 'var(--ink-2)' } }, entry.occurredOn || '—'),
-          h('span', {
-            class: 'sync-item__meta',
-            style: {
-              color: party === '—' ? 'var(--ink-4)' : 'var(--ink-2)',
-              maxWidth: '240px',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            },
-            title: (isIn ? '工人：' : '去向：') + party
-          }, (isIn ? '工人：' : '去向：') + party),
-          h('span', {
-            class: 'sync-item__time',
-            style: {
-              marginLeft: 'auto',
-              color: 'var(--ink-3)',
-              fontVariantNumeric: 'tabular-nums'
-            }
-          }, '记录 ' + formatAt(entry.createdAt))
-        ]),
-        h('div', {
-          class: 'sync-item__lines',
-          style: { display: 'flex', flexDirection: 'column', gap: '3px' }
-        }, items.map(function (item) {
-          return h('div', {
-            class: 'sync-item__line',
-            style: { color: 'var(--ink)', fontVariantNumeric: 'tabular-nums' }
-          }, itemLine(item));
-        })),
-        entry.status === 'synced' && Array.isArray(entry.syncedIds) && entry.syncedIds.length
-          ? h('div', {
-            class: 'sync-item__time',
-            style: { color: 'var(--ink-3)' }
-          }, '已入账 ' + entry.syncedIds.length + ' 条流水 · clientRequestId ' + entry.clientRequestId)
-          : null,
-        entry.status === 'failed'
-          ? h('div', {
-            class: 'sync-item__error',
-            style: {
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              flexWrap: 'wrap',
-              padding: '8px 10px',
-              border: '1px solid var(--danger-line)',
-              borderRadius: 'var(--radius)',
-              background: 'var(--danger-tint)',
-              color: 'var(--danger)',
-              lineHeight: '1.5'
-            }
-          }, [
-            icon('alert', 13),
-            h('span', { style: { fontWeight: '600' } }, entry.errorCode || '同步失败'),
-            h('span', { style: { color: 'var(--ink-2)' } }, entry.errorMessage || '同步失败，请稍后重试。'),
-            h('div', { style: { marginLeft: 'auto' } }, itemActions(entry))
-          ])
-          : null,
-        entry.status === 'pending'
-          ? h('div', {
-            style: { display: 'flex', justifyContent: 'flex-end' }
-          }, itemActions(entry))
-          : null
+        h('td', null, h('span', { class: 'tag tag--' + (isIn ? 'in' : 'out') }, isIn ? '入库' : '出库')),
+        h('td', null, h('div', { class: 'sync-table__status' }, statusChildren)),
+        h('td', { class: 'col-muted sync-table__date' }, entry.occurredOn || '—'),
+        h('td', {
+          class: 'sync-table__party' + (party === '—' ? ' is-empty' : ''),
+          title: (isIn ? '职工：' : '去向：') + party
+        }, party),
+        h('td', { class: 'sync-table__items', title: itemsCell.title }, itemsCell.summary),
+        h('td', { class: 'col-muted sync-table__time' }, formatAt(entry.createdAt)),
+        h('td', { class: 'sync-table__ops' }, itemActions(entry))
       ]);
     }
 
@@ -326,12 +366,48 @@ window.Proto = window.Proto || {};
         ? entries
         : entries.filter(function (entry) { return entry.status === filter; });
       if (!list.length) {
-        listHost.appendChild(emptyForFilter());
+        setPage(1);
+        listHost.appendChild(h('div', { class: 'card' }, emptyForFilter()));
         return;
       }
-      list.forEach(function (entry) {
-        listHost.appendChild(renderItem(entry));
-      });
+
+      const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+      if (page > totalPages) {
+        setPage(totalPages);
+      } else if (page < 1) {
+        setPage(1);
+      }
+
+      const start = (page - 1) * pageSize;
+      const pageItems = list.slice(start, start + pageSize);
+
+      const table = h('table', { class: 'table sync-table' }, [
+        h('thead', null, h('tr', null, [
+          h('th', null, '方向'),
+          h('th', null, '状态'),
+          h('th', null, '业务日期'),
+          h('th', null, '职工 / 去向'),
+          h('th', null, '物料明细'),
+          h('th', null, '记录时间'),
+          h('th', { class: 'num' }, '操作')
+        ])),
+        h('tbody', null, pageItems.map(renderRow))
+      ]);
+
+      const card = h('div', { class: 'card' }, [
+        h('div', { class: 'table-wrap' }, table),
+        P.components.pagination({
+          page: page,
+          pageSize: pageSize,
+          total: list.length,
+          onChange: function (nextPage) {
+            setPage(nextPage);
+            renderList();
+          }
+        })
+      ]);
+
+      listHost.appendChild(card);
     }
 
     renderFilters();

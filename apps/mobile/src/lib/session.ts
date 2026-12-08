@@ -1,11 +1,12 @@
-import type { Role, User } from '@factory-cloud-datasnyc/shared';
+import type { Permission, Role, User } from '@factory-cloud-datasnyc/shared';
+import { normalizePermissions } from '@factory-cloud-datasnyc/shared';
 
 export interface StoredSession {
   token: string;
   user: User;
 }
 
-const ROLES: readonly string[] = ['admin', 'logger'];
+const ROLES: readonly string[] = ['boss', 'admin', 'logger'];
 
 function isUser(value: unknown): value is User {
   if (typeof value !== 'object' || value === null) {
@@ -42,17 +43,30 @@ export function parseStoredSession(raw: string | null): StoredSession | null {
   if (!isUser(candidate.user)) {
     return null;
   }
-  return { token: candidate.token, user: candidate.user };
+  const stored = candidate.user as unknown as Record<string, unknown>;
+  return {
+    token: candidate.token,
+    user: {
+      id: candidate.user.id,
+      ...(typeof candidate.user.username === 'string' ? { username: candidate.user.username } : {}),
+      displayName: candidate.user.displayName,
+      role: candidate.user.role,
+      // 旧版本缓存没有 permissions 字段：按角色默认口径归一化（缺失即无附加权限）
+      permissions: normalizePermissions(stored.permissions),
+    },
+  };
 }
 
 export function serializeSession(session: StoredSession): string {
   const role: Role = session.user.role;
+  const permissions: Permission[] = normalizePermissions(session.user.permissions);
   return JSON.stringify({
     token: session.token,
     user: {
       id: session.user.id,
       displayName: session.user.displayName,
       role,
+      permissions,
     },
   });
 }

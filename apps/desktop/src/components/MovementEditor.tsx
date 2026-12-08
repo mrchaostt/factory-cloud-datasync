@@ -1,10 +1,5 @@
 import { useState } from 'react';
-import {
-  ApiError,
-  type Material,
-  type Movement,
-  type Role
-} from '@factory-cloud-datasnyc/shared';
+import { ApiError, type Material, type Movement } from '@factory-cloud-datasnyc/shared';
 import type { DesktopApi } from '../lib/api-context';
 import { asApiError } from '../lib/errors';
 import { Modal } from './Modal';
@@ -29,7 +24,8 @@ export interface EditorRequest {
 export interface MovementEditorProps {
   request: EditorRequest | null;
   api: DesktopApi;
-  role: Role;
+  /** 当前账号是否有流水写权限（movements:write）；无权限时不允许内联新建物料 */
+  canWrite: boolean;
   actorLabel(id: string): string;
   onClose(): void;
   onSaved(intent: 'save' | 'continue', summary: MovementSavedSummary): void;
@@ -54,7 +50,7 @@ interface PendingCreate {
 export function MovementEditor({
   request,
   api,
-  role,
+  canWrite,
   actorLabel,
   onClose,
   onSaved,
@@ -69,8 +65,8 @@ export function MovementEditor({
   const [creating, setCreating] = useState(false);
 
   const ensureMaterial = (name: string): Promise<Material | null> => {
-    if (role !== 'logger') {
-      return Promise.reject(new ApiError('FORBIDDEN', '老板账号不能新建物料。'));
+    if (!canWrite) {
+      return Promise.reject(new ApiError('FORBIDDEN', '当前账号没有流水录入权限，不能新建物料。'));
     }
     return new Promise<Material | null>((resolve, reject) => {
       setPendingCreate({ name, resolve, reject });

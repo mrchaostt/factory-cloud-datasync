@@ -4,6 +4,7 @@ import { useApi } from '../lib/api-context';
 import { asApiError } from '../lib/errors';
 import { Banner } from '../components/Banner';
 import { EmptyState, Loading } from '../components/EmptyState';
+import { Pagination } from '../components/Pagination';
 import { useToast } from '../components/Toast';
 import { Icon } from '../components/Icon';
 
@@ -18,6 +19,9 @@ const DIRS: Array<{ key: Direction; label: string }> = [
   { key: 'in', label: '入库常用' },
   { key: 'out', label: '出库常用' }
 ];
+
+/** 「全部规格库」每页显示条数 */
+const LIBRARY_PAGE_SIZE = 10;
 
 export function SettingsPage({
   offline = false,
@@ -47,6 +51,7 @@ export function SettingsPage({
   const [nameInvalid, setNameInvalid] = useState(false);
   const [addToIn, setAddToIn] = useState(true);
   const [addToOut, setAddToOut] = useState(false);
+  const [libraryPage, setLibraryPage] = useState(1);
 
   useEffect(() => {
     let active = true;
@@ -84,13 +89,31 @@ export function SettingsPage({
   const quick = config ? config[direction] : [];
   const allMaterials = config?.allMaterials ?? [];
 
-  const library = useMemo(() => {
+  const filteredMaterials = useMemo(() => {
     const key = keyword.trim().toLowerCase();
     if (!key) {
       return allMaterials;
     }
     return allMaterials.filter((material) => material.name.toLowerCase().includes(key));
   }, [allMaterials, keyword]);
+
+  // 关键字变化回到第一页；结果变少导致总页数缩小时把页码裁剪到有效范围
+  const libraryTotalPages = Math.max(
+    1,
+    Math.ceil(filteredMaterials.length / LIBRARY_PAGE_SIZE)
+  );
+  useEffect(() => {
+    setLibraryPage(1);
+  }, [keyword]);
+  useEffect(() => {
+    setLibraryPage((page) => Math.min(Math.max(1, page), libraryTotalPages));
+  }, [libraryTotalPages]);
+
+  const safeLibraryPage = Math.min(Math.max(1, libraryPage), libraryTotalPages);
+  const pagedMaterials = useMemo(() => {
+    const start = (safeLibraryPage - 1) * LIBRARY_PAGE_SIZE;
+    return filteredMaterials.slice(start, start + LIBRARY_PAGE_SIZE);
+  }, [filteredMaterials, safeLibraryPage]);
 
   const persist = useCallback(
     async (dir: Direction, next: Material[]) => {
@@ -201,7 +224,7 @@ export function SettingsPage({
         <div>
           <b>常用物料配置存放在云端（全厂同步），并自动缓存到本地供离线使用。</b>
           <br />
-          老板与录入员均可调整；为保证历史流水与结存对账一致，仅支持新增规格与显示 / 隐藏 / 排序，
+          登录账号均可调整；为保证历史流水与结存对账一致，仅支持新增规格与显示 / 隐藏 / 排序，
           <b>不支持修改已有规格名称</b>。
         </div>
       </div>
@@ -367,7 +390,7 @@ export function SettingsPage({
               <div className="settings-col__head">
                 全部规格库
                 <span className="settings-col__count">
-                  {library.length} / {allMaterials.length}
+                  {filteredMaterials.length} / {allMaterials.length}
                 </span>
               </div>
               <div className="settings-search">
@@ -384,7 +407,7 @@ export function SettingsPage({
                 </div>
               </div>
               <div className="quick-list">
-                {library.length === 0 ? (
+                {filteredMaterials.length === 0 ? (
                   <EmptyState
                     title={keyword.trim() ? '没有匹配的规格' : '暂无规格'}
                     description={
@@ -394,7 +417,7 @@ export function SettingsPage({
                     }
                   />
                 ) : (
-                  library.map((material) => {
+                  pagedMaterials.map((material) => {
                     const shown = quick.some((item) => item.id === material.id);
                     return (
                       <div
@@ -420,6 +443,14 @@ export function SettingsPage({
                   })
                 )}
               </div>
+              {filteredMaterials.length > 0 ? (
+                <Pagination
+                  page={safeLibraryPage}
+                  pageSize={LIBRARY_PAGE_SIZE}
+                  total={filteredMaterials.length}
+                  onChange={setLibraryPage}
+                />
+              ) : null}
             </section>
           </div>
         </>

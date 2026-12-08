@@ -54,6 +54,32 @@ test('login 不带 token，成功后返回 token 与 user', async () => {
   assert.equal(calls[0]?.init.body, JSON.stringify({ username: 'logger01', password: 'secret' }));
 });
 
+test('me：携带 Bearer token 读取当前账号，返回登录同口径的 user', async () => {
+  const calls: RecordedCall[] = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.example.com/material-api/',
+    token: 'jwt-me',
+    fetchImpl: recordingFetch(
+      () =>
+        jsonResponse({
+          data: { id: 'u-boss', username: 'admin', displayName: '老板', role: 'boss', permissions: [] },
+        }),
+      calls,
+    ),
+  });
+
+  const user = await client.me();
+  assert.equal(user.id, 'u-boss');
+  assert.equal(user.role, 'boss');
+  assert.equal(user.displayName, '老板');
+  assert.deepEqual(user.permissions, []);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.url, 'https://api.example.com/material-api/auth/me');
+  assert.equal(calls[0]?.init.method, 'GET');
+  assert.equal(calls[0]?.init.headers.Authorization, 'Bearer jwt-me');
+  assert.equal(calls[0]?.init.body, undefined);
+});
+
 test('受保护请求带 Bearer token，缺 token 直接抛 UNAUTHORIZED 且不发请求', async () => {
   const calls: RecordedCall[] = [];
   const client = new ApiClient({
@@ -230,18 +256,39 @@ function pagedMovementsFetch(rows: Movement[], calls: RecordedCall[]) {
   };
 }
 
-function exportClient(fetchImpl: (url: string, init: ApiRequestInitLike) => Promise<{
-  ok: boolean;
-  status: number;
-  text(): Promise<string>;
-}>) {
-  return new ApiClient({ baseUrl: 'https://api.example.com/material-api/', token: 'jwt', fetchImpl });
+const ME_USER = { id: 'u-boss', username: 'admin', displayName: '老板', role: 'boss', permissions: [] };
+
+/**
+ * 导出客户端：`exportWorkerProductionExcel` 会先调用 `GET /auth/me` 校验角色，
+ * 这里在记录型 fetch 之前拦截该请求，避免它混入流水分页的调用记录。
+ */
+function exportClient(
+  fetchImpl: (url: string, init: ApiRequestInitLike) => Promise<{
+    ok: boolean;
+    status: number;
+    text(): Promise<string>;
+  }>,
+  meUser: Record<string, unknown> = ME_USER,
+) {
+  return new ApiClient({
+    baseUrl: 'https://api.example.com/material-api/',
+    token: 'jwt',
+    fetchImpl: async (url, init) => {
+      if (new URL(url).pathname.endsWith('/auth/me')) {
+        return jsonResponse({ data: meUser });
+      }
+      return fetchImpl(url, init);
+    },
+  });
 }
 
-test('导出流水 Excel：按日分页读全流水，在本机生成 10 页工作簿并保留旧返回契约', async () => {
+test('exportWorkerProductionExcel：按时间段分页读入库流水，在本机生成「产量汇总 + 按职工明细」工作簿', async () => {
   const rows = Array.from({ length: 250 }, (_value, index) =>
     movementFixture(`mv-${String(index + 1).padStart(3, '0')}`, {
-      direction: index % 2 === 0 ? 'in' : 'out',
+      direction: 'in',
+      occurredOn: index % 2 === 0 ? '2026-11-28' : EXPORT_DAY,
+      workerId: index % 2 === 0 ? 'w-1' : 'w-2',
+      workerName: index % 2 === 0 ? '张三' : '李四',
       materialName: index % 3 === 0 ? '铝箔2.0' : '钢丝1.0',
       quantity: index === 249 ? '123456789012345.678' : `${index + 1}.000`,
       weightKg: '1.500',
@@ -250,20 +297,21 @@ test('导出流水 Excel：按日分页读全流水，在本机生成 10 页工�
   const calls: RecordedCall[] = [];
   const client = exportClient(pagedMovementsFetch(rows, calls));
 
-  const result = await client.exportMovementsExcel(EXPORT_DAY);
-  assert.equal(result.fileName, `出入库明细-${EXPORT_DAY}.xlsx`);
+  const result = await client.exportWorkerProductionExcel({ from: '2026-11-28', to: EXPORT_DAY });
+  assert.equal(result.fileName, `职工产量统计-2026-11-28_至_${EXPORT_DAY}.xlsx`);
   assert.equal(result.rowCount, 250);
+  assert.equal(result.workerCount, 2);
   assert.equal(result.base64.startsWith('UEsD'), true, '应是 ZIP/XLSX 字节的 base64');
   assert.equal(calls.length, 3, '250 行按每页 100 行应读 3 页');
   for (const [index, call] of calls.entries()) {
     const url = new URL(call.url);
     assert.equal(url.pathname, '/material-api/movements');
-    assert.equal(url.searchParams.get('from'), EXPORT_DAY);
+    assert.equal(url.searchParams.get('from'), '2026-11-28');
     assert.equal(url.searchParams.get('to'), EXPORT_DAY);
+    assert.equal(url.searchParams.get('direction'), 'in', '产量导出应固定只读取入库流水');
     assert.equal(url.searchParams.get('page'), String(index + 1));
     assert.equal(url.searchParams.get('pageSize'), '100');
     assert.equal(url.searchParams.get('keyword'), null, '导出不得继承列表的搜索条件');
-    assert.equal(url.searchParams.get('direction'), null, '导出不得继承列表的方向筛选');
   }
 
   const files = unzipSync(Buffer.from(result.base64, 'base64'));
@@ -278,33 +326,140 @@ test('导出流水 Excel：按日分页读全流水，在本机生成 10 页工�
   ]) {
     assert.ok(files[required], `缺少 XLSX 必需部件：${required}`);
   }
+  for (let index = 1; index <= 3; index += 1) {
+    assert.ok(files[`xl/worksheets/sheet${index}.xml`], `缺少工作表：${index}`);
+  }
+
+  const workbookXml = text('xl/workbook.xml');
+  assert.equal((workbookXml.match(/<sheet /g) ?? []).length, 3, '应为 1 张汇总表 + 2 张职工明细表');
+  assert.match(workbookXml, /<sheet name="产量汇总"/);
+  assert.match(workbookXml, /<sheet name="张三"/);
+  assert.match(workbookXml, /<sheet name="李四"/);
+
+  const sharedStrings = text('xl/sharedStrings.xml');
+  assert.match(sharedStrings, /铝箔2\.0/);
+  assert.match(sharedStrings, /钢丝1\.0/);
+  assert.match(sharedStrings, /职工产量汇总/);
+  assert.equal(sharedStrings.includes('123456789012345.678'), true, '超过 15 位有效数字按文本保留');
+});
+
+test('exportWorkerProductionExcel：录入员（即使拥有 workers:manage）被拒，且不读取流水', async () => {
+  const calls: RecordedCall[] = [];
+  const client = exportClient(pagedMovementsFetch([], calls), {
+    id: 'u-logger',
+    username: 'logger01',
+    displayName: '录入员',
+    role: 'logger',
+    permissions: ['movements:write', 'workers:manage'],
+  });
+
+  await assert.rejects(
+    client.exportWorkerProductionExcel(EXPORT_DAY),
+    (error: unknown) => {
+      assert.ok(isApiError(error));
+      assert.equal(error.code, 'FORBIDDEN');
+      assert.equal(error.status, 403);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 0, '被拒后不得再请求 /movements');
+
+  // 兼容别名走同一校验
+  await assert.rejects(
+    client.exportMovementsExcel(EXPORT_DAY),
+    (error: unknown) => isApiError(error) && error.code === 'FORBIDDEN' && error.status === 403,
+  );
+  assert.equal(calls.length, 0);
+
+  // 流水明细表导出对所有已登录角色开放，不受产量表限制
+  const detail = await client.exportMovementDetailsExcel(EXPORT_DAY);
+  assert.equal(detail.rowCount, 0);
+  assert.equal(calls.length, 1);
+});
+
+test('exportMovementDetailsExcel：不传 direction 读取全部入出库，生成「简易出入库表」10 表工作簿', async () => {
+  const rows = Array.from({ length: 250 }, (_value, index) =>
+    movementFixture(`mv-${String(index + 1).padStart(3, '0')}`, {
+      direction: index % 2 === 0 ? 'in' : 'out',
+      occurredOn: index % 2 === 0 ? '2026-11-28' : EXPORT_DAY,
+      workerId: index % 2 === 0 ? 'w-1' : null,
+      workerName: index % 2 === 0 ? '王师傅-隐私' : null,
+      destination: index % 2 === 0 ? null : '客户甲-隐私',
+      materialName: index % 3 === 0 ? '铝箔2.0' : '钢丝1.0',
+      quantity: index === 249 ? '123456789012345.678' : `${index + 1}.000`,
+      weightKg: '1.500',
+    }),
+  );
+  const calls: RecordedCall[] = [];
+  const client = exportClient(pagedMovementsFetch(rows, calls));
+
+  const result = await client.exportMovementDetailsExcel({ from: '2026-11-28', to: EXPORT_DAY });
+  assert.equal(result.fileName, `简易出入库表-2026-11-28_至_${EXPORT_DAY}.xlsx`);
+  assert.equal(result.rowCount, 250);
+  assert.equal('workerCount' in result, false, '流水明细表不返回 workerCount');
+  assert.equal(result.base64.startsWith('UEsD'), true, '应是 ZIP/XLSX 字节的 base64');
+
+  assert.equal(calls.length, 3, '250 行按每页 100 行应读 3 页');
+  for (const [index, call] of calls.entries()) {
+    const url = new URL(call.url);
+    assert.equal(url.pathname, '/material-api/movements');
+    assert.equal(url.searchParams.get('from'), '2026-11-28');
+    assert.equal(url.searchParams.get('to'), EXPORT_DAY);
+    assert.equal(url.searchParams.get('direction'), null, '流水明细导出必须同时读取入库与出库');
+    assert.equal(url.searchParams.get('page'), String(index + 1));
+    assert.equal(url.searchParams.get('pageSize'), '100');
+    assert.equal(url.searchParams.get('keyword'), null);
+  }
+
+  const files = unzipSync(Buffer.from(result.base64, 'base64'));
+  const text = (name: string): string => Buffer.from(files[name] ?? new Uint8Array(0)).toString('utf8');
   for (let index = 1; index <= 10; index += 1) {
     assert.ok(files[`xl/worksheets/sheet${index}.xml`], `缺少工作表：${index}`);
   }
 
   const workbookXml = text('xl/workbook.xml');
-  assert.equal((workbookXml.match(/<sheet /g) ?? []).length, 10, '应保留原表 10 个工作表');
-  assert.match(workbookXml, /<sheet name="明细表"/);
-  assert.match(workbookXml, /<sheet name="查询"/);
-
-  const detailXml = text('xl/worksheets/sheet5.xml');
-  assert.equal((detailXml.match(/<row /g) ?? []).length, 252, '标题/表头 2 行 + 250 条流水');
-  assert.match(detailXml, /<autoFilter ref="A2:I252"\/>/);
-  assert.match(detailXml, /<c r="A1"[^>]*t="s"><v>\d+<\/v><\/c>/);
-  assert.match(detailXml, /<c r="M252"[^>]*><v>12345678<\/v><\/c>/, '高精度数量保留隐藏分段列');
+  const sheetNames = [...workbookXml.matchAll(/<sheet name="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(sheetNames, [
+    '主页',
+    '说明',
+    '出入库汇总',
+    '查询',
+    '明细表',
+    '商品名称',
+    'Sheet1',
+    'Sheet2',
+    'Sheet3',
+    'Sheet4',
+  ]);
 
   const sharedStrings = text('xl/sharedStrings.xml');
-  assert.match(sharedStrings, /铝箔2\.0/);
-  assert.match(sharedStrings, /钢丝1\.0/);
   assert.match(sharedStrings, /出入库明细/);
+  assert.match(sharedStrings, /入库重量/);
+  assert.match(sharedStrings, /出库重量/);
   assert.equal(sharedStrings.includes('123456789012345.678'), true, '超过 15 位有效数字按文本保留');
-
-  for (const [name, content] of Object.entries(files)) {
-    const body = Buffer.from(content).toString('utf8');
-    for (const secret of ['王师傅-隐私', '客户甲-隐私', '王建国-隐私']) {
-      assert.equal(body.includes(secret), false, `${name} 不应包含工人/去向/创建人字段：${secret}`);
-    }
+  // 明细表不得泄露职工、创建人与去向
+  for (const secret of ['王师傅-隐私', '客户甲-隐私', '王建国-隐私']) {
+    assert.equal(sharedStrings.includes(secret), false, `明细表不应包含 ${secret}`);
   }
+});
+
+test('exportMovementsExcel 为 exportWorkerProductionExcel 的兼容别名', async () => {
+  const rows = [movementFixture('mv-1', { direction: 'in', workerName: '张三' })];
+  const calls: RecordedCall[] = [];
+  const client = exportClient(pagedMovementsFetch(rows, calls));
+
+  const result = await client.exportMovementsExcel(EXPORT_DAY);
+  assert.equal(result.fileName, `职工产量统计-${EXPORT_DAY}.xlsx`);
+  assert.equal(result.workerCount, 1);
+  assert.equal(new URL(calls[0]?.url ?? '').searchParams.get('direction'), 'in');
+
+  // 单日流水明细表导出：文件名不带「_至_」，且不传 direction
+  const detail = await client.exportMovementDetailsExcel(EXPORT_DAY);
+  assert.equal(detail.fileName, `简易出入库表-${EXPORT_DAY}.xlsx`);
+  assert.equal(detail.rowCount, 1);
+  assert.equal(new URL(calls[1]?.url ?? '').searchParams.get('direction'), null);
+  assert.equal(new URL(calls[1]?.url ?? '').searchParams.get('from'), EXPORT_DAY);
+  assert.equal(new URL(calls[1]?.url ?? '').searchParams.get('to'), EXPORT_DAY);
 });
 
 test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残缺文件', async (t) => {
@@ -317,7 +472,7 @@ test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残�
       return responses[page - 1] ?? movementPage([], page, 100, 150);
     });
     await assert.rejects(
-      client.exportMovementsExcel(EXPORT_DAY),
+      client.exportWorkerProductionExcel(EXPORT_DAY),
       (error: unknown) =>
         isApiError(error) &&
         error.code === 'INTERNAL_ERROR' &&
@@ -333,7 +488,7 @@ test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残�
       return responses[page - 1] ?? movementPage([], page, 100, 150);
     });
     await assert.rejects(
-      client.exportMovementsExcel(EXPORT_DAY),
+      client.exportWorkerProductionExcel(EXPORT_DAY),
       (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
     );
   });
@@ -343,8 +498,22 @@ test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残�
       movementPage([movementFixture('mv-other', { occurredOn: '2026-11-29' })], 1, 100),
     );
     await assert.rejects(
-      client.exportMovementsExcel(EXPORT_DAY),
+      client.exportWorkerProductionExcel(EXPORT_DAY),
       (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
+
+  await t.test('入库导出返回了出库流水（方向漂移）', async () => {
+    // 请求固定带 direction=in，服务端却回了一条出库记录，必须整体拒绝而不是混进产量表
+    const client = exportClient(async () =>
+      movementPage([movementFixture('mv-drift', { direction: 'out', workerId: null, workerName: null })], 1, 100),
+    );
+    await assert.rejects(
+      client.exportWorkerProductionExcel(EXPORT_DAY),
+      (error: unknown) =>
+        isApiError(error) &&
+        error.code === 'INTERNAL_ERROR' &&
+        error.message === '导出数据在读取过程中发生变化，请重新导出。',
     );
   });
 
@@ -356,7 +525,7 @@ test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残�
       return responses[page - 1] ?? movementPage([], page, 100, 150);
     });
     await assert.rejects(
-      client.exportMovementsExcel(EXPORT_DAY),
+      client.exportWorkerProductionExcel(EXPORT_DAY),
       (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
     );
   });
@@ -364,7 +533,7 @@ test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残�
   await t.test('单页行数超过声明的总数', async () => {
     const client = exportClient(async () => movementPage(hundred, 1, 100, 50));
     await assert.rejects(
-      client.exportMovementsExcel(EXPORT_DAY),
+      client.exportWorkerProductionExcel(EXPORT_DAY),
       (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
     );
   });
@@ -374,33 +543,73 @@ test('导出流水 Excel：跨页一致性校验失败时抛错，不返回残�
       jsonResponse({ data: { items: hundred, total: 100, page: 2, pageSize: 100 } }),
     );
     await assert.rejects(
-      client.exportMovementsExcel(EXPORT_DAY),
+      client.exportWorkerProductionExcel(EXPORT_DAY),
+      (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
+    );
+  });
+
+  await t.test('流水明细导出：跨页总数变化时报错', async () => {
+    const responses = [movementPage(hundred, 1, 100, 150), movementPage(hundred, 2, 100, 151)];
+    const client = exportClient(async (url) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return responses[page - 1] ?? movementPage([], page, 100, 150);
+    });
+    await assert.rejects(
+      client.exportMovementDetailsExcel(EXPORT_DAY),
       (error: unknown) => isApiError(error) && error.code === 'INTERNAL_ERROR',
     );
   });
 });
 
-test('导出流水 Excel：空数据仍生成有效空表，非法日期不发请求', async () => {
+test('导出流水 Excel：空数据仍生成有效空表，非法日期或起止倒挂不发请求', async () => {
   const calls: RecordedCall[] = [];
   const client = exportClient(pagedMovementsFetch([], calls));
 
-  const empty = await client.exportMovementsExcel(EXPORT_DAY);
+  const empty = await client.exportWorkerProductionExcel(EXPORT_DAY);
+  assert.equal(empty.fileName, `职工产量统计-${EXPORT_DAY}.xlsx`);
   assert.equal(empty.rowCount, 0);
+  assert.equal(empty.workerCount, 0);
   assert.equal(calls.length, 1);
   const files = unzipSync(Buffer.from(empty.base64, 'base64'));
-  assert.equal((Buffer.from(files['xl/worksheets/sheet5.xml'] ?? new Uint8Array(0)).toString('utf8').match(/<row /g) ?? []).length, 2);
+  assert.equal((Buffer.from(files['xl/worksheets/sheet1.xml'] ?? new Uint8Array(0)).toString('utf8').match(/<row /g) ?? []).length, 4);
+
+  // 流水明细表空数据同样生成有效的 10 表工作簿
+  const detailCalls: RecordedCall[] = [];
+  const detailClient = exportClient(pagedMovementsFetch([], detailCalls));
+  const emptyDetail = await detailClient.exportMovementDetailsExcel({ from: '2026-12-01', to: '2026-12-05' });
+  assert.equal(emptyDetail.fileName, '简易出入库表-2026-12-01_至_2026-12-05.xlsx');
+  assert.equal(emptyDetail.rowCount, 0);
+  const detailFiles = unzipSync(Buffer.from(emptyDetail.base64, 'base64'));
+  assert.equal((detailFiles['xl/workbook.xml']?.length ?? 0) > 0, true);
+  for (let index = 1; index <= 10; index += 1) {
+    assert.ok(detailFiles[`xl/worksheets/sheet${index}.xml`], `缺少工作表：${index}`);
+  }
 
   const invalidCalls: RecordedCall[] = [];
   const invalid = exportClient(pagedMovementsFetch([], invalidCalls));
   for (const value of ['2026-02-30', '2026-11-31', 'not-a-date', '2026-1-1']) {
     await assert.rejects(
-      invalid.exportMovementsExcel(value),
+      invalid.exportWorkerProductionExcel(value),
       (error: unknown) =>
-        isApiError(error) && error.code === 'VALIDATION_ERROR' && error.details.field === 'date',
+        isApiError(error) && error.code === 'VALIDATION_ERROR' && error.details.field === 'from',
+      value,
+    );
+    await assert.rejects(
+      invalid.exportMovementDetailsExcel(value),
+      (error: unknown) =>
+        isApiError(error) && error.code === 'VALIDATION_ERROR' && error.details.field === 'from',
       value,
     );
   }
-  assert.equal(invalidCalls.length, 0, '非法日期不应发出任何请求');
+  await assert.rejects(
+    invalid.exportWorkerProductionExcel({ from: '2026-12-05', to: '2026-12-01' }),
+    (error: unknown) => isApiError(error) && error.code === 'VALIDATION_ERROR' && error.details.field === 'from',
+  );
+  await assert.rejects(
+    invalid.exportMovementDetailsExcel({ from: '2026-12-05', to: '2026-12-01' }),
+    (error: unknown) => isApiError(error) && error.code === 'VALIDATION_ERROR' && error.details.field === 'from',
+  );
+  assert.equal(invalidCalls.length, 0, '非法日期或起止倒挂不应发出任何请求');
 });
 
 test('物料接口：搜索、新建、按方向 Top10', async () => {

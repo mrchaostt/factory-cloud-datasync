@@ -8,8 +8,8 @@
   gap: 16px;
   padding: 18px 24px 40px;
   background:
-    radial-gradient(900px 480px at 50% -10%, #f2f5f8 0%, var(--canvas) 60%),
-    var(--canvas);
+    radial-gradient(900px 480px at 50% -10%, #faf9f5 0%, #ece6da 66%),
+    #ece6da;
 }
 
 .page--mobile .proto-bar {
@@ -22,8 +22,8 @@
   min-height: 580px;
   padding: 9px;
   border-radius: 40px;
-  background: linear-gradient(160deg, #20272e, #0e1317 60%);
-  box-shadow: 0 30px 70px rgba(13, 20, 28, .34), 0 6px 18px rgba(13, 20, 28, .2);
+  background: linear-gradient(160deg, #2b2824, #181715 62%);
+  box-shadow: 0 30px 70px rgba(20, 20, 19, .34), 0 6px 18px rgba(20, 20, 19, .2);
 }
 
 .phone-screen {
@@ -33,7 +33,7 @@
   display: flex;
   flex-direction: column;
   border-radius: 32px;
-  background: var(--surface-2);
+  background: var(--canvas);
   overflow: hidden;
 }
 
@@ -44,7 +44,8 @@
   align-items: center;
   gap: 6px;
   padding: 0 20px;
-  background: var(--surface);
+  background: rgba(252, 251, 248, .92);
+  border-bottom: 1px solid rgba(230, 223, 216, .7);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink);
@@ -118,7 +119,7 @@
   width: 84px;
   height: 20px;
   border-radius: 12px;
-  background: #0e1317;
+  background: #181715;
   z-index: 5;
   pointer-events: none;
 }
@@ -142,7 +143,8 @@
 .phone-header {
   flex: 0 0 auto;
   padding: 4px 16px 11px;
-  background: var(--surface);
+  background: rgba(252, 251, 248, .92);
+  backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
 }
 
@@ -153,14 +155,16 @@
 }
 
 .phone-title {
+  font-family: var(--font-serif);
   font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -.01em;
+  font-weight: 500;
+  letter-spacing: -.02em;
   line-height: 1.25;
 }
 
 .phone-title__badge {
   margin-left: auto;
+  font-family: var(--mono);
   font-size: 10px;
   color: var(--ink-3);
   border: 1px solid var(--line-2);
@@ -258,7 +262,8 @@
   align-items: stretch;
   height: 56px;
   padding-bottom: 6px;
-  background: var(--surface);
+  background: rgba(252, 251, 248, .94);
+  backdrop-filter: blur(8px);
   border-top: 1px solid var(--line);
 }
 
@@ -387,8 +392,9 @@
 }
 
 .m-stat__value {
+  font-family: var(--font-serif);
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: -.01em;
   color: var(--ink);
@@ -410,7 +416,7 @@
   padding: 9px 11px;
   border: 1px dashed var(--line-2);
   border-radius: 8px;
-  background: rgba(255, 255, 255, .66);
+  background: rgba(252, 251, 248, .72);
   font-size: 11px;
   color: var(--ink-3);
   line-height: 1.6;
@@ -462,7 +468,7 @@
   display: flex;
   padding: 3px;
   border-radius: 8px;
-  background: #eaedf1;
+  background: var(--surface-3);
   gap: 3px;
 }
 
@@ -481,7 +487,7 @@
 .m-seg__btn.is-active {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(21, 27, 33, .12);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, .10);
 }
 
 /* 手机端登录 */
@@ -492,7 +498,7 @@
   justify-content: center;
   gap: 0;
   padding: 0 24px 28px;
-  background: var(--surface);
+  background: var(--canvas);
 }
 
 .m-login__brand {
@@ -509,10 +515,12 @@
   place-items: center;
   border-radius: 10px;
   background: var(--side);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .04em;
+  color: var(--brand);
+  border: 1px solid rgba(204, 120, 92, .35);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
 }
 
 .m-login__suite {
@@ -521,9 +529,10 @@
 }
 
 .m-login__title {
+  font-family: var(--font-serif);
   font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -.01em;
+  font-weight: 500;
+  letter-spacing: -.02em;
 }
 
 .m-login__desc {
@@ -566,7 +575,7 @@
 .m-login__hint code {
   font-family: var(--mono);
   font-size: 10.5px;
-  background: #eaeef2;
+  background: var(--surface-3);
   border-radius: 3px;
   padding: 1px 4px;
   color: var(--ink-2);
@@ -766,7 +775,7 @@
 .m-export-date:focus {
   outline: none;
   border-color: var(--brand-2);
-  box-shadow: 0 0 0 3px rgba(43, 102, 144, .14);
+  box-shadow: 0 0 0 3px var(--focus-soft);
 }
 
 .m-export-step,
@@ -891,6 +900,61 @@
   font-size: 10.5px;
   line-height: 1.55;
   color: var(--ink-3);
+}
+
+/* 时间段：起止日期两行 + 快捷预设 + 倒挂提示 */
+.m-export-note--err {
+  color: var(--danger);
+}
+
+.m-export-range {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m-export-range__label {
+  flex: 0 0 26px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.m-export-presets {
+  display: flex;
+  gap: 6px;
+}
+
+.m-export-preset {
+  flex: 1;
+  height: 30px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.m-export-preset.is-active {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-2);
+  font-weight: 600;
+}
+
+.m-export-preset:disabled {
+  cursor: not-allowed;
+  opacity: .58;
+}
+
+.m-export-date.is-invalid {
+  border-color: var(--danger);
+  background: var(--danger-tint);
+}
+
+/* 设置页「全部规格库」分页 */
+.settings-library__pager .pager {
+  padding: 2px 0 0;
 }
 
 .page--mobile .modal__body .m-export {

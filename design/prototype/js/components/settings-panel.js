@@ -27,6 +27,9 @@ window.Proto = window.Proto || {};
     { key: 'out', label: '出库常用', tone: 'out' }
   ];
 
+  /* 全部规格库客户端分页：每页 10 条，与桌面端设置页一致 */
+  const LIBRARY_PAGE_SIZE = 10;
+
   P.components.settingsPanel = function (options) {
     const opts = options || {};
     const offline = !!opts.offline;
@@ -37,6 +40,7 @@ window.Proto = window.Proto || {};
     };
     let activeDir = 'in';
     let keyword = '';
+    let libraryPage = 1;
 
     const root = h('div', {
       class: 'settings-panel',
@@ -135,6 +139,11 @@ window.Proto = window.Proto || {};
       class: 'settings-library',
       style: { display: 'flex', flexDirection: 'column', gap: '6px' }
     });
+    const libraryPagerHost = h('div', { class: 'settings-library__pager' });
+    const libraryCount = h('span', {
+      class: 'settings-col__count',
+      style: { color: 'var(--ink-3)' }
+    });
     const quickCount = h('span', {
       class: 'settings-quick__count settings-col__count',
       style: { color: 'var(--ink-3)' }
@@ -151,6 +160,7 @@ window.Proto = window.Proto || {};
       'aria-label': '搜索全部规格',
       onInput: function (ev) {
         keyword = String(ev.target.value || '');
+        libraryPage = 1;
         renderLibrary();
       }
     });
@@ -204,12 +214,14 @@ window.Proto = window.Proto || {};
           style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }
         }, [
           h('div', { class: 'settings-col__head', style: { fontWeight: '600', color: 'var(--ink-2)' } }, '全部规格库'),
+          libraryCount,
           h('div', {
             class: 'search-input',
             style: { width: '220px', marginLeft: 'auto' }
           }, [icon('search', 13), searchInput])
         ]),
-        libraryHost
+        libraryHost,
+        libraryPagerHost
       ])
     ]);
 
@@ -257,6 +269,7 @@ window.Proto = window.Proto || {};
           onClick: function () {
             if (activeDir === dir.key) return;
             activeDir = dir.key;
+            libraryPage = 1;
             renderTabs();
             renderQuick();
             renderLibrary();
@@ -392,7 +405,12 @@ window.Proto = window.Proto || {};
       const names = materialPool().filter(function (name) {
         return !key || name.toLowerCase().indexOf(key) >= 0;
       });
+      const totalPages = Math.max(1, Math.ceil(names.length / LIBRARY_PAGE_SIZE));
+      libraryPage = Math.min(Math.max(1, libraryPage), totalPages);
+      libraryCount.textContent = names.length + ' / ' + materialPool().length;
+
       P.dom.clear(libraryHost);
+      P.dom.clear(libraryPagerHost);
       if (!names.length) {
         libraryHost.appendChild(P.components.emptyState({
           title: key ? '没有匹配的规格' : '暂无规格',
@@ -400,9 +418,21 @@ window.Proto = window.Proto || {};
         }));
         return;
       }
-      names.forEach(function (name) {
+      const start = (libraryPage - 1) * LIBRARY_PAGE_SIZE;
+      names.slice(start, start + LIBRARY_PAGE_SIZE).forEach(function (name) {
         libraryHost.appendChild(libraryRow(name));
       });
+      if (names.length > LIBRARY_PAGE_SIZE && P.components.pagination) {
+        libraryPagerHost.appendChild(P.components.pagination({
+          page: libraryPage,
+          pageSize: LIBRARY_PAGE_SIZE,
+          total: names.length,
+          onChange: function (next) {
+            libraryPage = next;
+            renderLibrary();
+          }
+        }));
+      }
     }
 
     renderTabs();

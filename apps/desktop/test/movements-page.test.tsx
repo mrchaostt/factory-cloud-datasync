@@ -51,10 +51,9 @@ describe('MovementsPage', () => {
     expect(screen.getAllByRole('row')).toHaveLength(21);
     expect(screen.getAllByText('王建国').length).toBe(20);
     expect(screen.getByText('共 25 条流水 · 每页 20 条')).toBeInTheDocument();
-    // 流水页只读：无新增按钮、无操作列、数量展示为整数
+    // 流水页本身不提供新增入口；数量展示为整数
     expect(screen.queryByRole('button', { name: /新增入库/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /新增出库/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: '操作' })).not.toBeInTheDocument();
     expect(screen.getAllByText('5').length).toBe(20);
     expect(screen.queryByText('5.000')).not.toBeInTheDocument();
   });
@@ -108,8 +107,8 @@ describe('MovementsPage', () => {
     });
     setup(api);
     await screen.findByText('钢丝2.0');
-    expect(screen.getByRole('columnheader', { name: '工人 / 去向' })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('搜索物料 / 工人 / 去向')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '职工 / 去向' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('搜索物料 / 职工 / 去向')).toBeInTheDocument();
     expect(screen.getByText('张三')).toBeInTheDocument();
     expect(screen.getByText('华东机械厂')).toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(1);
@@ -123,7 +122,7 @@ describe('MovementsPage', () => {
     setup(api);
     await screen.findByText('钢丝2.0');
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText('工人筛选'), 'w-1');
+    await user.selectOptions(screen.getByLabelText('职工筛选'), 'w-1');
     await user.click(screen.getByRole('button', { name: '查询' }));
     await waitFor(() =>
       expect(api.listMovements).toHaveBeenLastCalledWith(
@@ -165,7 +164,7 @@ describe('MovementsPage', () => {
 
     await user.type(screen.getByLabelText('搜索关键字'), '钢丝2.0');
     await user.selectOptions(screen.getByLabelText('方向筛选'), 'out');
-    await user.selectOptions(screen.getByLabelText('工人筛选'), 'w-1');
+    await user.selectOptions(screen.getByLabelText('职工筛选'), 'w-1');
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-01' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-27' } });
     await user.click(screen.getByRole('button', { name: '查询' }));
@@ -198,7 +197,7 @@ describe('MovementsPage', () => {
     );
     expect((screen.getByLabelText('搜索关键字') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('方向筛选') as HTMLSelectElement).value).toBe('');
-    expect((screen.getByLabelText('工人筛选') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('职工筛选') as HTMLSelectElement).value).toBe('');
     expect((screen.getByLabelText('开始日期') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('结束日期') as HTMLInputElement).value).toBe('');
   });
@@ -228,16 +227,16 @@ describe('MovementsPage', () => {
     expect(screen.queryByRole('button', { name: /新增出库/ })).not.toBeInTheDocument();
   });
 
-  it('导出入口按上海业务当天导出，不受列表日期筛选影响', async () => {
-    const exportMovementsExcel = vi.fn(async () => mkMovementExport());
+  it('导出入口按上海业务当天导出流水表，不受列表日期筛选影响', async () => {
+    const exportMovementDetailsExcel = vi.fn(async () => mkMovementExport());
     const saveExport = vi.fn(async () => ({
       saved: true,
       canceled: false,
-      fileName: '出入库流水.xlsx'
+      fileName: '简易出入库表.xlsx'
     }));
     const api = createFakeApi({
       listMovements: vi.fn(async () => mkPage(PAGE_1, 1, 20, 25)),
-      exportMovementsExcel
+      exportMovementDetailsExcel
     });
     renderWithApi(
       <MovementsPage
@@ -254,14 +253,74 @@ describe('MovementsPage', () => {
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-27' } });
     await user.click(screen.getByRole('button', { name: '查询' }));
 
-    await user.click(screen.getByRole('button', { name: '导出到 Excel' }));
+    await user.click(screen.getByRole('button', { name: '导出流水表' }));
     const expectedDate = shanghaiDateISO();
-    expect(screen.getByLabelText(/业务日期/)).toHaveValue(expectedDate);
-    expect(screen.getByText('明细表（第 5 个工作表，表头第 2 行）')).toBeInTheDocument();
+    const expectedFrom = `${expectedDate.slice(0, 7)}-01`;
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleName('导出流水表到 Excel');
+    const dialogFrom = dialog.querySelector('input[aria-label="开始日期"]') as HTMLInputElement;
+    const dialogTo = dialog.querySelector('input[aria-label="结束日期"]') as HTMLInputElement;
+    expect(dialogFrom).toHaveValue(expectedFrom);
+    expect(dialogTo).toHaveValue(expectedDate);
+    expect(screen.getByText(/读取全部入库与出库明细/)).toBeInTheDocument();
+    expect(screen.getByText(/不含职工信息/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '生成并保存…' }));
-    await waitFor(() => expect(exportMovementsExcel).toHaveBeenCalledWith(expectedDate));
+    await waitFor(() =>
+      expect(exportMovementDetailsExcel).toHaveBeenCalledWith({
+        from: expectedFrom,
+        to: expectedDate
+      })
+    );
     expect(saveExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('canWrite=false 时流水页保持只读：无编辑 / 删除操作列', async () => {
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    const api = createFakeApi({
+      listMovements: vi.fn(async () => mkPage([mkMovement()]))
+    });
+    renderWithApi(
+      <MovementsPage
+        {...pageProps}
+        actorLabel={(id) => id}
+        canWrite={false}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+      api
+    );
+    await screen.findByText('钢丝2.0');
+    expect(screen.queryByRole('columnheader', { name: '操作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '编辑 钢丝2.0' })).not.toBeInTheDocument();
+  });
+
+  it('canWrite=true 时提供编辑 / 删除操作并回传整条流水', async () => {
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    const record = mkMovement({ id: 'mv-actions', materialName: '钢丝2.0' });
+    const api = createFakeApi({
+      listMovements: vi.fn(async () => mkPage([record]))
+    });
+    renderWithApi(
+      <MovementsPage
+        {...pageProps}
+        actorLabel={(id) => id}
+        canWrite
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+      api
+    );
+    await screen.findByText('钢丝2.0');
+    expect(screen.getByRole('columnheader', { name: '操作' })).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '编辑 钢丝2.0' }));
+    expect(onEdit).toHaveBeenCalledWith(record);
+    await user.click(screen.getByRole('button', { name: '删除 钢丝2.0' }));
+    expect(onDelete).toHaveBeenCalledWith(record);
   });
 
   it('401 给出重新登录动作', async () => {

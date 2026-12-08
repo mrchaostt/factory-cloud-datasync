@@ -1,25 +1,82 @@
-import { useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
-import type { Movement } from '@factory-cloud-datasnyc/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import type { ApiError, Movement } from '@factory-cloud-datasnyc/shared';
 import { apiClient } from '../api/client';
 import { Banner, type BannerAction } from '../components/Banner';
 import { EmptyState } from '../components/EmptyState';
 import { ExcelExportCard } from '../components/ExcelExportCard';
 import { LoadingBlock } from '../components/LoadingBlock';
-import { LoadMoreFooter } from '../components/LoadMoreFooter';
 import { MovementCard } from '../components/MovementCard';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SearchBar } from '../components/SearchBar';
 import { useAppActiveRefresh } from '../hooks/useAppActiveRefresh';
-import { usePagedResource } from '../hooks/usePagedResource';
-import { describeError } from '../lib/apiError';
+import { describeError, toApiError } from '../lib/apiError';
 import type { SearchValues } from '../types';
-import { colors } from '../theme';
+import { colors, radius } from '../theme';
 
 const PAGE_SIZE = 20;
 
 export interface MovementsScreenProps {
   onSessionExpired: () => void;
+}
+
+interface MovementsPageState {
+  items: Movement[];
+  total: number;
+  loading: boolean;
+  refreshing: boolean;
+  error: ApiError | null;
+  lastUpdatedAt: Date | null;
+}
+
+const INITIAL_STATE: MovementsPageState = {
+  items: [],
+  total: 0,
+  loading: true,
+  refreshing: false,
+  error: null,
+  lastUpdatedAt: null,
+};
+
+interface PaginationBarProps {
+  page: number;
+  totalPages: number;
+  total: number;
+  disabled: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}
+
+function PaginationBar({ page, totalPages, total, disabled, onPrev, onNext }: PaginationBarProps) {
+  const prevDisabled = disabled || page <= 1;
+  const nextDisabled = disabled || page >= totalPages;
+  return (
+    <View style={styles.pagination}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: prevDisabled }}
+        disabled={prevDisabled}
+        onPress={onPrev}
+        testID="movements-prev-page"
+        style={[styles.pageButton, prevDisabled ? styles.pageButtonDisabled : null]}
+      >
+        <Text style={styles.pageButtonText}>上一页</Text>
+      </Pressable>
+      <Text style={styles.pageInfo} testID="movements-page-info">
+        {`第 ${page} / ${totalPages} 页 · 共 ${total} 条`}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: nextDisabled }}
+        disabled={nextDisabled}
+        onPress={onNext}
+        testID="movements-next-page"
+        style={[styles.pageButton, nextDisabled ? styles.pageButtonDisabled : null]}
+      >
+        <Text style={styles.pageButtonText}>下一页</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 function Separator() {
@@ -34,29 +91,85 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
     to: '',
   });
   const [searchTick, setSearchTick] = useState(0);
+  const [page, setPage] = useState(1);
+  const [state, setState] = useState<MovementsPageState>(INITIAL_STATE);
 
-  const resource = usePagedResource<Movement>({
-    pageSize: PAGE_SIZE,
-    queryKey: `${filters.keyword}|${filters.direction}|${filters.from}|${filters.to}|${searchTick}`,
-    fetchPage: (page, pageSize) =>
-      apiClient.listMovements({
-        keyword: filters.keyword.length > 0 ? filters.keyword : undefined,
-        direction: filters.direction === '' ? undefined : filters.direction,
-        from: filters.from.length > 0 ? filters.from : undefined,
-        to: filters.to.length > 0 ? filters.to : undefined,
-        page,
-        pageSize,
-      }),
-  });
-  useAppActiveRefresh(resource.refresh);
+  const listRef = useRef<FlatList<Movement>>(null);
+  const ticketRef = useRef(0);
 
-  const { state } = resource;
+  const load = useCallback(
+    async (targetPage: number, mode: 'page' | 'refresh') => {
+      const ticket = ++ticketRef.current;
+      setState((current) => ({
+        ...current,
+        items: mode === 'page' ? [] : current.items,
+        loading: mode === 'page',
+        refreshing: mode === 'refresh',
+        error: null,
+      }));
+      try {
+        const result = await apiClient.listMovements({
+          keyword: filters.keyword.length > 0 ? filters.keyword : undefined,
+          direction: filters.direction === '' ? undefined : filters.direction,
+          from: filters.from.length > 0 ? filters.from : undefined,
+          to: filters.to.length > 0 ? filters.to : undefined,
+          page: targetPage,
+          pageSize: PAGE_SIZE,
+        });
+        if (ticket !== ticketRef.current) {
+          return;
+        }
+        const nextTotalPages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
+        if (targetPage > nextTotalPages) {
+          setPage(nextTotalPages);
+          return;
+        }
+        setState({
+          items: result.items,
+          total: result.total,
+          loading: false,
+          refreshing: false,
+          error: null,
+          lastUpdatedAt: new Date(),
+        });
+      } catch (error) {
+        if (ticket !== ticketRef.current) {
+          return;
+        }
+        setState((current) => ({
+          ...current,
+          loading: false,
+          refreshing: false,
+          error: toApiError(error),
+        }));
+      }
+    },
+    [filters.keyword, filters.direction, filters.from, filters.to],
+  );
+
+  useEffect(() => {
+    void load(page, 'page');
+  }, [load, page, searchTick]);
+
+  useEffect(
+    () => () => {
+      ticketRef.current += 1;
+    },
+    [],
+  );
+
+  const refresh = useCallback(() => {
+    void load(page, 'refresh');
+  }, [load, page]);
+
+  useAppActiveRefresh(refresh);
+
   const notice = state.error ? describeError(state.error) : null;
   const actions: BannerAction[] = [];
   if (notice?.action === 'relogin') {
     actions.push({ label: '重新登录', primary: true, onPress: onSessionExpired });
   } else if (notice?.action === 'retry') {
-    actions.push({ label: '重试', primary: true, onPress: resource.refresh });
+    actions.push({ label: '重试', primary: true, onPress: refresh });
   }
 
   const filtered =
@@ -65,9 +178,22 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
     filters.from.length > 0 ||
     filters.to.length > 0;
 
+  const totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+  const paging = state.loading || state.refreshing;
+
   const handleSearch = (values: SearchValues) => {
     setFilters(values);
+    setPage(1);
     setSearchTick((tick) => tick + 1);
+  };
+
+  const goToPage = (next: number) => {
+    const clamped = Math.min(Math.max(1, next), totalPages);
+    if (paging || clamped === page) {
+      return;
+    }
+    setPage(clamped);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
   };
 
   const header = (
@@ -83,10 +209,10 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
         appliedFrom={filters.from}
         appliedTo={filters.to}
         showDateRange
-        placeholder="搜索物料、工人或去向"
+        placeholder="搜索物料、职工或去向"
         onSubmit={handleSearch}
       />
-      <ExcelExportCard onSessionExpired={onSessionExpired} />
+      <ExcelExportCard mode="movements" onSessionExpired={onSessionExpired} />
     </View>
   );
 
@@ -96,10 +222,11 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
         title="流水"
         subtitle="只读 · 按日期倒序"
         lastUpdatedAt={state.lastUpdatedAt}
-        refreshing={state.loading || state.refreshing || state.loadingMore}
+        refreshing={state.loading || state.refreshing}
         error={state.error !== null}
       />
       <FlatList
+        ref={listRef}
         data={state.items}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => <MovementCard item={item} />}
@@ -122,14 +249,14 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
           )
         }
         ListFooterComponent={
-          state.items.length > 0 ? (
-            <LoadMoreFooter
-              visibleCount={state.items.length}
+          state.items.length > 0 || state.total > 0 ? (
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
               total={state.total}
-              hasMore={resource.hasMore}
-              loadingMore={state.loadingMore}
-              unit="条"
-              onPress={resource.loadMore}
+              disabled={paging}
+              onPrev={() => goToPage(page - 1)}
+              onNext={() => goToPage(page + 1)}
             />
           ) : undefined
         }
@@ -140,17 +267,11 @@ export function MovementsScreen({ onSessionExpired }: MovementsScreenProps) {
         refreshControl={
           <RefreshControl
             refreshing={state.refreshing}
-            onRefresh={resource.refresh}
+            onRefresh={refresh}
             tintColor={colors.brand}
             colors={[colors.brand]}
           />
         }
-        onEndReachedThreshold={0.3}
-        onEndReached={() => {
-          if (resource.hasMore && !state.loading && !state.refreshing && !state.loadingMore) {
-            resource.loadMore();
-          }
-        }}
       />
     </View>
   );
@@ -177,6 +298,42 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   separator: {
-    height: 10,
+    height: 6,
+  },
+  pagination: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+  },
+  pageButton: {
+    height: 30,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pageButtonDisabled: {
+    opacity: 0.45,
+  },
+  pageButtonText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: colors.ink,
+  },
+  pageInfo: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 11.5,
+    color: colors.ink3,
   },
 });

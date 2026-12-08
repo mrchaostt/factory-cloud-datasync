@@ -3,6 +3,7 @@ import type {
   ExportSaveInput,
   ExportSaveResult,
   MasterCacheSnapshot,
+  OpenOfflineDataDirResult,
   SessionEnvelope,
   SessionLoadResult,
   SessionSaveResult,
@@ -42,6 +43,9 @@ function downloadInBrowser(input: ExportSaveInput): ExportSaveResult {
 /** 浏览器预览与单测里没有磁盘：账本和主数据缓存只留在内存 */
 let memoryJournal: SyncJournalEntry[] = [];
 let memoryMasterCache: MasterCacheSnapshot | null = null;
+
+/** 浏览器/内存模式无法定位也无法打开本地目录，统一用这句提示 */
+const BROWSER_OPEN_DATA_DIR_NOTICE = '仅桌面客户端支持直接打开本地文件夹。';
 
 /**
  * 浏览器预览与单元测试没有 preload：给一个内存实现，
@@ -84,6 +88,12 @@ function createMemoryBridge(): DesktopBridge {
     },
     async saveMasterCache(cache) {
       memoryMasterCache = cloneJson(cache);
+    },
+    async getOfflineDataDir() {
+      return null;
+    },
+    async openOfflineDataDir() {
+      return { ok: false, message: BROWSER_OPEN_DATA_DIR_NOTICE };
     }
   };
 }
@@ -141,6 +151,26 @@ export async function saveMasterCache(
     return;
   }
   memoryMasterCache = cloneJson(cache);
+}
+
+/** 读取本地离线数据目录；浏览器/测试环境没有磁盘，返回 null */
+export async function getOfflineDataDir(override?: DesktopBridge): Promise<string | null> {
+  const bridge = override ?? getDesktopBridge();
+  if (bridge.getOfflineDataDir) {
+    return bridge.getOfflineDataDir();
+  }
+  return null;
+}
+
+/** 请求系统打开本地离线数据目录；浏览器/测试环境直接返回不可用提示 */
+export async function openOfflineDataDir(
+  override?: DesktopBridge
+): Promise<OpenOfflineDataDirResult> {
+  const bridge = override ?? getDesktopBridge();
+  if (bridge.openOfflineDataDir) {
+    return bridge.openOfflineDataDir();
+  }
+  return { ok: false, message: BROWSER_OPEN_DATA_DIR_NOTICE };
 }
 
 /** 浏览器/测试环境与「安全存储不可用」共用同一句提示 */

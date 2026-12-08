@@ -19,7 +19,7 @@ export async function resetPassword({ env = process.env, log = console.log } = {
   const passwordHash = await hashPassword(password);
   const updated = await withClient(async (client) => {
     const query = await client.query(
-      'UPDATE users SET password_hash = $2 WHERE username = $1 AND deleted_at IS NULL RETURNING username',
+      'UPDATE users SET password_hash = $2, password_updated_at = now(), token_version = token_version + 1 WHERE username = $1 AND deleted_at IS NULL RETURNING username',
       [username, passwordHash],
     );
     return query.rowCount ?? 0;
