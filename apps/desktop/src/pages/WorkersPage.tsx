@@ -18,6 +18,7 @@ import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { MovementExportDialog } from '../components/MovementExportDialog';
 import { MovementTable } from '../components/MovementTable';
+import { Pagination } from '../components/Pagination';
 import { SearchBar } from '../components/SearchBar';
 import { useToast } from '../components/Toast';
 import type { PageDataProps } from './page-props';
@@ -52,6 +53,10 @@ interface ListErrorState {
   message: string;
   unauthorized: boolean;
 }
+
+/** 职工名单与产量明细每页条数：与原型三段式布局保持一致 */
+const WORKER_LIST_PAGE_SIZE = 6;
+const WORKER_DETAIL_PAGE_SIZE = 6;
 
 function monthStartISO(): string {
   const now = new Date();
@@ -95,11 +100,13 @@ export function WorkersPage({
   const [workers, setWorkers] = useState<Worker[] | null>(null);
   const [keyword, setKeyword] = useState('');
   const [includeInactive, setIncludeInactive] = useState(false);
+  const [listPage, setListPage] = useState(1);
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState<ListErrorState | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<WorkerProductionResult | null>(null);
+  const [detailPage, setDetailPage] = useState(1);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<ListErrorState | null>(null);
   const [rangeFrom, setRangeFrom] = useState(() => monthStartISO());
@@ -151,10 +158,39 @@ export function WorkersPage({
 
   const selectWorker = (workerId: string | null) => {
     setSelectedId(workerId);
+    setDetailPage(1);
     setRangeError(null);
     setRangeFrom(applied.from);
     setRangeTo(applied.to);
   };
+
+  // 名单每页条数与筛选结果联动：总数变少时回落到有效页
+  const listTotal = workers?.length ?? 0;
+  const listTotalPages = Math.max(1, Math.ceil(listTotal / WORKER_LIST_PAGE_SIZE));
+  const safeListPage = Math.min(listPage, listTotalPages);
+  useEffect(() => {
+    if (listPage !== safeListPage) {
+      setListPage(safeListPage);
+    }
+  }, [listPage, safeListPage]);
+  const pageWorkers = (workers ?? []).slice(
+    (safeListPage - 1) * WORKER_LIST_PAGE_SIZE,
+    safeListPage * WORKER_LIST_PAGE_SIZE
+  );
+
+  // 产量明细弹窗内流水分页：切换职工或改日期区间后回落到有效页
+  const detailTotal = detail?.movements.length ?? 0;
+  const detailTotalPages = Math.max(1, Math.ceil(detailTotal / WORKER_DETAIL_PAGE_SIZE));
+  const safeDetailPage = Math.min(detailPage, detailTotalPages);
+  useEffect(() => {
+    if (detailPage !== safeDetailPage) {
+      setDetailPage(safeDetailPage);
+    }
+  }, [detailPage, safeDetailPage]);
+  const detailMovements = (detail?.movements ?? []).slice(
+    (safeDetailPage - 1) * WORKER_DETAIL_PAGE_SIZE,
+    safeDetailPage * WORKER_DETAIL_PAGE_SIZE
+  );
 
   useEffect(() => {
     if (!selectedWorkerId) {
@@ -335,12 +371,17 @@ export function WorkersPage({
             type="checkbox"
             checked={includeInactive}
             aria-label="显示已离厂"
-            onChange={(event) => setIncludeInactive(event.target.checked)}
+            onChange={(event) => {
+              setIncludeInactive(event.target.checked);
+              setListPage(1);
+            }}
           />
           显示已离厂
         </label>
         <span className="page-actions__hint">
-          {workers ? `共 ${workers.length} 名职工` : '正在读取职工…'}
+          {workers
+            ? `共 ${workers.length} 名职工 · 每页 ${WORKER_LIST_PAGE_SIZE} 名`
+            : '正在读取职工…'}
         </span>
         <span className="page-actions__spacer" />
         {canExportWorkerProduction ? (
@@ -355,15 +396,22 @@ export function WorkersPage({
         </button>
       </div>
 
-      <div className="card">
+      <div className="card card--split">
         <SearchBar
           fields={['keyword']}
           placeholder="搜索职工姓名或电话"
-          onSubmit={(values) => setKeyword(values.keyword)}
-          onReset={() => setKeyword('')}
+          onSubmit={(values) => {
+            setKeyword(values.keyword);
+            setListPage(1);
+          }}
+          onReset={() => {
+            setKeyword('');
+            setListPage(1);
+          }}
         />
 
-        {listError ? (
+        <div className="card--split__body">
+          {listError ? (
           <div style={{ padding: 14 }}>
             <Banner
               tone="danger"
@@ -401,7 +449,7 @@ export function WorkersPage({
                 </tr>
               </thead>
               <tbody>
-                {workers.map((worker) => (
+                {pageWorkers.map((worker) => (
                   <tr
                     key={worker.id}
                     className={`worker-row${selectedId === worker.id ? ' is-selected' : ''}`}
@@ -482,6 +530,18 @@ export function WorkersPage({
             </table>
           </div>
         )}
+        </div>
+
+        {workers && workers.length > 0 && !listError ? (
+          <div className="card--split__pager">
+            <Pagination
+              page={safeListPage}
+              pageSize={WORKER_LIST_PAGE_SIZE}
+              total={workers.length}
+              onChange={setListPage}
+            />
+          </div>
+        ) : null}
       </div>
 
       <Modal
@@ -625,12 +685,22 @@ export function WorkersPage({
                 <div className="worker-detail__section">
                   <div className="worker-detail__title">
                     流水明细
-                    <span className="card__hint">共 {detail.movements.length} 条</span>
+                    <span className="card__hint">
+                      共 {detail.movements.length} 条 · 每页 {WORKER_DETAIL_PAGE_SIZE} 条
+                    </span>
                   </div>
                   {detail.movements.length === 0 ? (
                     <EmptyState title="没有对应的流水明细" />
                   ) : (
-                    <MovementTable items={detail.movements} actorLabel={actorLabel} />
+                    <>
+                      <MovementTable items={detailMovements} actorLabel={actorLabel} />
+                      <Pagination
+                        page={safeDetailPage}
+                        pageSize={WORKER_DETAIL_PAGE_SIZE}
+                        total={detail.movements.length}
+                        onChange={setDetailPage}
+                      />
+                    </>
                   )}
                 </div>
               </>

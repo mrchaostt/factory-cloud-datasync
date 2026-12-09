@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.cloudbase.net/cli/cloudbaserc.schema.json",
   "version": "2.1",
-  "envId": "handsome-coral-d3gfzgcs3fa4cb26c",
+  "envId": "tzjs-psj-d5gksdxq46f4b4aa9",
   "region": "ap-shanghai",
   "functionRoot": "cloudfunctions",
   "functions": [
@@ -14,7 +14,7 @@
       "installDependency": false,
       "buildStrategy": "zip",
       "envVariables": {
-        "CLOUDBASE_ENV_ID": "handsome-coral-d3gfzgcs3fa4cb26c",
+        "CLOUDBASE_ENV_ID": "tzjs-psj-d5gksdxq46f4b4aa9",
         "CLOUDBASE_REGION": "ap-shanghai",
         "JWT_SECRET": "{{env.JWT_SECRET}}"
       }

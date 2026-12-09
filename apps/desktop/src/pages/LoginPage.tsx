@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { asApiError } from '../lib/errors';
 import { Banner } from '../components/Banner';
 import { Icon } from '../components/Icon';
+import brandMarkUrl from '../assets/brand-mark.png';
 
 export interface LoginPageProps {
   baseUrl: string;
@@ -63,7 +64,9 @@ export function LoginPage({ baseUrl, notice, onLogin, onSaveBaseUrl }: LoginPage
       <div className="login">
           <div className="login-brand">
             <div className="login-brand__top">
-              <div className="login-brand__mark">入出库</div>
+              <div className="login-brand__mark">
+                <img src={brandMarkUrl} alt="工厂物料" className="login-brand__logo" />
+              </div>
               <div className="login-brand__suite">FACTORY MATERIAL · DESKTOP</div>
             </div>
             <div className="login-brand__mid">

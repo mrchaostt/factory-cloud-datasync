@@ -66,8 +66,12 @@ window.Proto = window.Proto || {};
       lastUpdatedAt = null;
       requestSeq = 0;
       quickConfig = copyQuick(P.demoData.quick);
-      syncJournal = [];
-      syncedRequestIds = new Set();
+      syncJournal = data.syncJournal || [];
+      syncedRequestIds = new Set(
+        syncJournal
+          .filter(function (entry) { return entry.status === 'synced'; })
+          .map(function (entry) { return entry.clientRequestId; })
+      );
       lastMasterCacheAt = new Date();
       demo.empty = false;
       demo.offline = false;

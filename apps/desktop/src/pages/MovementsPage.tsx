@@ -142,7 +142,7 @@ export function MovementsPage({
         </button>
       </div>
 
-      <div className="card">
+      <div className="card card--split">
         <SearchBar
           fields={['keyword', 'worker', 'direction', 'from', 'to']}
           placeholder="搜索物料 / 职工 / 去向"
@@ -157,56 +157,60 @@ export function MovementsPage({
           }}
         />
 
-        {error ? (
-          <div style={{ padding: 14 }}>
-            <Banner
-              tone="danger"
-              title={error.title}
-              message={error.message}
-              actions={
-                error.unauthorized
-                  ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
-                  : [{ label: '重试', onClick: () => setRetry((value) => value + 1) }]
+        <div className="card--split__body">
+          {error ? (
+            <div style={{ padding: 14 }}>
+              <Banner
+                tone="danger"
+                title={error.title}
+                message={error.message}
+                actions={
+                  error.unauthorized
+                    ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
+                    : [{ label: '重试', onClick: () => setRetry((value) => value + 1) }]
+                }
+              />
+            </div>
+          ) : !data ? (
+            <Loading />
+          ) : data.items.length === 0 ? (
+            <EmptyState
+              title={filtered ? '没有符合条件的流水' : '暂无流水记录'}
+              description={
+                filtered
+                  ? '试试更换关键字，或清空方向与日期筛选。'
+                  : '新增入库或出库后，记录会按日期倒序显示在这里。'
               }
             />
-          </div>
-        ) : !data ? (
-          <Loading />
-        ) : data.items.length === 0 ? (
-          <EmptyState
-            title={filtered ? '没有符合条件的流水' : '暂无流水记录'}
-            description={
-              filtered
-                ? '试试更换关键字，或清空方向与日期筛选。'
-                : '新增入库或出库后，记录会按日期倒序显示在这里。'
-            }
-          />
-        ) : (
-          <MovementTable
-            items={data.items}
-            actorLabel={actorLabel}
-            showActions={canWrite && Boolean(onEdit || onDelete)}
-            onEdit={
-              canWrite && onEdit
-                ? (id) => {
-                    const record = data.items.find((item) => item.id === id);
-                    if (record) onEdit(record);
-                  }
-                : undefined
-            }
-            onDelete={
-              canWrite && onDelete
-                ? (id) => {
-                    const record = data.items.find((item) => item.id === id);
-                    if (record) onDelete(record);
-                  }
-                : undefined
-            }
-          />
-        )}
+          ) : (
+            <MovementTable
+              items={data.items}
+              actorLabel={actorLabel}
+              showActions={canWrite && Boolean(onEdit || onDelete)}
+              onEdit={
+                canWrite && onEdit
+                  ? (id) => {
+                      const record = data.items.find((item) => item.id === id);
+                      if (record) onEdit(record);
+                    }
+                  : undefined
+              }
+              onDelete={
+                canWrite && onDelete
+                  ? (id) => {
+                      const record = data.items.find((item) => item.id === id);
+                      if (record) onDelete(record);
+                    }
+                  : undefined
+              }
+            />
+          )}
+        </div>
 
         {data && data.total > 0 && !error ? (
-          <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
+          <div className="card--split__pager">
+            <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
+          </div>
         ) : null}
       </div>
 

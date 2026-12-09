@@ -53,6 +53,7 @@
     ],
     "asar": true,
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -70,6 +71,8 @@
       "installerLanguages": [
         "zh_CN"
       ],
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "artifactName": "FactoryMaterial-Desktop-${version}-setup.${ext}"
     }
   }

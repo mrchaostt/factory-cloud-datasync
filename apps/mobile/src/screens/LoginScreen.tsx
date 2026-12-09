@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -17,6 +18,8 @@ import { Banner } from '../components/Banner';
 import { describeError, toApiError } from '../lib/apiError';
 import { isAdminRole, MOBILE_ROLE_DENIED_MESSAGE, MOBILE_ROLE_DENIED_TITLE } from '../lib/roleAccess';
 import { colors, serifTitle } from '../theme';
+
+const BRAND_MARK = require('../../assets/brand-mark.png');
 
 export interface LoginScreenProps {
   onLoggedIn: (result: LoginResult, persistent: boolean) => void;
@@ -78,7 +81,12 @@ export function LoginScreen({ onLoggedIn, notice, storageAvailable }: LoginScree
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.brandRow}>
           <View style={styles.mark}>
-            <Text style={styles.markText}>入出库</Text>
+            <Image
+              source={BRAND_MARK}
+              style={styles.markImage}
+              resizeMode="cover"
+              accessibilityLabel="工厂物料"
+            />
           </View>
           <View style={styles.brandText}>
             <Text style={styles.suite}>FACTORY MATERIAL · ANDROID</Text>
@@ -183,17 +191,16 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 10,
+    overflow: 'hidden',
     backgroundColor: colors.side,
     borderWidth: 1,
     borderColor: 'rgba(204, 120, 92, 0.35)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  markText: {
-    color: colors.brand,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.4,
+  markImage: {
+    width: '100%',
+    height: '100%',
   },
   brandText: {
     gap: 2,

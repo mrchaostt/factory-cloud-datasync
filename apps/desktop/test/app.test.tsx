@@ -448,7 +448,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: '职工' })).toBeInTheDocument();
     expect(await screen.findByText('张三')).toBeInTheDocument();
     expect(screen.getByText('13800138000')).toBeInTheDocument();
-    expect(screen.getByText('共 1 名职工')).toBeInTheDocument();
+    expect(screen.getByText('共 1 名职工 · 每页 6 名')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '导出职工产量' })).toBeInTheDocument();
   });
 

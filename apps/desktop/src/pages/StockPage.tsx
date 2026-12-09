@@ -74,7 +74,7 @@ export function StockPage({
   const hasFilter = Boolean(keyword.trim() || from || to);
 
   return (
-    <div className="card">
+    <div className="card card--split">
       <SearchBar
         fields={['keyword', 'from', 'to']}
         placeholder="搜索物料名称"
@@ -92,36 +92,40 @@ export function StockPage({
         }}
       />
 
-      {error ? (
-        <div style={{ padding: 14 }}>
-          <Banner
-            tone="danger"
-            title={error.title}
-            message={error.message}
-            actions={
-              error.unauthorized
-                ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
-                : [{ label: '重试', onClick: () => setRetry((value) => value + 1) }]
+      <div className="card--split__body">
+        {error ? (
+          <div style={{ padding: 14 }}>
+            <Banner
+              tone="danger"
+              title={error.title}
+              message={error.message}
+              actions={
+                error.unauthorized
+                  ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
+                  : [{ label: '重试', onClick: () => setRetry((value) => value + 1) }]
+              }
+            />
+          </div>
+        ) : !data ? (
+          <Loading />
+        ) : data.items.length === 0 ? (
+          <EmptyState
+            title={hasFilter ? '没有匹配的物料结存' : '暂无结存数据'}
+            description={
+              hasFilter
+                ? '试试更换关键字或日期范围，或清空搜索条件。'
+                : '录入入库流水后，这里按物料名称显示累计入库、累计出库与当前结存。'
             }
           />
-        </div>
-      ) : !data ? (
-        <Loading />
-      ) : data.items.length === 0 ? (
-        <EmptyState
-          title={hasFilter ? '没有匹配的物料结存' : '暂无结存数据'}
-          description={
-            hasFilter
-              ? '试试更换关键字或日期范围，或清空搜索条件。'
-              : '录入入库流水后，这里按物料名称显示累计入库、累计出库与当前结存。'
-          }
-        />
-      ) : (
-        <StockTable items={data.items} />
-      )}
+        ) : (
+          <StockTable items={data.items} />
+        )}
+      </div>
 
       {data && data.total > 0 && !error ? (
-        <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
+        <div className="card--split__pager">
+          <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
+        </div>
       ) : null}
     </div>
   );

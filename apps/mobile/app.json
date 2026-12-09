@@ -5,23 +5,30 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
     "backgroundColor": "#faf9f5",
     "splash": {
-      "backgroundColor": "#faf9f5"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#161514"
     },
     "newArchEnabled": true,
     "scheme": "factorycloud",
     "plugins": ["expo-secure-store"],
     "android": {
       "package": "com.factorycloud.datasnyc.mobile",
-      "versionCode": 1
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#161514"
+      }
     },
     "ios": {
       "bundleIdentifier": "com.factorycloud.datasnyc.mobile",
       "supportsTablet": false
     },
     "extra": {
-      "apiBaseUrl": "http://10.0.2.2:3000"
+      "apiBaseUrl": "https://tzjs-psj-d5gksdxq46f4b4aa9-1546997592.ap-shanghai.app.tcloudbase.com/material-api"
     }
   }
 }

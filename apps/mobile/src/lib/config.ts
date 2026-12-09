@@ -1,4 +1,5 @@
-export const DEFAULT_API_BASE_URL = 'http://10.0.2.2:3000';
+export const DEFAULT_API_BASE_URL =
+  'https://tzjs-psj-d5gksdxq46f4b4aa9-1546997592.ap-shanghai.app.tcloudbase.com/material-api';
 
 export const API_TIMEOUT_MS = 15_000;
 

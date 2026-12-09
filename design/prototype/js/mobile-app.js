@@ -97,7 +97,9 @@ window.Proto = window.Proto || {};
 
     const view = h('div', { class: 'm-login' }, [
       h('div', { class: 'm-login__brand' }, [
-        h('div', { class: 'm-login__mark' }, '入出库'),
+        h('div', { class: 'm-login__mark' }, [
+          h('img', { src: 'assets/brand-mark.png', alt: '工厂物料', class: 'm-login__logo' })
+        ]),
         h('div', null, [
           h('div', { class: 'm-login__suite' }, 'FACTORY MATERIAL · ANDROID'),
           h('div', { style: { fontSize: '12px', color: 'var(--ink-2)', fontWeight: '600' } }, '工厂物料入出库管理')
@@ -162,6 +164,9 @@ window.Proto = window.Proto || {};
 
     const header = h('header', { class: 'phone-header' }, [
       h('div', { class: 'phone-header__row' }, [
+        h('span', { class: 'phone-brand-badge' }, [
+          h('img', { src: 'assets/brand-mark.png', alt: '工厂物料', class: 'phone-brand-badge__img' })
+        ]),
         h('h1', { class: 'phone-title', id: 'page-title' }, '首页'),
         h('span', { class: 'phone-title__badge' }, '演示数据')
       ]),

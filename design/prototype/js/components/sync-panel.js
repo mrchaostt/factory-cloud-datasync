@@ -394,9 +394,9 @@ window.Proto = window.Proto || {};
         h('tbody', null, pageItems.map(renderRow))
       ]);
 
-      const card = h('div', { class: 'card' }, [
-        h('div', { class: 'table-wrap' }, table),
-        P.components.pagination({
+      const card = h('div', { class: 'card card--split' }, [
+        h('div', { class: 'card--split__body' }, h('div', { class: 'table-wrap' }, table)),
+        h('div', { class: 'card--split__pager' }, P.components.pagination({
           page: page,
           pageSize: pageSize,
           total: list.length,
@@ -404,7 +404,7 @@ window.Proto = window.Proto || {};
             setPage(nextPage);
             renderList();
           }
-        })
+        }))
       ]);
 
       listHost.appendChild(card);

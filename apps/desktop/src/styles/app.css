@@ -34,21 +34,22 @@
 }
 
 .side-brand__mark {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   flex: 0 0 auto;
   display: grid;
   place-items: center;
   border-radius: 8px;
+  overflow: hidden;
   background: var(--side-2);
-  border: 1px solid rgba(204, 120, 92, 0.55);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--brand);
-  line-height: 1.1;
-  text-align: center;
+  border: 1px solid rgba(204, 120, 92, 0.45);
+}
+
+.side-brand__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .side-brand__title {
@@ -239,6 +240,74 @@
   min-height: 0;
 }
 
+/* 三段式固定布局（上：查询筛选 / 中：可滚动列表 / 下：固定分页条） */
+.app-content.is-fixed-layout {
+  overflow: hidden;
+  padding-bottom: 18px;
+}
+
+.app-content.is-fixed-layout .app-content__view {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-content.is-fixed-layout .page-actions {
+  flex-shrink: 0;
+}
+
+.card--split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.card--split > .searchbar {
+  flex-shrink: 0;
+}
+
+.card--split__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.card--split__body > .table-wrap {
+  overflow: visible;
+  flex: 1;
+}
+
+.card--split__body .table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+}
+
+.card--split__pager {
+  flex-shrink: 0;
+}
+
+/* 同步页：顶部概览与筛选固定，下方账本卡片占满剩余高度 */
+.app-content.is-fixed-layout .sync-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-content.is-fixed-layout .sync-summary,
+.app-content.is-fixed-layout .sync-note,
+.app-content.is-fixed-layout .sync-tabs {
+  flex-shrink: 0;
+}
+
+.app-content.is-fixed-layout .sync-summary {
+  padding: 10px 14px;
+  gap: 8px 20px;
+}
+
 .page-actions {
   display: flex;
   align-items: center;
@@ -396,18 +465,21 @@
 }
 
 .login-brand__mark {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   display: grid;
   place-items: center;
   border-radius: 9px;
+  overflow: hidden;
   background: var(--side-2);
-  border: 1px solid rgba(204, 120, 92, 0.55);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--brand);
+  border: 1px solid rgba(204, 120, 92, 0.45);
+}
+
+.login-brand__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .login-brand__suite {

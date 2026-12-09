@@ -89,7 +89,7 @@ describe('WorkersPage', () => {
     expect(await screen.findByText('张三')).toBeInTheDocument();
     expect(screen.getByText('李四')).toBeInTheDocument();
     expect(screen.getByText('13800138000')).toBeInTheDocument();
-    expect(screen.getByText('共 2 名职工')).toBeInTheDocument();
+    expect(screen.getByText('共 2 名职工 · 每页 6 名')).toBeInTheDocument();
     expect(api.listWorkers).toHaveBeenCalledWith({ keyword: undefined, includeInactive: false });
     expect(screen.queryByText(/工人/)).not.toBeInTheDocument();
   });

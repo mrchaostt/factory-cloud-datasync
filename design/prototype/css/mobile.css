@@ -150,8 +150,27 @@
 
 .phone-header__row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+}
+
+.phone-brand-badge {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--side);
+  border: 1px solid rgba(204, 120, 92, .35);
+}
+
+.phone-brand-badge__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .phone-title {
@@ -514,13 +533,16 @@
   display: grid;
   place-items: center;
   border-radius: 10px;
+  overflow: hidden;
   background: var(--side);
-  color: var(--brand);
   border: 1px solid rgba(204, 120, 92, .35);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: .02em;
+}
+
+.m-login__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .m-login__suite {

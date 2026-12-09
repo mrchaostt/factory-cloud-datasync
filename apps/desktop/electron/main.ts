@@ -121,7 +121,20 @@ function registerIpc(config: ConfigStore, tokens: SessionStore, offline: Offline
   );
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '..', 'renderer', 'app-icon.png'),
+    path.join(__dirname, '..', '..', 'public', 'app-icon.png'),
+    path.join(__dirname, '..', '..', 'build', 'icon.png')
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
 function createWindow(): void {
+  const appIconPath = resolveAppIconPath();
+  if (process.platform === 'darwin' && appIconPath) {
+    app.dock?.setIcon(appIconPath);
+  }
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -130,6 +143,7 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#faf9f5',
     title: '工厂物料入出库管理',
+    ...(appIconPath ? { icon: appIconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

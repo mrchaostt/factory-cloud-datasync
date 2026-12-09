@@ -42,13 +42,35 @@ window.Proto = window.Proto || {};
     { id: 'w-03', name: '李强', phone: '13800138003', joinedOn: '2024-09-10', active: true },
     { id: 'w-04', name: '王芳', phone: '13800138004', joinedOn: '2025-02-18', active: true },
     { id: 'w-05', name: '陈磊', phone: '13800138005', joinedOn: '2025-05-06', active: true },
-    { id: 'w-06', name: '刘洋', phone: null, joinedOn: '2023-11-20', active: false }
+    { id: 'w-06', name: '刘洋', phone: null, joinedOn: '2023-11-20', active: false },
+    { id: 'w-07', name: '赵军', phone: '13800138007', joinedOn: '2024-04-12', active: true },
+    { id: 'w-08', name: '孙敏', phone: '13800138008', joinedOn: '2024-05-20', active: true },
+    { id: 'w-09', name: '周涛', phone: '13800138009', joinedOn: '2024-07-08', active: true },
+    { id: 'w-10', name: '吴霞', phone: '13800138010', joinedOn: '2024-08-19', active: true },
+    { id: 'w-11', name: '郑勇', phone: '13800138011', joinedOn: '2024-10-03', active: true },
+    { id: 'w-12', name: '冯静', phone: '13800138012', joinedOn: '2024-11-15', active: true },
+    { id: 'w-13', name: '褚亮', phone: '13800138013', joinedOn: '2025-01-09', active: true },
+    { id: 'w-14', name: '卫平', phone: '13800138014', joinedOn: '2025-02-22', active: true },
+    { id: 'w-15', name: '蒋红', phone: '13800138015', joinedOn: '2025-03-18', active: true },
+    { id: 'w-16', name: '沈波', phone: '13800138016', joinedOn: '2025-04-27', active: true },
+    { id: 'w-17', name: '韩雪', phone: '13800138017', joinedOn: '2025-06-11', active: true },
+    { id: 'w-18', name: '杨帆', phone: null, joinedOn: '2023-08-05', active: false }
   ];
 
   const USERS = [
     { id: 'u-admin', username: 'admin', displayName: '李海燕', role: 'admin', password: '123456', enabled: true },
     { id: 'u-logger', username: 'logger', displayName: '王建国', role: 'logger', password: '123456', enabled: true },
-    { id: 'u-logger02', username: 'logger02', displayName: '赵明', role: 'logger', password: '123456', enabled: true }
+    { id: 'u-logger02', username: 'logger02', displayName: '赵明', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger03', username: 'logger03', displayName: '孙师傅', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger04', username: 'logger04', displayName: '周丽', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger05', username: 'logger05', displayName: '吴刚', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger06', username: 'logger06', displayName: '郑梅', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger07', username: 'logger07', displayName: '冯超', role: 'logger', password: '123456', enabled: false },
+    { id: 'u-logger08', username: 'logger08', displayName: '陈敏', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger09', username: 'logger09', displayName: '卫强', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger10', username: 'logger10', displayName: '蒋涛', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger11', username: 'logger11', displayName: '沈芳', role: 'logger', password: '123456', enabled: true },
+    { id: 'u-logger12', username: 'logger12', displayName: '韩磊', role: 'logger', password: '123456', enabled: false }
   ];
 
   const LINES = [
@@ -71,6 +93,90 @@ window.Proto = window.Proto || {};
     [0, 10, 20, 'out', '镀锌铁2.8', '2.000', '240.000', '赵明', null, '宏达五金厂'],
     [0, 11, 5, 'out', '钢丝3.0', '120.000', '3.000', '赵明', null, '张总']
   ];
+
+  // 追加大批量确定性历史演示流水（3~48 天前，不改动钢丝2.0的 409 结存，也不改动今日统计），
+  // 便于在主「流水」页和任意「职工详情 → 流水明细」中直接体验多页分页。
+  (function appendBulkDemoLines() {
+    const specs = [
+      ['钢丝2.2', 60, 0.18],
+      ['钢丝1.95', 80, 0.15],
+      ['钢丝1.8', 70, 0.14],
+      ['钢丝4.8', 35, 0.30],
+      ['铁丝4.0', 90, 0.16],
+      ['镀锌铁3.0', 40, 0.25],
+      ['围甲1.8', 110, 0.18],
+      ['钢丝1.6', 50, 0.22],
+      ['钢丝3.0', 75, 0.12],
+      ['镀锌铁2.8', 30, 0.20]
+    ];
+    const destinations = ['华东金属有限公司', '宏达五金厂', '恒信建材', '李经理', '张总', '永兴钢材市场'];
+    const activeWorkers = ['w-01', 'w-02', 'w-03', 'w-04', 'w-05'];
+
+    // 每名在厂职工补 24 条历史入库（共 120 条），每位职工详情均有 4~5 页流水明细
+    activeWorkers.forEach(function (workerId, wIdx) {
+      for (let i = 0; i < 24; i += 1) {
+        const daysAgo = 3 + ((i * 2 + wIdx) % 42);
+        const hour = 8 + ((i + wIdx) % 9);
+        const minute = (i * 11 + wIdx * 7) % 60;
+        const spec = specs[(i + wIdx * 2) % specs.length];
+        const qtyNum = spec[1] + ((i * 7 + wIdx * 5) % 40);
+        const weightNum = qtyNum * spec[2];
+        const creator = (i + wIdx) % 2 === 0 ? '王建国' : '赵明';
+        LINES.push([
+          daysAgo,
+          hour,
+          minute,
+          'in',
+          spec[0],
+          qtyNum.toFixed(3),
+          weightNum.toFixed(3),
+          creator,
+          workerId,
+          null
+        ]);
+      }
+    });
+
+    // 已离厂职工 w-06（刘洋）补 10 条历史入库，勾选「显示已离厂」点开也能看到 2 页
+    for (let i = 0; i < 10; i += 1) {
+      const daysAgo = 18 + i * 3;
+      const spec = specs[(i + 3) % specs.length];
+      const qtyNum = spec[1] + (i * 5);
+      const weightNum = qtyNum * spec[2];
+      LINES.push([
+        daysAgo,
+        9 + (i % 7),
+        (i * 13) % 60,
+        'in',
+        spec[0],
+        qtyNum.toFixed(3),
+        weightNum.toFixed(3),
+        '王建国',
+        'w-06',
+        null
+      ]);
+    }
+
+    // 补充 24 条历史出库（数量远小于入库，保证结存为正），丰富主流水页的出库分页演示
+    for (let i = 0; i < 24; i += 1) {
+      const daysAgo = 2 + ((i * 2) % 36);
+      const spec = specs[i % specs.length];
+      const qtyNum = Math.max(10, Math.floor(spec[1] * 0.4) + (i % 12));
+      const weightNum = qtyNum * spec[2];
+      LINES.push([
+        daysAgo,
+        13 + (i % 5),
+        (i * 17) % 60,
+        'out',
+        spec[0],
+        qtyNum.toFixed(3),
+        weightNum.toFixed(3),
+        i % 2 === 0 ? '赵明' : '王建国',
+        null,
+        destinations[i % destinations.length]
+      ]);
+    }
+  })();
 
   // 已被修改过的流水（演示「编辑视图显示最后修改人」）
   const EDITED = {
@@ -139,12 +245,14 @@ window.Proto = window.Proto || {};
         workerProductions.push({
           id: 'wp-' + mvId,
           movementId: mvId,
+          direction: mv.direction,
           workerId: mv.workerId,
           workerName: mv.workerName,
           occurredOn: mv.occurredOn,
           materialName: mv.materialName,
           quantity: mv.quantity,
           weightKg: mv.weightKg,
+          createdByName: mv.createdByName,
           createdAt: mv.createdAt,
           updatedAt: mv.updatedAt,
           deletedAt: null
@@ -152,12 +260,44 @@ window.Proto = window.Proto || {};
       }
       return mv;
     });
+    const syncJournal = [];
+    const syncSpecs = [
+      ['钢丝2.2', '60.000', '10.800'],
+      ['钢丝1.95', '80.000', '12.000'],
+      ['钢丝1.8', '50.000', '7.000'],
+      ['铁丝4.0', '100.000', '16.000'],
+      ['镀锌铁3.0', '30.000', '7.500'],
+      ['围甲1.8', '120.000', '21.600']
+    ];
+    for (let i = 0; i < 15; i += 1) {
+      const t = stamp(Math.floor(i / 3), 16 - (i % 7), (i * 7) % 60);
+      const isIn = i % 3 !== 2;
+      const spec = syncSpecs[i % syncSpecs.length];
+      const status = i < 2 ? 'pending' : (i === 2 ? 'failed' : 'synced');
+      syncJournal.push({
+        clientRequestId: 'demo-sync-' + String(i + 1).padStart(3, '0'),
+        createdAt: t.at,
+        updatedAt: t.at,
+        status: status,
+        direction: isIn ? 'in' : 'out',
+        occurredOn: t.on,
+        workerId: isIn ? 'w-0' + ((i % 5) + 1) : null,
+        workerName: isIn ? WORKERS[i % 5].name : null,
+        destination: isIn ? null : (i % 2 === 0 ? '华东金属有限公司' : '宏达五金厂'),
+        items: [{ materialName: spec[0], quantity: spec[1], weightKg: spec[2] }],
+        errorCode: status === 'failed' ? 'INSUFFICIENT_STOCK' : null,
+        errorMessage: status === 'failed' ? '出库数量超过当前结存，请核对后重试。' : null,
+        syncedIds: status === 'synced' ? ['mv-sync-' + (i + 1)] : []
+      });
+    }
+
     return {
       materials: materials,
       workers: workers,
       users: users,
       movements: movements,
-      workerProductions: workerProductions
+      workerProductions: workerProductions,
+      syncJournal: syncJournal
     };
   }
 

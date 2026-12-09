@@ -21,10 +21,11 @@ window.Proto = window.Proto || {};
   const demoSlot = document.getElementById('demo-slot');
 
   const app = { user: null, page: 'login', resume: null };
-  const movers = { keyword: '', direction: '', workerId: '', from: '', to: '', page: 1, pageSize: 6, total: 0 };
+  const movers = { keyword: '', direction: '', workerId: '', from: '', to: '', page: 1, pageSize: 10, total: 0 };
   const stocks = { keyword: '', from: '', to: '', page: 1, pageSize: 6, total: 0 };
-  const workerState = { keyword: '', includeInactive: false, selectedId: null, from: '', to: '' };
-  const syncState = { filter: 'all', page: 1, pageSize: 10, syncing: false };
+  const workerState = { keyword: '', includeInactive: false, selectedId: null, from: '', to: '', listPage: 1, listPageSize: 6, pageSize: 6 };
+  const accountState = { keyword: '', page: 1, pageSize: 6 };
+  const syncState = { filter: 'all', page: 1, pageSize: 6, syncing: false };
   const settingsState = { saving: false };
   const boot = {
     page: params.get('page') || 'login',
@@ -313,7 +314,9 @@ window.Proto = window.Proto || {};
     const view = h('div', { class: 'login' }, [
       h('div', { class: 'login-brand' }, [
         h('div', { class: 'login-brand__top' }, [
-          h('div', { class: 'login-brand__mark' }, '入出库'),
+          h('div', { class: 'login-brand__mark' }, [
+            h('img', { src: 'assets/brand-mark.png', alt: '工厂物料', class: 'login-brand__logo' })
+          ]),
           h('div', { class: 'login-brand__suite' }, 'FACTORY MATERIAL · DESKTOP')
         ]),
         h('div', { class: 'login-brand__mid' }, [
@@ -495,7 +498,9 @@ window.Proto = window.Proto || {};
 
     const side = h('aside', { class: 'app-side' }, [
       h('div', { class: 'side-brand' }, [
-        h('div', { class: 'side-brand__mark' }, '入出库'),
+        h('div', { class: 'side-brand__mark' }, [
+          h('img', { src: 'assets/brand-mark.png', alt: '工厂物料', class: 'side-brand__logo' })
+        ]),
         h('div', null, [
           h('div', { class: 'side-brand__title' }, '工厂物料'),
           h('div', { class: 'side-brand__sub' }, '入出库管理')
@@ -534,6 +539,7 @@ window.Proto = window.Proto || {};
     const bannerSlot = h('div', { class: 'page-banner' });
     const viewEl = h('div', { class: 'app-content__view' });
 
+    const contentEl = h('div', { class: 'app-content' }, [bannerSlot, viewEl]);
     const main = h('div', { class: 'app-main' }, [
       h('header', { class: 'app-topbar' }, [
         h('div', null, [titleEl, subEl]),
@@ -545,7 +551,7 @@ window.Proto = window.Proto || {};
           h('span', { class: 'chip' }, [icon('user', 13), user.displayName])
         ])
       ]),
-      h('div', { class: 'app-content' }, [bannerSlot, viewEl])
+      contentEl
     ]);
 
     winBody.appendChild(h('div', { class: 'app-shell' }, [side, main]));
@@ -558,6 +564,7 @@ window.Proto = window.Proto || {};
       syncPillSlot: syncPillSlot,
       stampSlot: stampSlot,
       bannerSlot: bannerSlot,
+      contentEl: contentEl,
       viewEl: viewEl
     };
     updateStamp();
@@ -576,6 +583,12 @@ window.Proto = window.Proto || {};
     app.page = page;
     listShells.movements = null;
     listShells.stock = null;
+    if (refs.contentEl) {
+      refs.contentEl.classList.toggle(
+        'is-fixed-layout',
+        page === 'movements' || page === 'stock' || page === 'workers' || page === 'accounts' || page === 'sync'
+      );
+    }
     Object.keys(refs.navButtons || {}).forEach(function (key) {
       refs.navButtons[key].classList.toggle('is-active', key === page);
     });
@@ -711,8 +724,8 @@ window.Proto = window.Proto || {};
     if (listShells.movements) return listShells.movements;
 
     const hintEl = h('span', { class: 'page-actions__hint' }, '');
-    const bodySlot = h('div', null);
-    const pagerSlot = h('div', null);
+    const bodySlot = h('div', { class: 'card--split__body' });
+    const pagerSlot = h('div', { class: 'card--split__pager' });
 
     const search = C.searchBar({
       keyword: movers.keyword,
@@ -750,7 +763,7 @@ window.Proto = window.Proto || {};
       bodySlot: bodySlot,
       pagerSlot: pagerSlot,
       actions: actions,
-      card: h('div', { class: 'card' }, [search, bodySlot, pagerSlot])
+      card: h('div', { class: 'card card--split' }, [search, bodySlot, pagerSlot])
     };
     return listShells.movements;
   }
@@ -1020,8 +1033,8 @@ window.Proto = window.Proto || {};
   function stocksShell() {
     if (listShells.stock) return listShells.stock;
 
-    const bodySlot = h('div', null);
-    const pagerSlot = h('div', null);
+    const bodySlot = h('div', { class: 'card--split__body' });
+    const pagerSlot = h('div', { class: 'card--split__pager' });
 
     const search = C.searchBar({
       keyword: stocks.keyword,
@@ -1047,7 +1060,7 @@ window.Proto = window.Proto || {};
     listShells.stock = {
       bodySlot: bodySlot,
       pagerSlot: pagerSlot,
-      card: h('div', { class: 'card' }, [search, bodySlot, pagerSlot])
+      card: h('div', { class: 'card card--split' }, [search, bodySlot, pagerSlot])
     };
     return listShells.stock;
   }
@@ -1361,13 +1374,14 @@ window.Proto = window.Proto || {};
       'aria-label': '显示已离厂',
       onChange: function (ev) {
         workerState.includeInactive = ev.target.checked;
+        workerState.listPage = 1;
         renderWorkers();
       }
     });
 
     const pageActions = h('div', { class: 'page-actions' }, [
       h('label', { class: 'check-inline' }, [inactiveCb, '显示已离厂']),
-      h('span', { class: 'page-actions__hint' }, '共 ' + workers.length + ' 名职工'),
+      h('span', { class: 'page-actions__hint' }, '共 ' + workers.length + ' 名职工 · 每页 ' + workerState.listPageSize + ' 名'),
       h('span', { class: 'page-actions__spacer' }),
       h('button', {
         class: 'btn',
@@ -1389,16 +1403,37 @@ window.Proto = window.Proto || {};
       placeholder: '搜索职工姓名 / 编号 / 电话',
       onSubmit: function (values) {
         workerState.keyword = values.keyword;
+        workerState.listPage = 1;
         renderWorkers();
       },
       onReset: function () {
         workerState.keyword = '';
+        workerState.listPage = 1;
         renderWorkers();
       }
     });
 
-    const listBody = workers.length
-      ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
+    const totalPages = Math.max(1, Math.ceil(workers.length / workerState.listPageSize));
+    if (workerState.listPage > totalPages) workerState.listPage = totalPages;
+
+    const bodySlot = h('div', { class: 'card--split__body' });
+    const pagerSlot = h('div', { class: 'card--split__pager' });
+
+    function renderWorkersSlice() {
+      dom.clear(bodySlot);
+      dom.clear(pagerSlot);
+      if (!workers.length) {
+        bodySlot.appendChild(C.emptyState({
+          title: workerState.keyword ? '没有匹配的职工' : '暂无在厂职工',
+          description: workerState.keyword
+            ? '试试更换关键字，或勾选「显示已离厂」查看历史职工。'
+            : '新增职工后即可在录入单据时按姓名选择。'
+        }));
+        return;
+      }
+      const start = (workerState.listPage - 1) * workerState.listPageSize;
+      const pageWorkers = workers.slice(start, start + workerState.listPageSize);
+      bodySlot.appendChild(h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
         h('thead', null, h('tr', null, [
           h('th', null, '姓名'),
           h('th', null, '电话号码'),
@@ -1407,7 +1442,7 @@ window.Proto = window.Proto || {};
           h('th', null, '创建时间'),
           h('th', { class: 'num' }, '操作')
         ])),
-        h('tbody', null, workers.map(function (w) {
+        h('tbody', null, pageWorkers.map(function (w) {
           return h('tr', {
             class: 'worker-row',
             onClick: function () { openWorkerProductionModal(w); }
@@ -1440,15 +1475,21 @@ window.Proto = window.Proto || {};
             ]))
           ]);
         }))
-      ]))
-      : C.emptyState({
-        title: workerState.keyword ? '没有匹配的职工' : '暂无在厂职工',
-        description: workerState.keyword
-          ? '试试更换关键字，或勾选「显示已离厂」查看历史职工。'
-          : '新增职工后即可在录入单据时按姓名选择。'
-      });
+      ])));
+      pagerSlot.appendChild(C.pagination({
+        page: workerState.listPage,
+        pageSize: workerState.listPageSize,
+        total: workers.length,
+        onChange: function (nextPage) {
+          workerState.listPage = nextPage;
+          renderWorkersSlice();
+        }
+      }));
+    }
 
-    const listCard = h('div', { class: 'card' }, [search, listBody]);
+    renderWorkersSlice();
+
+    const listCard = h('div', { class: 'card card--split' }, [search, bodySlot, pagerSlot]);
 
     dom.clear(refs.viewEl);
     refs.viewEl.appendChild(pageActions);
@@ -1526,9 +1567,35 @@ window.Proto = window.Proto || {};
         description: '可调整日期区间，或点击「清空筛选」查看全部历史。'
       });
 
-    const itemsTable = data.items.length
-      ? C.movementTable({ items: data.items, showActions: false })
-      : C.emptyState({ title: '没有对应的流水明细' });
+    let detailPage = 1;
+    const detailPageSize = workerState.pageSize;
+    const detailTableSlot = h('div', null);
+    const detailPagerSlot = h('div', null);
+
+    function renderDetailMovements() {
+      dom.clear(detailTableSlot);
+      dom.clear(detailPagerSlot);
+      if (!data.items.length) {
+        detailTableSlot.appendChild(C.emptyState({ title: '没有对应的流水明细' }));
+        return;
+      }
+      const totalPages = Math.max(1, Math.ceil(data.items.length / detailPageSize));
+      if (detailPage > totalPages) detailPage = totalPages;
+      const start = (detailPage - 1) * detailPageSize;
+      const pageItems = data.items.slice(start, start + detailPageSize);
+      detailTableSlot.appendChild(C.movementTable({ items: pageItems, showActions: false }));
+      detailPagerSlot.appendChild(C.pagination({
+        page: detailPage,
+        pageSize: detailPageSize,
+        total: data.items.length,
+        onChange: function (nextPage) {
+          detailPage = nextPage;
+          renderDetailMovements();
+        }
+      }));
+    }
+
+    renderDetailMovements();
 
     dom.clear(host);
     host.appendChild(h('div', { class: 'card__hint', style: { marginBottom: '12px' } },
@@ -1564,9 +1631,10 @@ window.Proto = window.Proto || {};
     host.appendChild(h('div', { class: 'worker-detail__section' }, [
       h('div', { class: 'worker-detail__title' }, [
         '流水明细',
-        h('span', { class: 'card__hint' }, '共 ' + data.items.length + ' 条')
+        h('span', { class: 'card__hint' }, '共 ' + data.items.length + ' 条 · 每页 ' + detailPageSize + ' 条')
       ]),
-      itemsTable
+      detailTableSlot,
+      detailPagerSlot
     ]));
   }
 
@@ -1700,8 +1768,16 @@ window.Proto = window.Proto || {};
     }
     if (ticket !== renderTicket || app.page !== 'accounts') return;
 
+    const kw = accountState.keyword.trim().toLowerCase();
+    const filteredList = kw
+      ? list.filter(function (u) {
+        return String(u.username || '').toLowerCase().includes(kw) ||
+          String(u.displayName || '').toLowerCase().includes(kw);
+      })
+      : list;
+
     const actions = h('div', { class: 'page-actions' }, [
-      h('span', { class: 'page-actions__hint' }, '共 ' + list.length + ' 个账号（老板账号全局唯一，仅可新增/管理录入员）'),
+      h('span', { class: 'page-actions__hint' }, '共 ' + filteredList.length + ' 个账号 · 每页 ' + accountState.pageSize + ' 个（老板账号全局唯一，仅可新增/管理录入员）'),
       h('span', { class: 'page-actions__spacer' }),
       h('button', {
         class: 'btn btn--primary',
@@ -1710,59 +1786,105 @@ window.Proto = window.Proto || {};
       }, [icon('plus', 14), '新增录入员'])
     ]);
 
-    const table = h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
-      h('thead', null, h('tr', null, [
-        h('th', null, '用户名'),
-        h('th', null, '显示名'),
-        h('th', null, '角色'),
-        h('th', null, '状态'),
-        h('th', null, '创建时间'),
-        h('th', { class: 'num' }, '操作')
-      ])),
-      h('tbody', null, list.map(function (u) {
-        const isAdmin = u.role === 'admin';
-        const rowActions = [
-          h('button', {
-            class: 'btn btn--sm',
-            type: 'button',
-            onClick: function () { openResetPasswordModal(u); }
-          }, '重置密码')
-        ];
-        if (!isAdmin) {
-          rowActions.push(h('button', {
-            class: 'btn btn--sm' + (u.enabled ? ' btn--ghost' : ''),
-            type: 'button',
-            onClick: async function () {
-              try {
-                await store.updateUser(u.id, { enabled: !u.enabled });
-                toast('已' + (u.enabled ? '停用' : '启用') + '账号「' + u.username + '」');
-                renderAccounts();
-              } catch (err) {
-                setBanner({ tone: 'warn', title: '无法修改状态', message: err.message });
+    const search = C.searchBar({
+      keyword: accountState.keyword,
+      fields: ['keyword'],
+      placeholder: '搜索用户名或显示名',
+      onSubmit: function (values) {
+        accountState.keyword = values.keyword;
+        accountState.page = 1;
+        renderAccounts();
+      },
+      onReset: function () {
+        accountState.keyword = '';
+        accountState.page = 1;
+        renderAccounts();
+      }
+    });
+
+    const totalPages = Math.max(1, Math.ceil(filteredList.length / accountState.pageSize));
+    if (accountState.page > totalPages) accountState.page = totalPages;
+
+    const bodySlot = h('div', { class: 'card--split__body' });
+    const pagerSlot = h('div', { class: 'card--split__pager' });
+
+    function renderAccountsSlice() {
+      dom.clear(bodySlot);
+      dom.clear(pagerSlot);
+      if (!filteredList.length) {
+        bodySlot.appendChild(C.emptyState({
+          title: kw ? '没有匹配的账号' : '暂无账号',
+          description: kw ? '试试更换关键字或点击重置。' : '点击右上角新增录入员账号。'
+        }));
+        return;
+      }
+      const start = (accountState.page - 1) * accountState.pageSize;
+      const pageUsers = filteredList.slice(start, start + accountState.pageSize);
+      bodySlot.appendChild(h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, [
+        h('thead', null, h('tr', null, [
+          h('th', null, '用户名'),
+          h('th', null, '显示名'),
+          h('th', null, '角色'),
+          h('th', null, '状态'),
+          h('th', null, '创建时间'),
+          h('th', { class: 'num' }, '操作')
+        ])),
+        h('tbody', null, pageUsers.map(function (u) {
+          const isAdmin = u.role === 'admin';
+          const rowActions = [
+            h('button', {
+              class: 'btn btn--sm',
+              type: 'button',
+              onClick: function () { openResetPasswordModal(u); }
+            }, '重置密码')
+          ];
+          if (!isAdmin) {
+            rowActions.push(h('button', {
+              class: 'btn btn--sm' + (u.enabled ? ' btn--ghost' : ''),
+              type: 'button',
+              onClick: async function () {
+                try {
+                  await store.updateUser(u.id, { enabled: !u.enabled });
+                  toast('已' + (u.enabled ? '停用' : '启用') + '账号「' + u.username + '」');
+                  renderAccounts();
+                } catch (err) {
+                  setBanner({ tone: 'warn', title: '无法修改状态', message: err.message });
+                }
               }
-            }
-          }, u.enabled ? '停用' : '启用'));
-          rowActions.push(h('button', {
-            class: 'btn btn--sm btn--ghost',
-            type: 'button',
-            style: { color: 'var(--danger)' },
-            onClick: function () { confirmDeleteUser(u); }
-          }, '删除账号'));
+            }, u.enabled ? '停用' : '启用'));
+            rowActions.push(h('button', {
+              class: 'btn btn--sm btn--ghost',
+              type: 'button',
+              style: { color: 'var(--danger)' },
+              onClick: function () { confirmDeleteUser(u); }
+            }, '删除账号'));
+          }
+          return h('tr', null, [
+            h('td', { class: 'col-name' }, u.username),
+            h('td', null, u.displayName),
+            h('td', null, h('span', { class: 'tag ' + (isAdmin ? 'tag--brand' : 'tag--muted') }, isAdmin ? '老板 admin' : '录入员 logger')),
+            h('td', null, h('span', { class: 'tag ' + (u.enabled ? 'tag--in' : 'tag--muted') }, u.enabled ? '启用' : '停用')),
+            h('td', { class: 'col-muted' }, shortDateTime(u.createdAt)),
+            h('td', null, h('div', { class: 'table__actions' }, rowActions))
+          ]);
+        }))
+      ])));
+      pagerSlot.appendChild(C.pagination({
+        page: accountState.page,
+        pageSize: accountState.pageSize,
+        total: filteredList.length,
+        onChange: function (nextPage) {
+          accountState.page = nextPage;
+          renderAccountsSlice();
         }
-        return h('tr', null, [
-          h('td', { class: 'col-name' }, u.username),
-          h('td', null, u.displayName),
-          h('td', null, h('span', { class: 'tag ' + (isAdmin ? 'tag--brand' : 'tag--muted') }, isAdmin ? '老板 admin' : '录入员 logger')),
-          h('td', null, h('span', { class: 'tag ' + (u.enabled ? 'tag--in' : 'tag--muted') }, u.enabled ? '启用' : '停用')),
-          h('td', { class: 'col-muted' }, shortDateTime(u.createdAt)),
-          h('td', null, h('div', { class: 'table__actions' }, rowActions))
-        ]);
-      }))
-    ]));
+      }));
+    }
+
+    renderAccountsSlice();
 
     dom.clear(refs.viewEl);
     refs.viewEl.appendChild(actions);
-    refs.viewEl.appendChild(h('div', { class: 'card' }, table));
+    refs.viewEl.appendChild(h('div', { class: 'card card--split' }, [search, bodySlot, pagerSlot]));
     updateStamp();
   }
 

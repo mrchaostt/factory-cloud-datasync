@@ -48,14 +48,20 @@
 }
 
 .win-mark {
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: #faf9f5;
-  background: var(--brand);
-  border-radius: 3px;
-  padding: 2px 5px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.win-mark__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .win-name {
@@ -127,21 +133,22 @@
 }
 
 .side-brand__mark {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   flex: 0 0 auto;
   display: grid;
   place-items: center;
   border-radius: 8px;
+  overflow: hidden;
   background: var(--side-2);
-  border: 1px solid rgba(204, 120, 92, .55);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: var(--brand);
-  line-height: 1.1;
-  text-align: center;
+  border: 1px solid rgba(204, 120, 92, .45);
+}
+
+.side-brand__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .side-brand__title {
@@ -346,6 +353,80 @@
   min-height: 0;
 }
 
+/* 三段式固定布局（上：查询筛选 / 中：可滚动流水区 / 下：固定分页条） */
+.app-content.is-fixed-layout {
+  overflow: hidden;
+  padding-bottom: 18px;
+}
+
+.app-content.is-fixed-layout .app-content__view {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-content.is-fixed-layout .page-actions {
+  flex-shrink: 0;
+}
+
+.card--split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.card--split > .searchbar {
+  flex-shrink: 0;
+}
+
+.card--split__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.card--split__body > .table-wrap {
+  overflow: visible;
+  flex: 1;
+}
+
+.card--split__body .table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+}
+
+.card--split__pager {
+  flex-shrink: 0;
+}
+
+/* 同步页：顶部概览 + 筛选固定，下方账本卡片三段式占满剩余高度 */
+.app-content.is-fixed-layout .sync-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-content.is-fixed-layout .sync-summary,
+.app-content.is-fixed-layout .sync-filters {
+  flex-shrink: 0;
+}
+
+.app-content.is-fixed-layout .sync-summary {
+  padding: 10px 14px !important;
+  gap: 8px !important;
+}
+
+.app-content.is-fixed-layout .sync-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* 页面级操作行（在卡片之上，避免挤压筛选条） */
 .page-actions {
   display: flex;
@@ -499,18 +580,21 @@
 }
 
 .login-brand__mark {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   display: grid;
   place-items: center;
   border-radius: 9px;
+  overflow: hidden;
   background: var(--side-2);
-  border: 1px solid rgba(204, 120, 92, .55);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: var(--brand);
+  border: 1px solid rgba(204, 120, 92, .45);
+}
+
+.login-brand__logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .login-brand__suite {
@@ -811,15 +895,21 @@
 }
 
 .page--desktop .pager {
-  padding: 12px 16px;
-  font-size: 14px;
+  padding: 10px 14px;
+  font-size: 13px;
+  gap: 8px;
+}
+
+.page--desktop .pager__info {
+  white-space: nowrap;
 }
 
 .page--desktop .pager__btn {
-  min-width: 32px;
-  height: 32px;
+  min-width: 30px;
+  height: 30px;
   padding: 0 9px;
-  font-size: 14px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .page--desktop .searchbar {

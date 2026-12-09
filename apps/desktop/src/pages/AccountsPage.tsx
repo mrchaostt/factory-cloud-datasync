@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ALL_PERMISSIONS,
   DEFAULT_LOGGER_PERMISSIONS,
@@ -23,6 +23,8 @@ import { Banner } from '../components/Banner';
 import { EmptyState, Loading } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
+import { Pagination } from '../components/Pagination';
+import { SearchBar } from '../components/SearchBar';
 import { useToast } from '../components/Toast';
 import type { PageDataProps } from './page-props';
 
@@ -52,6 +54,9 @@ const ROLE_LABEL: Record<Role, string> = {
   admin: '管理员',
   logger: '录入员'
 };
+
+/** 账号列表每页条数：与原型三段式布局保持一致 */
+const ACCOUNT_PAGE_SIZE = 6;
 
 const PERMISSION_LABEL: Record<Permission, string> = {
   'movements:write': '流水写入',
@@ -104,6 +109,8 @@ export function AccountsPage({
   const isBoss = isBossRole(currentUser.role);
 
   const [users, setUsers] = useState<UserAccount[] | null>(null);
+  const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState<{
     title: string;
@@ -396,11 +403,41 @@ export function AccountsPage({
   const editPermissionsVisible = editManageable && editTargetRole === 'logger';
   const createRole: AssignableRole = isBoss ? createForm.role : 'logger';
 
+  const filteredUsers = useMemo(() => {
+    if (!users) {
+      return [];
+    }
+    const kw = keyword.trim().toLowerCase();
+    if (!kw) {
+      return users;
+    }
+    return users.filter(
+      (account) =>
+        account.username.toLowerCase().includes(kw) ||
+        account.displayName.toLowerCase().includes(kw)
+    );
+  }, [users, keyword]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / ACCOUNT_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  useEffect(() => {
+    if (page !== safePage) {
+      setPage(safePage);
+    }
+  }, [page, safePage]);
+  const pageUsers = filteredUsers.slice(
+    (safePage - 1) * ACCOUNT_PAGE_SIZE,
+    safePage * ACCOUNT_PAGE_SIZE
+  );
+  const keywordFiltered = keyword.trim() !== '';
+
   return (
     <>
       <div className="page-actions">
         <span className="page-actions__hint">
-          {users ? `共 ${users.length} 个账号` : '正在读取账号…'}
+          {users
+            ? `共 ${filteredUsers.length} 个账号 · 每页 ${ACCOUNT_PAGE_SIZE} 个`
+            : '正在读取账号…'}
         </span>
         <span className="page-actions__spacer" />
         <button type="button" className="btn btn--primary" onClick={openCreate}>
@@ -409,40 +446,60 @@ export function AccountsPage({
         </button>
       </div>
 
-      <div className="card">
-        {loadError ? (
-          <div style={{ padding: 14 }}>
-            <Banner
-              tone="danger"
-              title={loadError.title}
-              message={loadError.message}
-              actions={
-                loadError.unauthorized
-                  ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
-                  : [{ label: '重试', onClick: () => setReload((value) => value + 1) }]
+      <div className="card card--split">
+        <SearchBar
+          fields={['keyword']}
+          placeholder="搜索用户名或显示名"
+          onSubmit={(values) => {
+            setKeyword(values.keyword);
+            setPage(1);
+          }}
+          onReset={() => {
+            setKeyword('');
+            setPage(1);
+          }}
+        />
+
+        <div className="card--split__body">
+          {loadError ? (
+            <div style={{ padding: 14 }}>
+              <Banner
+                tone="danger"
+                title={loadError.title}
+                message={loadError.message}
+                actions={
+                  loadError.unauthorized
+                    ? [{ label: '重新登录', tone: 'primary', onClick: onRequireLogin }]
+                    : [{ label: '重试', onClick: () => setReload((value) => value + 1) }]
+                }
+              />
+            </div>
+          ) : !users ? (
+            <Loading />
+          ) : filteredUsers.length === 0 ? (
+            <EmptyState
+              title={keywordFiltered ? '没有匹配的账号' : '暂无账号'}
+              description={keywordFiltered ? '试试更换关键字或点击重置。' : undefined}
+              action={
+                keywordFiltered ? undefined : { label: '新增账号', onClick: openCreate }
               }
             />
-          </div>
-        ) : !users ? (
-          <Loading />
-        ) : users.length === 0 ? (
-          <EmptyState title="暂无账号" action={{ label: '新增账号', onClick: openCreate }} />
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>用户名</th>
-                  <th>显示名</th>
-                  <th>角色</th>
-                  <th>权限</th>
-                  <th>状态</th>
-                  <th>创建时间</th>
-                  <th className="num">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((account) => {
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>用户名</th>
+                    <th>显示名</th>
+                    <th>角色</th>
+                    <th>权限</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th className="num">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageUsers.map((account) => {
                   const isSelf = account.id === currentUser.id;
                   const canEdit = canEditDisplayName(currentUser, account);
                   const canReset = canResetUserPassword(currentUser, account);
@@ -544,6 +601,18 @@ export function AccountsPage({
             </table>
           </div>
         )}
+        </div>
+
+        {users && filteredUsers.length > 0 && !loadError ? (
+          <div className="card--split__pager">
+            <Pagination
+              page={safePage}
+              pageSize={ACCOUNT_PAGE_SIZE}
+              total={filteredUsers.length}
+              onChange={setPage}
+            />
+          </div>
+        ) : null}
       </div>
 
       <Modal

@@ -1,6 +1,8 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { RefreshStamp } from './RefreshStamp';
 import { colors, serifTitle } from '../theme';
+
+const BRAND_MARK = require('../../assets/brand-mark.png');
 
 export interface ScreenHeaderProps {
   title: string;
@@ -23,6 +25,14 @@ export function ScreenHeader({
   return (
     <View style={styles.header}>
       <View style={styles.row}>
+        <View style={styles.brandBadge}>
+          <Image
+            source={BRAND_MARK}
+            style={styles.brandIcon}
+            resizeMode="cover"
+            accessibilityLabel="工厂物料"
+          />
+        </View>
         <Text style={styles.title} testID="screen-title">
           {title}
         </Text>
@@ -52,6 +62,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  brandBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+    overflow: 'hidden',
+    backgroundColor: colors.side,
+    borderWidth: 1,
+    borderColor: 'rgba(204, 120, 92, 0.35)',
+  },
+  brandIcon: {
+    width: '100%',
+    height: '100%',
   },
   title: {
     ...serifTitle,

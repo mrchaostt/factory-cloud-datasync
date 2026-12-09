@@ -58,6 +58,17 @@ describe('ConfigStore（API_BASE_URL）', () => {
     expect(new ConfigStore(file).get()).toEqual({ apiBaseUrl: DEFAULT_API_BASE_URL });
   });
 
+  it('旧开发库地址自动覆盖为当前生产默认地址', () => {
+    const file = path.join(tempDir(), 'config.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        apiBaseUrl: 'https://handsome-coral-d3gfzgcs3fa4cb26c-1542663628.ap-shanghai.app.tcloudbase.com/material-api'
+      })
+    );
+    expect(new ConfigStore(file).get()).toEqual({ apiBaseUrl: DEFAULT_API_BASE_URL });
+  });
+
   it('地址规范化', () => {
     expect(normalizeBaseUrl('  http://127.0.0.1:3000/  ')).toBe('http://127.0.0.1:3000');
     expect(normalizeBaseUrl('https://a.example.com/gw')).toBe('https://a.example.com/gw');

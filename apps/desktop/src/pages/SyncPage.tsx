@@ -202,39 +202,43 @@ export function SyncPage({
         className={`sync-summary${online ? '' : ' sync-summary--offline'}`}
         aria-label="本地同步状态"
       >
-        <div className="sync-summary__status">
-          <span className="sync-summary__dot" />
-          {online ? '在线 · 可连接云端' : '离线 · 使用本地缓存'}
+        <div className="sync-summary__left">
+          <div className="sync-summary__status">
+            <span className="sync-summary__dot" />
+            {online ? '在线 · 可连接云端' : '离线 · 使用本地缓存'}
+          </div>
+
+          <div className="sync-summary__files">
+            <span className="sync-file">
+              <Icon name="doc" size={13} />
+              sync-journal.json 已就绪
+            </span>
+            <span className="sync-file">
+              <Icon name="doc" size={13} />
+              master-cache.json 最近缓存 {formatAt(lastMasterCacheAt)}
+            </span>
+          </div>
         </div>
 
-        <div className="sync-summary__files">
-          <span className="sync-file">
-            <Icon name="doc" size={13} />
-            sync-journal.json 已就绪
-          </span>
-          <span className="sync-file">
-            <Icon name="doc" size={13} />
-            master-cache.json 最近缓存 {formatAt(lastMasterCacheAt)}
-          </span>
-        </div>
+        <div className="sync-summary__right">
+          <div className="sync-summary__stats">
+            {countCard('待同步', counts.pending, 'pending')}
+            {countCard('同步失败', counts.failed, 'failed')}
+            {countCard('已同步', counts.synced, 'synced')}
+          </div>
 
-        <div className="sync-summary__stats">
-          {countCard('待同步', counts.pending, 'pending')}
-          {countCard('同步失败', counts.failed, 'failed')}
-          {countCard('已同步', counts.synced, 'synced')}
-        </div>
-
-        <div className="sync-summary__actions">
-          <button
-            type="button"
-            className="btn btn--primary"
-            disabled={syncing || !online || counts.pending === 0}
-            onClick={() => {
-              void onSyncNow();
-            }}
-          >
-            {syncing ? '同步中…' : '立即同步'}
-          </button>
+          <div className="sync-summary__actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={syncing || !online || counts.pending === 0}
+              onClick={() => {
+                void onSyncNow();
+              }}
+            >
+              {syncing ? '同步中…' : '立即同步'}
+            </button>
+          </div>
         </div>
 
         <div className="sync-datadir">
@@ -285,11 +289,11 @@ export function SyncPage({
         })}
       </div>
 
-      <div className="card">
-        {filtered.length === 0 ? (
-          <EmptyState title={empty.title} description={empty.description} icon="doc" />
-        ) : (
-          <>
+      <div className="card card--split">
+        <div className="card--split__body">
+          {filtered.length === 0 ? (
+            <EmptyState title={empty.title} description={empty.description} icon="doc" />
+          ) : (
             <div className="table-wrap">
               <table className="table sync-table">
                 <thead>
@@ -398,14 +402,19 @@ export function SyncPage({
                 </tbody>
               </table>
             </div>
+          )}
+        </div>
+
+        {filtered.length > 0 ? (
+          <div className="card--split__pager">
             <Pagination
               page={safePage}
               pageSize={SYNC_PAGE_SIZE}
               total={filtered.length}
               onChange={setPage}
             />
-          </>
-        )}
+          </div>
+        ) : null}
       </div>
     </div>
   );

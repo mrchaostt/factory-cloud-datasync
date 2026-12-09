@@ -50,6 +50,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StockPage } from './pages/StockPage';
 import { SyncPage } from './pages/SyncPage';
 import { WorkersPage } from './pages/WorkersPage';
+import brandMarkUrl from './assets/brand-mark.png';
 
 type Route = 'home' | 'movements' | 'stock' | 'workers' | 'sync' | 'settings' | 'accounts';
 type Phase = 'booting' | 'login' | 'app';
@@ -863,7 +864,9 @@ function AppInner({ bridge, createApi }: AppProps) {
         <div className="app-shell">
           <aside className="app-side">
             <div className="side-brand">
-              <div className="side-brand__mark">入出库</div>
+              <div className="side-brand__mark">
+                <img src={brandMarkUrl} alt="工厂物料" className="side-brand__logo" />
+              </div>
               <div>
                 <div className="side-brand__title">工厂物料</div>
                 <div className="side-brand__sub">入出库管理</div>
@@ -977,7 +980,17 @@ function AppInner({ bridge, createApi }: AppProps) {
               </div>
             </header>
 
-            <div className="app-content">
+            <div
+              className={`app-content${
+                route === 'movements' ||
+                route === 'stock' ||
+                route === 'workers' ||
+                route === 'accounts' ||
+                route === 'sync'
+                  ? ' is-fixed-layout'
+                  : ''
+              }`}
+            >
               {secureWarning ? (
                 <Banner
                   tone="warn"

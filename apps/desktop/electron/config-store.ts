@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DesktopConfig } from './bridge';
 
-export const DEFAULT_API_BASE_URL = 'http://127.0.0.1:3000';
+export const DEFAULT_API_BASE_URL =
+  'https://tzjs-psj-d5gksdxq46f4b4aa9-1546997592.ap-shanghai.app.tcloudbase.com/material-api';
+
+const LEGACY_DEV_API_BASE_URL =
+  'https://handsome-coral-d3gfzgcs3fa4cb26c-1542663628.ap-shanghai.app.tcloudbase.com/material-api';
 
 /** API_BASE_URL 的运行期配置：环境变量 → config.json → 默认值。 */
 export class ConfigStore {
@@ -24,6 +28,9 @@ export class ConfigStore {
       const parsed = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
       const fromFile = normalizeBaseUrl(parsed.apiBaseUrl);
       if (fromFile) {
+        if (fromFile === LEGACY_DEV_API_BASE_URL) {
+          return { apiBaseUrl: DEFAULT_API_BASE_URL };
+        }
         return { apiBaseUrl: fromFile };
       }
     } catch {
